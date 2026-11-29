@@ -15,8 +15,8 @@
             {{ pivotMatrix.itemCount }} 筆
           </v-chip>
         </template>
-        <v-progress-circular v-if="fetching" indeterminate size="16" width="2" color="primary" class="ml-2 flex-shrink-0"
-          title="載入區間資料中"></v-progress-circular>
+        <v-progress-circular v-if="isLoading" indeterminate size="16" width="2" color="primary" class="ml-2 flex-shrink-0"
+          title="載入資料中"></v-progress-circular>
         <v-spacer></v-spacer>
         <v-btn v-if="isMobile" icon="mdi-broom" size="small" variant="tonal" color="grey-darken-1" class="mr-1"
           title="清除全部" :disabled="!pivotHasAnySetting" @click="clearPivotSettings"></v-btn>
@@ -110,6 +110,17 @@
               <v-chip-group v-model="scopeTypes" multiple column selected-class="text-primary" class="ipv-chips">
                 <v-chip v-for="t in typeOptions" :key="t" :value="t" filter variant="outlined" size="small">{{ t }}</v-chip>
               </v-chip-group>
+              <div class="ipv-scope-label">同戶需有</div>
+              <v-chip-group v-model="scopeUnitTypes" multiple column selected-class="text-primary" class="ipv-chips">
+                <v-chip v-for="t in typeOptions" :key="t" :value="t" filter variant="outlined" size="small">{{ t }}</v-chip>
+              </v-chip-group>
+              <template v-if="activeUnitTypes.length">
+                <div class="ipv-scope-label ipv-scope-sub">狀態</div>
+                <v-chip-group v-model="scopeUnitStatuses" multiple mandatory column selected-class="text-primary"
+                  class="ipv-chips ipv-scope-sub">
+                  <v-chip v-for="s in UNIT_COND_STATUS_OPTIONS" :key="s" :value="s" filter variant="outlined" size="small">{{ s }}</v-chip>
+                </v-chip-group>
+              </template>
             </template>
             <template v-if="methodOptions.length">
               <div class="ipv-scope-label">選擇方式</div>
@@ -220,7 +231,7 @@
         <!-- 右：分析結果 -->
         <main class="ipv-pane ipv-pane-result">
           <v-alert v-if="pivotMatrix.rows.length === 0" type="info" variant="tonal"
-            :text="fetching ? '載入區間資料中…' : '目前條件下無任何預約資料可供分析。'"></v-alert>
+            :text="isLoading ? '載入資料中…' : '目前條件下無任何預約資料可供分析。'"></v-alert>
           <div v-else class="ipv-table-wrap">
             <v-table density="compact">
               <thead>
@@ -500,9 +511,10 @@
  *   超出已載入範圍時 emit('fetch-range') 由父層補抓並合併進 items
  * - 多值欄位（驗屋人員、銷售人員、多選自訂欄位）：「每人分計」一筆可落在多列，
  *   每個儲存格／總計都以「不重複預約」計算，所以各列加總可能大於總計
+ * - 同戶需有：勾選的預約項目同一戶都要有（不限日期、狀態可選）才保留，啟用時另抓全部日期的預約判斷
  * - 設定：本機依建案自動記憶（不含資料範圍）；方案存 Firestore inspectionPivotPresets（建案共用，含資料範圍）
  */
-import { ref, reactive, computed, watch, nextTick, onUnmounted } from 'vue';
+import { ref, shallowRef, reactive, computed, watch, nextTick, onUnmounted } from 'vue';
 import { useDisplay } from 'vuetify';
 import { watchDebounced } from '@vueuse/core';
 import { useToast, POSITION } from 'vue-toastification';
@@ -510,6 +522,7 @@ import {
   format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, addDays, addMonths, differenceInCalendarDays,
 } from 'date-fns';
 import { useUserStore } from '@/store/user';
+import { useInspectionCalendarStore } from '@/store/inspectionCalendarStore';
 import { normalizeSalespersons } from '@/utils/salespersonUtils';
 import { getCalendarCustomFieldValue } from '@/utils/calendarCustomFields';
 import { PIVOT_PRESET_NAME_MAX, normalizePresetName, createPivotPresetService } from '@/services/pivotPresetService';
@@ -540,6 +553,7 @@ const emit = defineEmits(['update:modelValue', 'fetch-range', 'open-event']);
 
 const toast = useToast();
 const userStore = useUserStore();
+const calendarStore = useInspectionCalendarStore();
 const { smAndDown } = useDisplay();
 const isMobile = computed(() => smAndDown.value);
 
@@ -869,6 +883,60 @@ watch(() => props.methodOptions, (opts, prev) => {
   if (added.length) scopeMethods.value = [...new Set([...scopeMethods.value, ...added])];
 });
 
+// ── 同戶需有：同一戶（不限日期）勾選的預約項目都有、且狀態符合，才保留該戶的預約 ──
+const UNIT_COND_STATUS_OPTIONS = ['預約中', '已完成'];
+const DEFAULT_UNIT_COND_STATUSES = ['已完成'];
+const scopeUnitTypes = ref([]);
+const scopeUnitStatuses = ref([...DEFAULT_UNIT_COND_STATUSES]);
+const activeUnitTypes = computed(() => scopeUnitTypes.value.filter(t => props.typeOptions.includes(t)));
+// 全部日期的預約（只留判斷用欄位）：條件啟用時載入一次；判斷時再以已載入的資料覆蓋（較即時）
+const allDateRecords = shallowRef(null);
+const allDateFetching = ref(false);
+let allDateProjectId = null;
+const ALL_DATE_FROM = new Date('2000-01-01T00:00:00');
+const ALL_DATE_TO = new Date('2100-12-31T23:59:59');
+async function ensureAllDateRecords() {
+  const pid = props.projectId;
+  if (!pid || allDateFetching.value || (allDateRecords.value && allDateProjectId === pid)) return;
+  allDateFetching.value = true;
+  try {
+    const list = await calendarStore.fetchAppointmentsOnce(pid, ALL_DATE_FROM, ALL_DATE_TO);
+    allDateRecords.value = (Array.isArray(list) ? list : []).map(a => ({
+      id: a.id, unitId: a.unitId, bookingType: a.bookingType, status: a.status,
+    }));
+    allDateProjectId = pid;
+  } catch (e) {
+    console.error('載入全部日期預約失敗:', e);
+    toast.error('載入全部日期預約失敗，「同戶需有」只依已載入的資料判斷', { position: POSITION.TOP_CENTER, timeout: 3500 });
+  } finally {
+    allDateFetching.value = false;
+  }
+  if (props.projectId !== pid && isOpen.value && activeUnitTypes.value.length) ensureAllDateRecords();
+}
+watch(
+  () => [isOpen.value, activeUnitTypes.value.length > 0, props.projectId],
+  ([open, active]) => { if (open && active) ensureAllDateRecords(); }
+);
+const isLoading = computed(() => props.fetching || allDateFetching.value);
+// 符合條件的戶別（unitId）；未啟用條件時為 null
+const unitCondQualified = computed(() => {
+  const types = activeUnitTypes.value;
+  if (!types.length) return null;
+  const typeSet = new Set(types);
+  const statusSet = new Set(scopeUnitStatuses.value);
+  const byId = new Map();
+  if (allDateRecords.value && allDateProjectId === props.projectId) allDateRecords.value.forEach(r => byId.set(r.id, r));
+  props.items.forEach(e => { if (e?.id) byId.set(e.id, e); });
+  const hits = new Map(); // unitId -> Set(預約項目)
+  for (const r of byId.values()) {
+    if (!r.unitId || !typeSet.has(r.bookingType) || !statusSet.has(r.status)) continue;
+    const u = String(r.unitId);
+    if (!hits.has(u)) hits.set(u, new Set());
+    hits.get(u).add(r.bookingType);
+  }
+  return new Set([...hits].filter(([, s]) => s.size === typeSet.size).map(([u]) => u));
+});
+
 // 清單裡沒有的值（方式空白、項目改名等）不受勾選影響，與時間表篩選規則一致
 function matchesOption(value, selected, options) {
   return !options.includes(value) || selected.includes(value);
@@ -876,11 +944,13 @@ function matchesOption(value, selected, options) {
 const baseItems = computed(() => {
   const from = DATE_RE.test(scopeFrom.value || '') ? scopeFrom.value : '';
   const to = DATE_RE.test(scopeTo.value || '') ? scopeTo.value : '';
+  const unitOk = unitCondQualified.value;
   return props.items.filter(e => {
     if (!e.start) return false;
     const day = startDateStr(e);
     if (from && day < from) return false;
     if (to && day > to) return false;
+    if (unitOk && !unitOk.has(String(e.unitId || ''))) return false;
     return matchesOption(e.status, scopeStatuses.value, STATUS_OPTIONS)
       && matchesOption(e.bookingType, scopeTypes.value, props.typeOptions)
       && matchesOption(e.inspectionMethod, scopeMethods.value, props.methodOptions);
@@ -1283,6 +1353,10 @@ function buildSettingsSnapshot() {
       statuses: [...scopeStatuses.value],
       types: [...scopeTypes.value],
       methods: [...scopeMethods.value],
+      // 有啟用才寫入，未使用此條件的舊方案不會因此顯示為已修改
+      ...(scopeUnitTypes.value.length
+        ? { unitTypes: [...scopeUnitTypes.value], unitStatuses: [...scopeUnitStatuses.value] }
+        : {}),
     },
   };
 }
@@ -1329,6 +1403,9 @@ function applySettingsObject(s, { scope = false } = {}) {
       if (Array.isArray(sc.statuses)) scopeStatuses.value = sc.statuses.filter(v => STATUS_OPTIONS.includes(v));
       if (Array.isArray(sc.types)) scopeTypes.value = sc.types.filter(v => props.typeOptions.includes(v));
       if (Array.isArray(sc.methods)) scopeMethods.value = sc.methods.filter(v => props.methodOptions.includes(v));
+      scopeUnitTypes.value = Array.isArray(sc.unitTypes) ? sc.unitTypes.filter(v => props.typeOptions.includes(v)) : [];
+      const unitStatuses = Array.isArray(sc.unitStatuses) ? sc.unitStatuses.filter(v => UNIT_COND_STATUS_OPTIONS.includes(v)) : [];
+      scopeUnitStatuses.value = unitStatuses.length ? unitStatuses : [...DEFAULT_UNIT_COND_STATUSES];
     }
   } finally {
     nextTick(() => { isRestoring = false; });
@@ -1560,7 +1637,10 @@ function exportMeta() {
   const p = n => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}/${p(now.getMonth() + 1)}/${p(now.getDate())} ${p(now.getHours())}:${p(now.getMinutes())}`;
   const range = scopeFrom.value || scopeTo.value ? `${scopeFrom.value || '—'} ～ ${scopeTo.value || '—'} ・ ` : '';
-  return `${range}共 ${pivotMatrix.value.itemCount} 筆預約 ・ 匯出時間 ${stamp}`;
+  const unitCond = activeUnitTypes.value.length
+    ? `同戶需有：${activeUnitTypes.value.join('、')}（${scopeUnitStatuses.value.join('、')}） ・ `
+    : '';
+  return `${range}${unitCond}共 ${pivotMatrix.value.itemCount} 筆預約 ・ 匯出時間 ${stamp}`;
 }
 async function exportExcel() {
   const m = pivotMatrix.value;
@@ -1811,6 +1891,9 @@ watch(isOpen, (open) => {
   scopeMethods.value = props.calendarMethods.length
     ? props.calendarMethods.filter(v => props.methodOptions.includes(v))
     : [...props.methodOptions];
+  scopeUnitTypes.value = [];
+  scopeUnitStatuses.value = [...DEFAULT_UNIT_COND_STATUSES];
+  allDateRecords.value = null; // 每次開啟重新載入，避免沿用他處已修改前的狀態
   restoreSettings();
   subscribePresets();
 }, { immediate: true });
@@ -1849,6 +1932,9 @@ watch(isOpen, (open) => {
   font-size: 12px;
   color: #616161;
   margin-top: 2px;
+}
+.ipv-scope-sub {
+  padding-left: 12px;
 }
 .ipv-sortable {
   cursor: pointer;
