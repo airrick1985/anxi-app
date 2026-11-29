@@ -1,6 +1,6 @@
 {
   "name": "anxi-app",
-  "version": "1.0.865",
+  "version": "1.0.866",
   "private": true,
   "scripts": {
     "dev": "vite",
