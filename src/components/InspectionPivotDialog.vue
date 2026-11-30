@@ -15,8 +15,8 @@
             {{ pivotMatrix.itemCount }} 筆
           </v-chip>
         </template>
-        <v-progress-circular v-if="isLoading" indeterminate size="16" width="2" color="primary" class="ml-2 flex-shrink-0"
-          title="載入資料中"></v-progress-circular>
+        <v-progress-circular v-if="fetching" indeterminate size="16" width="2" color="primary" class="ml-2 flex-shrink-0"
+          title="載入區間資料中"></v-progress-circular>
         <v-spacer></v-spacer>
         <v-btn v-if="isMobile" icon="mdi-broom" size="small" variant="tonal" color="grey-darken-1" class="mr-1"
           title="清除全部" :disabled="!pivotHasAnySetting" @click="clearPivotSettings"></v-btn>
@@ -212,7 +212,7 @@
                 multiple chips closable-chips clearable density="compact" hide-details variant="outlined"
                 placeholder="全部（未勾選＝不限）" :menu-props="{ maxHeight: 320 }"></v-autocomplete>
             </div>
-            <v-autocomplete v-model="filterFieldToAdd" :items="dimensionOptions" item-title="label" item-value="key"
+            <v-autocomplete v-model="filterFieldToAdd" :items="filterDimensionOptions" item-title="label" item-value="key"
               density="compact" hide-details variant="outlined" auto-select-first placeholder="＋新增篩選器"
               :menu-props="{ maxHeight: 400 }" @update:model-value="addFilter"></v-autocomplete>
           </div>
@@ -231,7 +231,7 @@
         <!-- 右：分析結果 -->
         <main class="ipv-pane ipv-pane-result">
           <v-alert v-if="pivotMatrix.rows.length === 0" type="info" variant="tonal"
-            :text="isLoading ? '載入資料中…' : '目前條件下無任何預約資料可供分析。'"></v-alert>
+            :text="fetching ? '載入區間資料中…' : '目前條件下無任何預約資料可供分析。'"></v-alert>
           <div v-else class="ipv-table-wrap">
             <v-table density="compact">
               <thead>
@@ -511,10 +511,10 @@
  *   超出已載入範圍時 emit('fetch-range') 由父層補抓並合併進 items
  * - 多值欄位（驗屋人員、銷售人員、多選自訂欄位）：「每人分計」一筆可落在多列，
  *   每個儲存格／總計都以「不重複預約」計算，所以各列加總可能大於總計
- * - 同戶需有：勾選的預約項目同一戶都要有（不限日期、狀態可選）才保留，啟用時另抓全部日期的預約判斷
+ * - 同戶需有：勾選的預約項目同一戶在資料範圍日期內都要有（狀態可選）才保留
  * - 設定：本機依建案自動記憶（不含資料範圍）；方案存 Firestore inspectionPivotPresets（建案共用，含資料範圍）
  */
-import { ref, shallowRef, reactive, computed, watch, nextTick, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, nextTick, onUnmounted } from 'vue';
 import { useDisplay } from 'vuetify';
 import { watchDebounced } from '@vueuse/core';
 import { useToast, POSITION } from 'vue-toastification';
@@ -522,7 +522,6 @@ import {
   format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, addDays, addMonths, differenceInCalendarDays,
 } from 'date-fns';
 import { useUserStore } from '@/store/user';
-import { useInspectionCalendarStore } from '@/store/inspectionCalendarStore';
 import { normalizeSalespersons } from '@/utils/salespersonUtils';
 import { getCalendarCustomFieldValue } from '@/utils/calendarCustomFields';
 import { PIVOT_PRESET_NAME_MAX, normalizePresetName, createPivotPresetService } from '@/services/pivotPresetService';
@@ -553,7 +552,6 @@ const emit = defineEmits(['update:modelValue', 'fetch-range', 'open-event']);
 
 const toast = useToast();
 const userStore = useUserStore();
-const calendarStore = useInspectionCalendarStore();
 const { smAndDown } = useDisplay();
 const isMobile = computed(() => smAndDown.value);
 
@@ -883,52 +881,31 @@ watch(() => props.methodOptions, (opts, prev) => {
   if (added.length) scopeMethods.value = [...new Set([...scopeMethods.value, ...added])];
 });
 
-// ── 同戶需有：同一戶（不限日期）勾選的預約項目都有、且狀態符合，才保留該戶的預約 ──
+// ── 同戶需有：同一戶在資料範圍日期內，勾選的預約項目都有、且狀態符合，才保留該戶的預約 ──
 const UNIT_COND_STATUS_OPTIONS = ['預約中', '已完成'];
 const DEFAULT_UNIT_COND_STATUSES = ['已完成'];
 const scopeUnitTypes = ref([]);
 const scopeUnitStatuses = ref([...DEFAULT_UNIT_COND_STATUSES]);
 const activeUnitTypes = computed(() => scopeUnitTypes.value.filter(t => props.typeOptions.includes(t)));
-// 全部日期的預約（只留判斷用欄位）：條件啟用時載入一次；判斷時再以已載入的資料覆蓋（較即時）
-const allDateRecords = shallowRef(null);
-const allDateFetching = ref(false);
-let allDateProjectId = null;
-const ALL_DATE_FROM = new Date('2000-01-01T00:00:00');
-const ALL_DATE_TO = new Date('2100-12-31T23:59:59');
-async function ensureAllDateRecords() {
-  const pid = props.projectId;
-  if (!pid || allDateFetching.value || (allDateRecords.value && allDateProjectId === pid)) return;
-  allDateFetching.value = true;
-  try {
-    const list = await calendarStore.fetchAppointmentsOnce(pid, ALL_DATE_FROM, ALL_DATE_TO);
-    allDateRecords.value = (Array.isArray(list) ? list : []).map(a => ({
-      id: a.id, unitId: a.unitId, bookingType: a.bookingType, status: a.status,
-    }));
-    allDateProjectId = pid;
-  } catch (e) {
-    console.error('載入全部日期預約失敗:', e);
-    toast.error('載入全部日期預約失敗，「同戶需有」只依已載入的資料判斷', { position: POSITION.TOP_CENTER, timeout: 3500 });
-  } finally {
-    allDateFetching.value = false;
-  }
-  if (props.projectId !== pid && isOpen.value && activeUnitTypes.value.length) ensureAllDateRecords();
-}
-watch(
-  () => [isOpen.value, activeUnitTypes.value.length > 0, props.projectId],
-  ([open, active]) => { if (open && active) ensureAllDateRecords(); }
-);
-const isLoading = computed(() => props.fetching || allDateFetching.value);
+
+// 資料範圍日期內的預約（同戶需有與列出的預約共用同一段日期）
+const scopeDateItems = computed(() => {
+  const from = DATE_RE.test(scopeFrom.value || '') ? scopeFrom.value : '';
+  const to = DATE_RE.test(scopeTo.value || '') ? scopeTo.value : '';
+  return props.items.filter(e => {
+    if (!e.start) return false;
+    const day = startDateStr(e);
+    return !(from && day < from) && !(to && day > to);
+  });
+});
 // 符合條件的戶別（unitId）；未啟用條件時為 null
 const unitCondQualified = computed(() => {
   const types = activeUnitTypes.value;
   if (!types.length) return null;
   const typeSet = new Set(types);
   const statusSet = new Set(scopeUnitStatuses.value);
-  const byId = new Map();
-  if (allDateRecords.value && allDateProjectId === props.projectId) allDateRecords.value.forEach(r => byId.set(r.id, r));
-  props.items.forEach(e => { if (e?.id) byId.set(e.id, e); });
   const hits = new Map(); // unitId -> Set(預約項目)
-  for (const r of byId.values()) {
+  for (const r of scopeDateItems.value) {
     if (!r.unitId || !typeSet.has(r.bookingType) || !statusSet.has(r.status)) continue;
     const u = String(r.unitId);
     if (!hits.has(u)) hits.set(u, new Set());
@@ -942,14 +919,8 @@ function matchesOption(value, selected, options) {
   return !options.includes(value) || selected.includes(value);
 }
 const baseItems = computed(() => {
-  const from = DATE_RE.test(scopeFrom.value || '') ? scopeFrom.value : '';
-  const to = DATE_RE.test(scopeTo.value || '') ? scopeTo.value : '';
   const unitOk = unitCondQualified.value;
-  return props.items.filter(e => {
-    if (!e.start) return false;
-    const day = startDateStr(e);
-    if (from && day < from) return false;
-    if (to && day > to) return false;
+  return scopeDateItems.value.filter(e => {
     if (unitOk && !unitOk.has(String(e.unitId || ''))) return false;
     return matchesOption(e.status, scopeStatuses.value, STATUS_OPTIONS)
       && matchesOption(e.bookingType, scopeTypes.value, props.typeOptions)
@@ -959,6 +930,34 @@ const baseItems = computed(() => {
 
 // ── 篩選器（任選欄位、勾選要保留的值；日期類另有起訖）──
 const pivotFilters = ref([]); // [{ field, selected: [], from, to }]
+// 狀態／預約項目／選擇方式只在資料範圍設定，不再提供篩選器；
+// 舊設定裡這些篩選器載入時併入資料範圍（兩邊都有勾的才保留，與原本兩者都要符合的結果相同）
+const SCOPE_FILTER_FIELDS = {
+  status: { scopeKey: 'statuses', target: scopeStatuses, options: () => STATUS_OPTIONS },
+  bookingType: { scopeKey: 'types', target: scopeTypes, options: () => props.typeOptions },
+  inspectionMethod: { scopeKey: 'methods', target: scopeMethods, options: () => props.methodOptions },
+};
+const isScopeFilterField = k => Object.prototype.hasOwnProperty.call(SCOPE_FILTER_FIELDS, k);
+const filterDimensionOptions = computed(() => dimensionOptions.value.filter(o => !isScopeFilterField(o.key)));
+function intersectScopeValues(current, filter) {
+  const def = SCOPE_FILTER_FIELDS[filter.field];
+  const sel = (Array.isArray(filter.selected) ? filter.selected : []).filter(v => def.options().includes(v));
+  return sel.length ? current.filter(v => sel.includes(v)) : current;
+}
+// 方案比對用：把舊設定換算成載入後的樣子，避免剛套用就顯示為已修改
+function migrateScopeFilters(settings) {
+  const filters = Array.isArray(settings?.filters) ? settings.filters : [];
+  const legacy = filters.filter(f => isScopeFilterField(f?.field));
+  if (!legacy.length) return settings;
+  const scope = settings.scope && typeof settings.scope === 'object' ? { ...settings.scope } : settings.scope;
+  if (scope) {
+    legacy.forEach(f => {
+      const key = SCOPE_FILTER_FIELDS[f.field].scopeKey;
+      if (Array.isArray(scope[key])) scope[key] = intersectScopeValues(scope[key], f);
+    });
+  }
+  return { ...settings, filters: filters.filter(f => !isScopeFilterField(f?.field)), scope };
+}
 const filterFieldToAdd = ref(null);
 function filterIsDate(field) {
   return ['date', 'month', 'week'].includes(dimensionMap.value.get(field)?.kind);
@@ -992,7 +991,8 @@ function filterDateQuickActive(f, key) {
   return f.from === r.from && f.to === r.to;
 }
 function addFilter(fieldKey) {
-  if (fieldKey && dimensionMap.value.has(fieldKey) && !pivotFilters.value.some(f => f.field === fieldKey)) {
+  if (fieldKey && dimensionMap.value.has(fieldKey) && !isScopeFilterField(fieldKey)
+    && !pivotFilters.value.some(f => f.field === fieldKey)) {
     pivotFilters.value.push({ field: fieldKey, selected: [], from: '', to: '' });
   }
   nextTick(() => { filterFieldToAdd.value = null; });
@@ -1365,7 +1365,8 @@ function buildSettingsSnapshot() {
  * @param {{ scope?: boolean }} opts scope=true 時一併套用資料範圍；本機自動記憶不含資料範圍
  */
 function applySettingsObject(s, { scope = false } = {}) {
-  if (!s || typeof s !== 'object') return;
+  if (!s || typeof s !== 'object') return false;
+  const legacyFilters = Array.isArray(s.filters) ? s.filters.filter(f => f && isScopeFilterField(f.field)) : [];
   isRestoring = true;
   try {
     const validDim = k => dimensionMap.value.has(k);
@@ -1382,7 +1383,7 @@ function applySettingsObject(s, { scope = false } = {}) {
     }
     if (Array.isArray(s.filters)) {
       pivotFilters.value = s.filters
-        .filter(f => f && validDim(f.field))
+        .filter(f => f && validDim(f.field) && !isScopeFilterField(f.field))
         .map(f => ({
           field: f.field,
           selected: Array.isArray(f.selected) ? [...f.selected] : [],
@@ -1407,9 +1408,14 @@ function applySettingsObject(s, { scope = false } = {}) {
       const unitStatuses = Array.isArray(sc.unitStatuses) ? sc.unitStatuses.filter(v => UNIT_COND_STATUS_OPTIONS.includes(v)) : [];
       scopeUnitStatuses.value = unitStatuses.length ? unitStatuses : [...DEFAULT_UNIT_COND_STATUSES];
     }
+    legacyFilters.forEach(f => {
+      const target = SCOPE_FILTER_FIELDS[f.field].target;
+      target.value = intersectScopeValues(target.value, f);
+    });
   } finally {
     nextTick(() => { isRestoring = false; });
   }
+  return legacyFilters.length > 0;
 }
 
 // ── 記住透視設定（依建案，localStorage；不含資料範圍）──
@@ -1424,7 +1430,7 @@ function saveSettings() {
 function restoreSettings() {
   try {
     const raw = localStorage.getItem(settingsKey.value);
-    if (raw) applySettingsObject(JSON.parse(raw));
+    if (raw && applySettingsObject(JSON.parse(raw))) nextTick(() => saveSettings());
   } catch (e) { /* 設定損毀時忽略，用預設值 */ }
 }
 watch(
@@ -1454,7 +1460,7 @@ const stripVersion = (s) => {
 const presetDirty = computed(() => {
   const p = activePreset.value;
   if (!p) return false;
-  return JSON.stringify(stripVersion(buildSettingsSnapshot())) !== JSON.stringify(stripVersion(p.settings));
+  return JSON.stringify(stripVersion(buildSettingsSnapshot())) !== JSON.stringify(stripVersion(migrateScopeFilters(p.settings)));
 });
 function presetAuthor() {
   return { name: userStore.user?.name || '', key: userStore.user?.key || '' };
@@ -1893,7 +1899,6 @@ watch(isOpen, (open) => {
     : [...props.methodOptions];
   scopeUnitTypes.value = [];
   scopeUnitStatuses.value = [...DEFAULT_UNIT_COND_STATUSES];
-  allDateRecords.value = null; // 每次開啟重新載入，避免沿用他處已修改前的狀態
   restoreSettings();
   subscribePresets();
 }, { immediate: true });
