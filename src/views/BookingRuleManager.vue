@@ -116,6 +116,8 @@
                   />
                 </template>
                 <template v-slot:item.actions="{ item }">
+                  <v-btn v-if="isSuperAdmin" icon="mdi-test-tube" variant="text" color="deep-purple" size="small"
+                    class="mr-1" title="名額測試" aria-label="名額測試" @click="openQuotaTest(item)"></v-btn>
                   <v-btn icon="mdi-eye" variant="text" color="info" size="small" class="mr-1"
                     @click="openPreviewDialog(item)"></v-btn>
                   <v-btn icon="mdi-pencil" variant="text" color="primary" size="small" class="mr-1"
@@ -193,6 +195,8 @@
                   </v-card-text>
                   <v-divider></v-divider>
                   <v-card-actions>
+                    <v-btn v-if="isSuperAdmin" color="deep-purple" variant="tonal" size="small"
+                      @click="openQuotaTest(item)">名額測試</v-btn>
                     <v-spacer></v-spacer>
                     <v-btn color="info" variant="tonal" size="small" @click="openPreviewDialog(item)">預覽</v-btn>
                     <v-btn color="primary" variant="tonal" size="small" @click="openBatchDialog(item)">編輯</v-btn>
@@ -3692,6 +3696,10 @@
     <!-- QR Code 產生器 Dialog -->
     <QrCodeGenerator v-model="showQrDialog" :target-url="bookingPageUrl" />
 
+    <!-- 名額測試（超級管理員） -->
+    <BookingQuotaTestDialog v-if="isSuperAdmin" v-model="isQuotaTestOpen" :batch="quotaTestBatch"
+      :batches="bookingBatches" :project-id="projectId" :project-name="projectName" />
+
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" timeout="3000" location="top right">
       {{ snackbar.text }}
       <template v-slot:actions>
@@ -3708,6 +3716,7 @@ import DynamicFieldEditor from '@/components/DynamicFieldEditor.vue';
 import CustomerMessageConfigDialog from '@/components/CustomerMessageConfigDialog.vue';
 import QrCodeGenerator from '@/components/QrCodeGenerator.vue'; // QR Code 產生器
 import BookingGuideButton from '@/components/BookingGuideButton.vue';
+import BookingQuotaTestDialog from '@/components/BookingQuotaTestDialog.vue';
 import InspProjectSettings from '@/views/admin/InspProjectSettings.vue';
 import inspCategoriesItems from '@/views/admin/inspCategoriesItems.vue';
 import PdfTemplateSettings from '@/components/PdfTemplateSettings.vue';
@@ -4075,6 +4084,16 @@ const isAdmin = computed(() => {
   const roles = userStore.currentUserRoles || [];
   return roles.includes('超級管理員') || roles.includes('系統管理員');
 });
+
+const isSuperAdmin = computed(() => (userStore.currentUserRoles || []).includes('超級管理員'));
+
+// 名額測試（超級管理員）
+const isQuotaTestOpen = ref(false);
+const quotaTestBatch = ref(null);
+function openQuotaTest(item) {
+  quotaTestBatch.value = item;
+  isQuotaTestOpen.value = true;
+}
 
 // 驗屋系統權限判斷
 const hasInspectionSystemPermission = computed(() => {

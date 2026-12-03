@@ -15784,6 +15784,8 @@ async function _handleGetAvailableSlots(data) {
   // 內部代填模式：devBypass 必須等於 projectId 才視為有效
   const isDevBypass = !!(devBypass && projectId && devBypass === projectId);
   if (isDevBypass) console.log(`[${functionName}] DEV BYPASS active: skipping time / cap-0 / empty-day filters.`);
+  // 名額測試：內部模式下可指定批次，戶別不必已指派
+  const testBatchCode = isDevBypass && data.testBatchCode ? String(data.testBatchCode) : '';
 
   // ... (此函數的完整內部邏輯保持不變，直接複製過來) ...
   // ... 只是確保所有 error 都被 HttpsError 捕捉或拋出 ...
@@ -15802,7 +15804,7 @@ async function _handleGetAvailableSlots(data) {
       throw new HttpsError("not-found", `找不到戶別 "${unitId}" 的資料。`);
     }
     const householdData = householdDoc.data();
-    let batchCode = householdData.customBatches?.[bookingType];
+    let batchCode = testBatchCode || householdData.customBatches?.[bookingType];
     if (!batchCode) {
       batchCode = bookingType === '初驗' ? householdData.initialInspectionBatch : householdData.reInspectionBatch;
     }
@@ -16184,6 +16186,9 @@ async function _handleSaveBooking(data) {
   // 信件只寄給預約人本人（不 CC 副本收件人），預約單標記 isTest 供 cleanupTestBookings 事後清除
   const isTestMode = !!(isDevBypass && bookingData && bookingData.isTest === true);
   if (isTestMode) console.log(`[${functionName}] TEST MODE active: no CC, appointment flagged isTest.`);
+  // 名額測試（批次表「名額測試」）：測試模式下指定批次（戶別不必已指派），不寄信、不更新戶別摘要
+  const isQuotaTest = isTestMode && bookingData.quotaTest === true;
+  const testBatchCode = isQuotaTest ? String(bookingData.testBatchCode || '') : '';
 
   if (!projectId || !bookingData) {
     throw new HttpsError("invalid-argument", "缺少 projectId 或 bookingData。");
@@ -16286,7 +16291,7 @@ async function _handleSaveBooking(data) {
       const householdDoc = await transaction.get(householdRef);
       if (!householdDoc.exists) throw new HttpsError("not-found", `找不到戶別 "${bookingData.unitId}" 的資料。`);
       const householdData = householdDoc.data();
-      let batchCode = householdData.customBatches?.[bookingData.bookingType];
+      let batchCode = testBatchCode || householdData.customBatches?.[bookingData.bookingType];
       if (!batchCode) {
         batchCode = bookingData.bookingType === '初驗' ? householdData.initialInspectionBatch : householdData.reInspectionBatch;
       }
@@ -16431,6 +16436,7 @@ async function _handleSaveBooking(data) {
       return { bookingCode, newAppointmentData };
     });
     const { bookingCode, newAppointmentData } = result;
+    if (isQuotaTest) return { status: 'success', data: { bookingCode } };
     await updateHouseholdSummary(db, projectId, newAppointmentData.unitId);
 
     // --- 準備 Email 動態內容 ---
@@ -30245,6 +30251,8 @@ exports.onAppointmentWrite = onDocumentWritten({
     console.log(`[${functionName}] 無法取得 projectId，忽略 (ID: ${appointmentId})`);
     return;
   }
+  // 測試預約（功能測試頁、名額測試）建立後就會刪除，不寫進 Sheet
+  if ((newData || oldData)?.isTest === true) return;
 
   const db = new Firestore({ databaseId: 'anxi-app' });
 

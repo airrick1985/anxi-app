@@ -3243,13 +3243,14 @@ export async function checkExistingBooking(projectId, unitId, bookingType) {
 /**
  * 獲取可預約的日期和時段 (V2: 呼叫 bookingApi 路由)
  * @param {string} [devBypass] 內部代填模式下傳入 projectId 作為鑰匙，後端比對通過則繞過時間/cap=0 檢查
+ * @param {string} [testBatchCode] 名額測試：內部模式下指定批次（戶別不必已指派）
  */
-export const getBookingSlots = async (projectName, unitId, bookingType, bookingMethod, projectId, subOption, devBypass) => {
+export const getBookingSlots = async (projectName, unitId, bookingType, bookingMethod, projectId, subOption, devBypass, testBatchCode) => {
   try {
     // 修改：呼叫 bookingApiRouter
     const result = await bookingApiRouter({
       action: 'getAvailableSlots',
-      data: { projectId, unitId, bookingType, bookingMethod, projectName, subOption, devBypass }
+      data: { projectId, unitId, bookingType, bookingMethod, projectName, subOption, devBypass, ...(testBatchCode ? { testBatchCode } : {}) }
     });
     // 修改：後端路由會直接回傳 { startDate, ... }，我們保持原有的包裝
     return {
