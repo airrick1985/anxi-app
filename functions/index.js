@@ -15549,6 +15549,9 @@ exports.bookingApi = onCall({
       case 'cleanupTestBookings':
         // BookingPage 功能測試頁專用：清除 isTest 標記的測試預約
         return await _handleCleanupTestBookings(data);
+      case 'quotaTestLock':
+        // 批次「名額測試」：同一建案一次只能跑一個測試
+        return await _handleQuotaTestLock(data);
 
       // --- 授權書流程 ---
       case 'uploadAuthLetter':
@@ -16792,6 +16795,12 @@ async function _handleCleanupTestBookings(data) {
   }
 
   const db = new Firestore({ databaseId: 'anxi-app' });
+  // 名額測試進行中時，只有該次測試可以清除（避免刪掉進行中測試的預約）
+  const lockDoc = await db.collection('bookingQuotaTestLocks').doc(projectId).get();
+  const lock = lockDoc.exists ? lockDoc.data() : null;
+  if (lock && lock.expiresAt?.toDate() > new Date() && lock.runId !== data.runId) {
+    throw new HttpsError('failed-precondition', QUOTA_TEST_BUSY_MESSAGE);
+  }
   try {
     const snapshot = await db.collection('appointments')
       .where('projectId', '==', projectId)
@@ -16829,6 +16838,38 @@ async function _handleCleanupTestBookings(data) {
     if (error instanceof HttpsError) throw error;
     throw new HttpsError('internal', `清除測試資料時發生錯誤: ${error.message}`);
   }
+}
+
+const QUOTA_TEST_BUSY_MESSAGE = 'QUOTA_TEST_BUSY: 另一個名額測試正在進行，請稍候再試。';
+const QUOTA_TEST_LEASE_MS = 2 * 60 * 1000;
+
+/**
+ * [內部函式] 批次「名額測試」的執行鎖：同一建案同時只能有一個測試，否則彼此的測試預約會互相佔名額、被對方清除。
+ * op: acquire／renew（取得或延長，每個案例前呼叫）、release（結束時釋放）。逾時 2 分鐘未延長自動失效。
+ */
+async function _handleQuotaTestLock(data) {
+  const { projectId, testKey, runId, op } = data || {};
+  if (!projectId || testKey !== projectId || !runId) {
+    throw new HttpsError('permission-denied', '無效的名額測試請求。');
+  }
+  const db = new Firestore({ databaseId: 'anxi-app' });
+  const ref = db.collection('bookingQuotaTestLocks').doc(projectId);
+  return db.runTransaction(async (transaction) => {
+    const doc = await transaction.get(ref);
+    const lock = doc.exists ? doc.data() : null;
+    const heldByOther = lock && lock.runId !== runId && lock.expiresAt?.toDate() > new Date();
+    if (op === 'release') {
+      if (lock && lock.runId === runId) transaction.delete(ref);
+      return { status: 'success' };
+    }
+    if (heldByOther) throw new HttpsError('failed-precondition', QUOTA_TEST_BUSY_MESSAGE);
+    transaction.set(ref, {
+      runId,
+      expiresAt: Timestamp.fromDate(new Date(Date.now() + QUOTA_TEST_LEASE_MS)),
+      updatedAt: Timestamp.now(),
+    });
+    return { status: 'success' };
+  });
 }
 
 /**

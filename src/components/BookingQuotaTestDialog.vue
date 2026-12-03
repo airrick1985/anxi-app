@@ -17,7 +17,7 @@
         <div v-if="preparing" class="qt-center"><v-progress-circular indeterminate size="28" width="3" color="primary" /></div>
         <template v-else>
           <div class="qt-bar">
-            <span class="mac-sheet-note">測試戶別 {{ testUnit || '—' }}</span>
+            <span class="mac-sheet-note">測試戶別 {{ testUnits.length ? `${testUnits.length} 戶輪流` : '—' }}</span>
             <template v-if="summary.total">
               <span class="mac-tag mac-tag--green">通過 {{ summary.pass }}</span>
               <span v-if="summary.fail" class="mac-tag mac-tag--red">失敗 {{ summary.fail }}</span>
@@ -132,7 +132,7 @@ import { useDisplay } from 'vuetify';
 import { VProgressCircular } from 'vuetify/components';
 import {
   cleanupTestBookings, fetchActiveAppointmentsForPreview, fetchAllUnitsForBooking, fetchProjectConfig,
-  fetchRulesForBatch, getBookingSlots, initiateBookingConfirmation, saveBooking,
+  fetchRulesForBatch, getBookingSlots, initiateBookingConfirmation, quotaTestLock, saveBooking,
 } from '@/api';
 import { BASIS_LABEL, runQuotaTest, summarize } from '@/utils/bookingQuotaTest.js';
 
@@ -179,7 +179,8 @@ const filter = ref('all');
 const elapsed = ref('');
 const config = ref(null);
 const rules = ref({});
-const testUnit = ref('');
+// 每筆測試預約輪流用不同戶別：後端預約單 ID 含戶別與送出秒數，同戶同一秒送兩筆會互相覆蓋
+const testUnits = ref([]);
 const report = reactive({ phase: '', slotCases: [], totalCases: [], raceCases: [] });
 
 const summary = computed(() => summarize(report));
@@ -204,7 +205,7 @@ const isOpenNow = computed(() => {
   return !!(s && e && s <= now && now <= e);
 });
 
-const canStart = computed(() => !preparing.value && !cleaning.value && !setupError.value && !!testUnit.value && slotCount.value > 0 && menuMethods.value.length > 0);
+const canStart = computed(() => !preparing.value && !cleaning.value && !setupError.value && testUnits.value.length > 0 && slotCount.value > 0 && menuMethods.value.length > 0);
 
 const isIssue = x => ['fail', 'error'].includes(x.status);
 const shownSlotCases = computed(() => (filter.value === 'issues' ? report.slotCases.filter(isIssue) : report.slotCases));
@@ -235,7 +236,7 @@ async function prepare() {
   setupError.value = '';
   config.value = null;
   rules.value = {};
-  testUnit.value = '';
+  testUnits.value = [];
   if (!props.batch) return;
   preparing.value = true;
   try {
@@ -247,9 +248,9 @@ async function prepare() {
     if (!cfg) throw new Error('讀取建案設定失敗');
     config.value = cfg;
     rules.value = batchRules || {};
-    const first = Object.values(units?.data || {}).flat().find(Boolean);
-    testUnit.value = typeof first === 'string' ? first : first?.unit || '';
-    if (!testUnit.value) throw new Error('此建案沒有戶別，無法建立測試預約');
+    testUnits.value = [...new Set(Object.values(units?.data || {}).flat()
+      .map(u => (typeof u === 'string' ? u : u?.unit)).filter(Boolean))];
+    if (!testUnits.value.length) throw new Error('此建案沒有戶別，無法建立測試預約');
     if (!menuMethods.value.length) throw new Error(`預約選單找不到「${props.batch.bookingType}」的方式`);
   } catch (e) {
     setupError.value = e.message || String(e);
@@ -258,23 +259,29 @@ async function prepare() {
   }
 }
 
-function buildApi() {
+const errorText = e => String(e?.message || e || '').replace(/^QUOTA_TEST_BUSY:\s*/, '');
+const newRunId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+// runId：同一建案一次只能跑一個名額測試，清除也只能清自己這次的
+function buildApi(runId) {
   const pid = props.projectId;
   const { bookingType, batchCode } = props.batch;
-  const unitId = testUnit.value;
+  const units = testUnits.value;
+  let next = 0;
   return {
     async slots({ method, subOption }) {
-      const res = await getBookingSlots(props.projectName, unitId, bookingType, method, pid, subOption || '', pid, batchCode);
+      const res = await getBookingSlots(props.projectName, units[0], bookingType, method, pid, subOption || '', pid, batchCode);
       if (res.status !== 'success') throw new Error(res.message || '讀取時段失敗');
       return res.data?.timeSlotsByDate || {};
     },
     appointments: () => fetchActiveAppointmentsForPreview(pid),
     async token() {
+      const unitId = units[next++ % units.length];
       const r = await initiateBookingConfirmation({ projectId: pid, unitId, bookingType });
       if (r?.status !== 'success' || !r.token) throw new Error(r?.message || '取得確認憑證失敗');
-      return r.token;
+      return { token: r.token, unitId };
     },
-    async save(c, token) {
+    async save(c, { token, unitId }) {
       const r = await saveBooking({
         projectId: pid,
         devBypass: pid,
@@ -289,9 +296,14 @@ function buildApi() {
       return { ok: false, quota: /SLOT_FULL/.test(r.message || ''), message: r.message };
     },
     async cleanup() {
-      const r = await cleanupTestBookings(pid);
+      const r = await cleanupTestBookings(pid, runId);
       if (r?.status !== 'success') throw new Error(r?.message || '清除測試預約失敗');
     },
+    async heartbeat() {
+      const r = await quotaTestLock(pid, runId, 'renew');
+      if (r?.status !== 'success') throw new Error(r?.message || '無法取得測試執行權');
+    },
+    release: () => quotaTestLock(pid, runId, 'release'),
   };
 }
 
@@ -301,7 +313,7 @@ async function start() {
   running.value = true;
   stopRequested.value = false;
   const t0 = Date.now();
-  const api = buildApi();
+  const api = buildApi(newRunId());
   try {
     await runQuotaTest({
       batch: props.batch,
@@ -314,14 +326,18 @@ async function start() {
       shouldStop: () => stopRequested.value,
     });
   } catch (e) {
-    runError.value = `測試中斷：${e.message || e}`;
+    const busy = /QUOTA_TEST_BUSY/.test(e?.message || '');
+    runError.value = busy ? errorText(e) : `測試中斷：${errorText(e)}`;
     for (const list of [report.slotCases, report.totalCases, report.raceCases]) {
       list.forEach(x => { if (!isDone(x)) x.status = 'skip'; });
     }
-    try { await api.cleanup(); } catch (cleanupErr) {
-      runError.value += `；清除測試預約失敗，請按「清除測試預約」`;
+    if (!busy) {
+      try { await api.cleanup(); } catch (cleanupErr) {
+        runError.value += '；清除測試預約失敗，請按「清除測試預約」';
+      }
     }
   } finally {
+    await api.release().catch(() => {});
     const sec = Math.round((Date.now() - t0) / 1000);
     elapsed.value = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
     running.value = false;
@@ -332,10 +348,10 @@ async function start() {
 async function cleanupNow() {
   cleaning.value = true;
   try {
-    await buildApi().cleanup();
+    await buildApi(newRunId()).cleanup();
     runError.value = '';
   } catch (e) {
-    runError.value = e.message || String(e);
+    runError.value = errorText(e);
   } finally {
     cleaning.value = false;
   }

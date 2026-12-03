@@ -173,3 +173,16 @@ test('中途停止：其餘標為略過並清除', async () => {
   assert.ok(report.totalCases.every(t => t.status === 'skip'));
   assert.equal(backend.booked.length, 0);
 });
+
+test('每個案例前延長執行鎖；鎖被搶走就中止', async () => {
+  const backend = fakeBackend();
+  let beats = 0;
+  backend.api.heartbeat = async () => { beats++; };
+  await run(backend);
+  assert.equal(beats, 1 + 40 + 1 + 2);
+
+  const lost = fakeBackend();
+  let n = 0;
+  lost.api.heartbeat = async () => { if (++n > 5) throw new Error('QUOTA_TEST_BUSY'); };
+  await assert.rejects(run(lost), /QUOTA_TEST_BUSY/);
+});

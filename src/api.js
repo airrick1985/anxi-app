@@ -3328,19 +3328,38 @@ export const saveBooking = async (payload) => {
  * 只會刪除 isTest 標記的測試預約單，並順便清除過期的確認 Token。
  * @param {string} projectId 建案 ID
  */
-export const cleanupTestBookings = async (projectId) => {
+export const cleanupTestBookings = async (projectId, runId) => {
   if (!projectId) {
     return { status: 'error', message: '缺少 projectId。' };
   }
   try {
     const result = await bookingApiRouter({
       action: 'cleanupTestBookings',
-      // testKey 與 devBypass 相同的內部鑰匙機制：必須等於 projectId
-      data: { projectId, testKey: projectId }
+      // testKey 與 devBypass 相同的內部鑰匙機制：必須等於 projectId；runId：名額測試進行中只有該次測試能清除
+      data: { projectId, testKey: projectId, ...(runId ? { runId } : {}) }
     });
     return result.data;
   } catch (error) {
     console.error("API cleanupTestBookings 錯誤:", error);
+    return { status: 'error', message: error.message };
+  }
+};
+
+/**
+ * [批次名額測試] 執行鎖：同一建案同時只能跑一個名額測試
+ * @param {string} projectId
+ * @param {string} runId 這次測試的識別碼
+ * @param {'acquire'|'renew'|'release'} op
+ */
+export const quotaTestLock = async (projectId, runId, op) => {
+  try {
+    const result = await bookingApiRouter({
+      action: 'quotaTestLock',
+      data: { projectId, testKey: projectId, runId, op }
+    });
+    return result.data;
+  } catch (error) {
+    console.error("API quotaTestLock 錯誤:", error);
     return { status: 'error', message: error.message };
   }
 };

@@ -162,11 +162,14 @@ async function fillUntilRejected(api, c, cap, shouldStop) {
 /**
  * 執行名額測試。report 由呼叫端建立（Vue 可傳 reactive 物件），流程中直接更新以顯示進度。
  * api: { slots({method, subOption}) → timeSlotsByDate, appointments() → 預約中清單,
- *        token(case) → token, save(case, token) → { ok, quota, message }, cleanup() }
+ *        token(case) → 憑證（原樣交給 save）, save(case, 憑證) → { ok, quota, message }, cleanup(),
+ *        heartbeat()（選用：每個案例前延長執行鎖，失敗就中止） }
  */
 export async function runQuotaTest({ batch, batches, groups, rules, menuMethods, api, report, shouldStop = () => false }) {
   const stopped = () => shouldStop();
+  const heartbeat = () => api.heartbeat?.();
   report.phase = 'prepare';
+  await heartbeat();
   await api.cleanup();
 
   const cases = buildSlotCases({ rules, menuMethods });
@@ -199,6 +202,7 @@ export async function runQuotaTest({ batch, batches, groups, rules, menuMethods,
   report.phase = 'slots';
   for (const c of report.slotCases) {
     if (stopped()) { c.status = 'skip'; continue; }
+    await heartbeat();
     c.status = 'running';
     try {
       const cap = Math.max(c.expected, c.displayed ?? 0) + 1;
@@ -241,6 +245,7 @@ export async function runQuotaTest({ batch, batches, groups, rules, menuMethods,
       t.reasons = ['沒有開放此子選項的時段'];
       continue;
     }
+    await heartbeat();
     if (t.slotSum <= t.expected) {
       t.status = 'skip';
       t.reasons = [`各時段可約合計 ${t.slotSum}，不超過總名額剩餘 ${t.expected}`];
@@ -288,6 +293,7 @@ export async function runQuotaTest({ batch, batches, groups, rules, menuMethods,
       basis: c.basis, expected: c.expected, size: RACE_SIZE, status: 'pending', reasons: [], accepted: 0,
     });
     if (stopped()) { rc.status = 'skip'; continue; }
+    await heartbeat();
     rc.status = 'running';
     let prefilled = 0;
     try {
