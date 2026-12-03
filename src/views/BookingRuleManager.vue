@@ -2305,7 +2305,7 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="isPreviewDialogVisible" max-width="880px">
+    <v-dialog v-model="isPreviewDialogVisible" max-width="1100px">
       <v-card v-if="batchToPreview">
         <v-card-title class="d-flex align-center primary-bg">
           <v-icon start>mdi-calendar-search</v-icon>
@@ -2355,7 +2355,7 @@
                 <v-col cols="4" sm="2">
                   <v-sheet rounded border class="pa-2 text-center">
                     <div class="text-h6 font-weight-bold">{{ previewSummary.totalCapacity }}</div>
-                    <div class="text-caption text-grey-darken-1">總名額</div>
+                    <div class="text-caption text-grey-darken-1">時段名額合計</div>
                   </v-sheet>
                 </v-col>
                 <v-col cols="4" sm="2">
@@ -2367,7 +2367,7 @@
                 <v-col cols="4" sm="2">
                   <v-sheet rounded border class="pa-2 text-center">
                     <div class="text-h6 font-weight-bold text-teal">{{ previewSummary.totalRemaining }}</div>
-                    <div class="text-caption text-grey-darken-1">剩餘</div>
+                    <div class="text-caption text-grey-darken-1">時段剩餘合計</div>
                   </v-sheet>
                 </v-col>
                 <v-col cols="4" sm="2">
@@ -2382,79 +2382,103 @@
               <v-alert density="compact" type="info" variant="tonal" class="mb-3 text-caption">
                 {{ previewQuotaScope.label }}（僅計入狀態為「預約中」的預約）
               </v-alert>
+              <v-sheet v-if="previewSubOptionTotalQuotas.length" rounded border class="pa-3 mb-3">
+                <div class="text-subtitle-2 font-weight-bold mb-2">跨日期總上限（本批次設定）</div>
+                <div class="d-flex flex-wrap ga-2">
+                  <v-chip v-for="quota in previewSubOptionTotalQuotas" :key="JSON.stringify([quota.method, quota.subOption])"
+                    color="deep-purple" variant="tonal" label size="small">
+                    {{ quota.method }} / {{ quota.subOption }}：{{ quota.limit === null ? '不限' : `${quota.limit} 名` }}
+                    <span v-if="quota.limit === 0" class="ml-1">（不開放）</span>
+                  </v-chip>
+                </div>
+                <div class="text-caption text-grey-darken-1 mt-2">
+                  此上限為所有日期、時段合計，與下方每時段名額同時適用；上方統計為時段名額加總。
+                  <span v-if="previewQuotaScope.mode === 'shared'">共用範圍內其他批次的總上限仍同時適用，以較低上限為準。</span>
+                </div>
+              </v-sheet>
 
-              <!-- 每日明細 -->
-              <template v-for="(dayData, date) in previewData" :key="date">
-                <div class="d-flex align-center flex-wrap ga-2 mt-3 mb-1">
-                  <span class="font-weight-bold text-primary">{{ formatDateWithWeekday(date) }}</span>
-                  <template v-if="dayData.length > 0">
-                    <v-chip size="x-small" label variant="tonal" color="deep-purple">
-                      已約 {{ getDayStats(dayData).booked }} / {{ getDayStats(dayData).capacity }}
-                    </v-chip>
-                    <v-chip size="x-small" label variant="tonal"
-                      :color="getDayStats(dayData).remaining <= 0 ? 'red' : 'teal'">
-                      {{ getDayStats(dayData).remaining <= 0 ? '額滿' : `剩 ${getDayStats(dayData).remaining} 名` }}
-                    </v-chip>
-                  </template>
+              <div class="preview-filter-bar pa-3 mb-3 rounded-lg">
+                <v-row dense>
+                  <v-col cols="12" sm="4">
+                    <v-select v-model="previewDateFilter" :items="previewDateOptions" label="日期"
+                      clearable variant="outlined" density="compact" hide-details />
+                  </v-col>
+                  <v-col cols="12" sm="5">
+                    <v-autocomplete v-model="previewTargetFilter" :items="previewTargetOptions" label="搜尋方式／子項目"
+                      clearable variant="outlined" density="compact" hide-details />
+                  </v-col>
+                  <v-col cols="12" sm="3">
+                    <v-select v-model="previewStatusFilter" :items="previewStatusOptions" label="時段狀況"
+                      variant="outlined" density="compact" hide-details />
+                  </v-col>
+                </v-row>
+                <div class="d-flex align-center flex-wrap ga-2 mt-2">
+                  <span class="text-caption text-grey-darken-1">顯示 {{ filteredPreviewDays.length }} 天・{{ filteredPreviewSlotCount }} 個時段</span>
+                  <v-btn v-if="previewDateFilter || previewTargetFilter || previewStatusFilter !== 'all'"
+                    size="x-small" variant="text" color="primary" @click="resetPreviewFilters">清除篩選</v-btn>
+                  <v-spacer />
+                  <v-btn size="x-small" variant="text" @click="previewExpandedDates = filteredPreviewDays.map(day => day.date)">全部展開</v-btn>
+                  <v-btn size="x-small" variant="text" @click="previewExpandedDates = []">全部收合</v-btn>
                 </div>
-                <div v-if="dayData.length > 0">
-                  <v-sheet v-for="slot in dayData" :key="slot.time" rounded border class="pa-2 mb-2">
-                    <div class="d-flex align-center flex-wrap ga-2 mb-1">
-                      <v-chip color="indigo" variant="tonal" label size="small">
-                        <v-icon start size="small">mdi-clock-time-four-outline</v-icon>
-                        <strong>{{ slot.time }}</strong>
-                      </v-chip>
-                      <!-- 時段名額 -->
-                      <v-chip color="success" variant="tonal" label size="small">
-                        <v-icon start size="small">mdi-account-group-outline</v-icon>
-                        <span>名額 {{ slot.capacity }}</span>
-                      </v-chip>
-                      <!-- 時段上限（如果有設定） -->
-                      <v-chip v-if="slot.maxCapacity" color="amber" variant="tonal" label size="small">
-                        <v-icon start size="small">mdi-crown-outline</v-icon>
-                        <span>上限 {{ slot.maxCapacity }}</span>
-                      </v-chip>
-                      <v-spacer></v-spacer>
-                      <!-- 已約 / 剩餘 -->
-                      <v-chip color="deep-purple" variant="tonal" label size="small">
-                        <v-icon start size="small">mdi-account-check-outline</v-icon>
-                        <span>已約 {{ slot.booked }}</span>
-                      </v-chip>
-                      <v-chip :color="getSlotRemainingColor(slot)" variant="flat" label size="small">
-                        {{ slot.capacity > 0 && slot.remaining <= 0 ? '額滿' : `剩 ${slot.remaining}` }}
-                      </v-chip>
+              </div>
+              <div v-if="!filteredPreviewDays.length" class="text-center pa-6 text-grey-darken-1" role="status">
+                沒有符合條件的時段
+                <v-btn class="ml-2" variant="text" color="primary" @click="resetPreviewFilters">清除篩選</v-btn>
+              </div>
+              <v-expansion-panels v-else v-model="previewExpandedDates" multiple variant="accordion" class="preview-days">
+                <v-expansion-panel v-for="day in filteredPreviewDays" :key="day.date" :value="day.date">
+                  <v-expansion-panel-title>
+                    <div class="d-flex align-center flex-wrap ga-2 pr-2">
+                      <strong class="text-primary">{{ formatDateWithWeekday(day.date) }}</strong>
+                      <span class="text-caption text-grey-darken-1">{{ day.slots.length }} 個時段</span>
+                      <span class="text-caption">已約 {{ getDayStats(day.slots).booked }} / {{ getDayStats(day.slots).capacity }}</span>
                     </div>
-                    <v-progress-linear
-                      :model-value="slot.capacity > 0 ? (slot.booked / slot.capacity) * 100 : 0"
-                      :color="getSlotRemainingColor(slot)" height="5" rounded class="mb-2"></v-progress-linear>
-                    <div class="d-flex flex-wrap ga-2">
-                      <v-chip v-for="method in previewBatchMethods" :key="method"
-                        :variant="slot.methods.includes(method) ? (isMethodFull(slot, method) ? 'flat' : 'elevated') : 'outlined'"
-                        :color="slot.methods.includes(method) ? (isMethodFull(slot, method) ? 'red' : 'green') : 'grey'"
-                        size="x-small" label>
-                        {{ method }}
-                        <span v-if="slot.methods.includes(method)" class="ml-1">
-                          ({{ getMethodLimitDisplay(slot, method) }})
-                        </span>
-                      </v-chip>
-                      <span v-if="slot.methods.length === 0" class="text-caption text-grey">未指定方式</span>
-                    </div>
-                    <div v-if="previewBatchSubOptions.length > 0" class="mt-1 d-flex flex-wrap ga-1 align-center">
-                      <v-icon size="x-small" color="primary" class="mr-1">mdi-sitemap-outline</v-icon>
-                      <v-chip v-for="subOpt in previewBatchSubOptions" :key="subOpt"
-                        size="x-small" :variant="isSubOptionFull(slot, subOpt) ? 'flat' : 'tonal'"
-                        :color="getSubOptionQuotaColor(slot, subOpt)" label>
-                        {{ getSubOptionQuotaDisplay(slot, subOpt) }}
-                      </v-chip>
-                    </div>
-                  </v-sheet>
-                </div>
-                <div v-else class="text-grey-darken-1 text-caption mb-2">
-                  <v-icon size="small" class="mr-1">mdi-calendar-blank-outline</v-icon>
-                  <span>無設定時段</span>
-                </div>
-                <v-divider></v-divider>
-              </template>
+                  </v-expansion-panel-title>
+                  <v-expansion-panel-text>
+                    <v-table density="compact" class="preview-slot-table">
+                      <thead><tr><th scope="col">時段</th><th scope="col" title="此時段已約人數／總名額">已約 / 名額</th><th scope="col">時段剩餘</th><th scope="col" class="text-right">項目名額</th></tr></thead>
+                      <tbody>
+                        <template v-for="slot in day.slots" :key="slot.time">
+                          <tr>
+                            <td>
+                              <strong>{{ slot.time }}</strong>
+                              <div v-if="previewTargetFilter" class="text-caption text-grey-darken-1">{{ getPreviewTargetDisplay(slot) }}</div>
+                            </td>
+                            <td>{{ slot.booked }} / {{ slot.capacity }}</td>
+                            <td><span :class="slot.remaining <= 0 ? 'text-red-darken-2' : 'text-teal-darken-2'">
+                              {{ slot.capacity === 0 ? '未開放' : slot.remaining <= 0 ? '額滿' : `${slot.remaining} 名` }}
+                            </span></td>
+                            <td class="text-right">
+                              <v-btn size="small" variant="text" color="primary"
+                                :aria-label="`${day.date} ${slot.time} 項目名額詳情`"
+                                :aria-expanded="previewExpandedSlots.includes(`${day.date}|${slot.time}`)"
+                                :append-icon="previewExpandedSlots.includes(`${day.date}|${slot.time}`) ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                                @click="togglePreviewSlot(day.date, slot.time)">詳情</v-btn>
+                            </td>
+                          </tr>
+                          <tr v-if="previewExpandedSlots.includes(`${day.date}|${slot.time}`)">
+                            <td colspan="4" class="preview-slot-details pa-3">
+                              <div v-if="slot.maxCapacity" class="text-caption mb-2">時段總名額上限：{{ slot.maxCapacity }}</div>
+                              <div v-for="method in previewBatchMethods" :key="method" class="mb-2">
+                                <div class="text-body-2 font-weight-medium">{{ method }}
+                                  <span class="text-caption text-grey-darken-1 ml-2">{{ slot.methods.includes(method) ? getMethodLimitDisplay(slot, method) : '未開放' }}</span>
+                                </div>
+                                <div v-if="slot.methods.includes(method)" class="d-flex flex-wrap ga-2 mt-1">
+                                  <v-chip v-for="subOpt in previewMethodSubOptionsMap[method] || []" :key="subOpt"
+                                    size="small" variant="tonal" :color="getSubOptionQuotaColor(slot, subOpt)" label>
+                                    {{ getSubOptionQuotaDisplay(slot, subOpt) }}
+                                  </v-chip>
+                                </div>
+                              </div>
+                              <div v-if="!previewBatchMethods.length" class="text-caption">未指定方式</div>
+                            </td>
+                          </tr>
+                        </template>
+                      </tbody>
+                    </v-table>
+                  </v-expansion-panel-text>
+                </v-expansion-panel>
+              </v-expansion-panels>
             </template>
           </div>
         </v-card-text>
@@ -2819,6 +2843,27 @@
                 </v-menu>
               </v-col>
             </v-row>
+            <v-sheet v-if="availableBatchSubOptions.length" rounded="lg" border class="pa-4 mt-4">
+              <div class="text-subtitle-1 font-weight-bold mb-2">子項目跨日期總名額上限</div>
+              <div class="text-body-2 text-grey-darken-1 mb-3">
+                所有日期、時段合計的上限；留空＝不限，0＝不開放。只計入「預約中」，取消後釋出名額。
+                每個時段的上限請在下方另行設定，兩種上限會同時檢查。
+                {{ editedBatch.quotaMode === 'isolated'
+                  ? '獨立名額：只計算本批次。'
+                  : '共用名額：合計相同預約項目及共用群組內各批次的預約；多個批次設有總上限時，以較低上限為準。' }}
+              </div>
+              <template v-for="(subOptions, method) in batchMethodSubOptionsMap" :key="method">
+                <v-row v-if="subOptions.length" dense>
+                  <v-col v-for="subOption in subOptions" :key="subOption" cols="12" sm="6" md="4">
+                    <v-text-field :model-value="getSubOptionTotalLimit(method, subOption)"
+                      @update:model-value="setSubOptionTotalLimit(method, subOption, $event)"
+                      :label="`${method} / ${subOption}：總上限`" type="number" min="0" step="1"
+                      placeholder="不限" clearable variant="outlined" density="compact"
+                      :rules="[validSubOptionTotalLimit]" />
+                  </v-col>
+                </v-row>
+              </template>
+            </v-sheet>
           </v-form>
           <v-divider class="my-4"></v-divider>
 
@@ -3193,7 +3238,7 @@
                 <v-row dense>
                   <v-col cols="12" sm="6">
                     <v-text-field v-model="methodModeCapacity" type="number" min="1"
-                      :label="methodModeUnlimited ? '該方式名額（無限制）' : '該方式名額（必填）'"
+                      :label="methodModeUnlimited ? '每時段該方式名額（無限制）' : '每時段該方式名額（必填）'"
                       variant="outlined" density="compact" hide-details
                       :placeholder="methodModeUnlimited ? '共用時段總名額' : '請輸入 1 以上'"
                       :disabled="methodModeUnlimited"></v-text-field>
@@ -3279,12 +3324,19 @@
                           </v-chip>
                         </v-list-item-title>
                         <v-list-item-subtitle class="text-caption">
-                          <span>{{ row.target.label }}名額：</span>
+                          <span>{{ row.target.label }}每時段名額：</span>
                           <strong v-if="row.unlimited" class="text-warning">無限制</strong>
                           <strong v-else>{{ row.capacity }}</strong>
                           <span class="mx-1">|</span>
                           <span>時段總名額：{{ row.slotCapacity }}</span>
                         </v-list-item-subtitle>
+                        <div v-if="row.target.type === 'subOption'" class="mt-1 mb-1">
+                          <v-chip size="small" color="deep-purple" variant="tonal" label
+                            title="本批次設定的跨日期總上限；共用範圍內其他批次的限制仍同時適用。">
+                            跨日期總上限：{{ row.totalCapacity === '' ? '不限' : `${row.totalCapacity} 名` }}
+                            <span v-if="row.totalCapacity === 0" class="ml-1">（不開放）</span>
+                          </v-chip>
+                        </div>
                         <template v-slot:append>
                           <v-btn icon="mdi-close-circle-outline" size="x-small" color="error" variant="text"
                             density="compact" @click="removeMethodFromSlotCoverage(row.dateKey, row.slot, row.target)"
@@ -5646,6 +5698,63 @@ const saveDynamicFieldsConfig = async () => {
 const batchToDelete = ref(null);
 const batchToPreview = ref(null);
 const previewData = ref({});
+const previewDateFilter = ref(null);
+const previewTargetFilter = ref(null);
+const previewStatusFilter = ref('all');
+const previewExpandedDates = ref([]);
+const previewExpandedSlots = ref([]);
+const previewStatusOptions = [
+  { title: '全部時段', value: 'all' },
+  { title: '已有預約', value: 'booked' },
+  { title: '時段總名額已滿', value: 'full' },
+];
+const previewDateOptions = computed(() => Object.keys(previewData.value).sort()
+  .filter(date => previewData.value[date].length)
+  .map(date => ({ title: formatDateWithWeekday(date), value: date })));
+const previewTargetOptions = computed(() => previewBatchMethods.value.flatMap(method => [
+  { title: method, value: JSON.stringify([method]) },
+  ...(previewMethodSubOptionsMap.value[method] || []).map(sub => ({
+    title: `${method} / ${sub}`, value: JSON.stringify([method, sub]),
+  })),
+]));
+const filteredPreviewDays = computed(() => {
+  const target = previewTargetFilter.value ? JSON.parse(previewTargetFilter.value) : null;
+  return Object.keys(previewData.value).sort()
+    .filter(date => !previewDateFilter.value || previewDateFilter.value === date)
+    .map(date => ({ date, slots: previewData.value[date].filter(slot => {
+      if (previewStatusFilter.value === 'booked' && slot.booked <= 0) return false;
+      if (previewStatusFilter.value === 'full' && !(slot.capacity > 0 && slot.remaining <= 0)) return false;
+      if (target) {
+        if (!slot.methods.includes(target[0])) return false;
+        const limit = target.length > 1 ? slot.subOptionLimits?.[target[1]] : slot.methodLimits?.[target[0]];
+        if (limit != null && limit !== '' && Number(limit) <= 0) return false;
+      }
+      return true;
+    }) }))
+    .filter(day => day.slots.length);
+});
+const filteredPreviewSlotCount = computed(() => filteredPreviewDays.value.reduce((sum, day) => sum + day.slots.length, 0));
+watch([previewDateFilter, previewTargetFilter, previewStatusFilter], () => {
+  previewExpandedDates.value = filteredPreviewDays.value.slice(0, 1).map(day => day.date);
+  previewExpandedSlots.value = [];
+});
+function resetPreviewFilters() {
+  previewDateFilter.value = null;
+  previewTargetFilter.value = null;
+  previewStatusFilter.value = 'all';
+}
+function togglePreviewSlot(date, time) {
+  const key = `${date}|${time}`;
+  previewExpandedSlots.value = previewExpandedSlots.value.includes(key)
+    ? previewExpandedSlots.value.filter(value => value !== key)
+    : [...previewExpandedSlots.value, key];
+}
+function getPreviewTargetDisplay(slot) {
+  if (!previewTargetFilter.value) return '';
+  const [method, sub] = JSON.parse(previewTargetFilter.value);
+  return sub ? getSubOptionQuotaDisplay(slot, sub) : `${method}：${getMethodLimitDisplay(slot, method)}`;
+}
+
 const isPreviewLoading = ref(false);
 const isDeleting = ref(false);
 
@@ -5837,10 +5946,22 @@ const defaultBatch = {
   bookingStart: '',
   bookingEnd: '',
   dailyRules: {},
+  subOptionTotalLimits: [],
   quotaMode: 'shared', // 名額計算模式：'shared' 共用名額 | 'isolated' 獨立名額
   sharedScope: 'sameItem', // 共用範圍：'sameItem' 相同預約項目分批（免設定）| 'crossItem' 跨不同預約項目（需群組）
 };
 const editedBatch = ref({ ...defaultBatch });
+const validSubOptionTotalLimit = value => value === '' || value == null ||
+  (Number.isSafeInteger(Number(value)) && Number(value) >= 0) || '請輸入 0 以上的整數，或留空不限';
+function getSubOptionTotalLimit(method, subOption) {
+  return editedBatch.value.subOptionTotalLimits?.find(q => q.method === method && q.subOption === subOption)?.limit ?? '';
+}
+function setSubOptionTotalLimit(method, subOption, value) {
+  const limits = (editedBatch.value.subOptionTotalLimits || []).filter(q => q.method !== method || q.subOption !== subOption);
+  if (value !== '' && value != null) limits.push({ method, subOption, limit: Number(value) });
+  editedBatch.value.subOptionTotalLimits = limits;
+}
+
 const selectedDaysForEditing = ref([]);
 const isLoadingBatchData = ref(false); // 防止編輯載入時 watcher 清空已選日期
 // 快速新增時段面板的暫存狀態
@@ -6504,6 +6625,7 @@ async function openBatchDialog(item = null) {
 
     editedBatch.value = {
       ...itemFromServer,
+      subOptionTotalLimits: structuredClone(itemFromServer.subOptionTotalLimits || []),
       dailyRules,
       quotaMode: itemFromServer.quotaMode || 'shared',  // 向下相容：舊批次預設 shared
       _originalQuotaMode: itemFromServer.quotaMode || 'shared',
@@ -6515,7 +6637,7 @@ async function openBatchDialog(item = null) {
       customBookingType.value = item.bookingType;
     }
   } else {
-    editedBatch.value = { ...defaultBatch, dailyRules: {}, quotaMode: 'shared' };
+    editedBatch.value = { ...defaultBatch, dailyRules: {}, subOptionTotalLimits: [], quotaMode: 'shared' };
   }
 
   // 依目前批次推算「要與哪些項目共用名額」的勾選（僅 shared + crossItem）
@@ -6670,6 +6792,18 @@ const previewMethodSubOptionsMap = computed(() => {
   return map;
 });
 
+// 使用預覽批次的設定，避免顯示其他編輯中批次的未儲存名額。
+const previewSubOptionTotalQuotas = computed(() => {
+  const limits = batchToPreview.value?.subOptionTotalLimits || [];
+  return Object.entries(previewMethodSubOptionsMap.value).flatMap(([method, subOptions]) =>
+    subOptions.map(subOption => ({
+      method,
+      subOption,
+      limit: limits.find(q => q.method === method && q.subOption === subOption)?.limit ?? null,
+    }))
+  );
+});
+
 // [批次預覽] 全批次總覽統計
 const previewSummary = computed(() => {
   let totalCapacity = 0, totalBooked = 0, slotCount = 0, fullSlots = 0, dayCount = 0;
@@ -6694,6 +6828,10 @@ const previewSummary = computed(() => {
 });
 
 async function openPreviewDialog(item) {
+  resetPreviewFilters();
+  previewExpandedDates.value = [];
+  previewExpandedSlots.value = [];
+  previewData.value = {};
   batchToPreview.value = item;
   isPreviewDialogVisible.value = true;
   isPreviewLoading.value = true;
@@ -6771,6 +6909,7 @@ async function openPreviewDialog(item) {
       }
     }
     previewData.value = formattedData;
+    previewExpandedDates.value = Object.keys(formattedData).filter(date => formattedData[date].length).slice(0, 1);
   } catch (error) {
     showSnackbar(`讀取預覽資料失敗: ${error.message}`, 'error');
   } finally {
@@ -7446,6 +7585,7 @@ const methodModeCoverage = computed(() => {
             slot,
             capacity: info.display,
             unlimited: info.unlimited,
+            totalCapacity: getSubOptionTotalLimit(target.method, target.subOption),
             slotCapacity: daySlot.capacity || 0,
             parentEnabled
           });
@@ -8268,6 +8408,31 @@ watch(menuAppEnd, (isOpen) => {
 </script>
 
 <style scoped>
+.preview-filter-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+.preview-days :deep(.v-expansion-panel-text__wrapper) { padding: 0 12px 12px; }
+.preview-slot-table :deep(th), .preview-slot-table :deep(td) { white-space: nowrap; }
+.preview-slot-table :deep(td .text-caption) { white-space: normal; max-width: 240px; }
+.preview-slot-table :deep(.preview-slot-details) {
+  white-space: normal;
+  background: rgba(var(--v-theme-on-surface), 0.025);
+}
+@media (max-width: 600px) {
+  .preview-filter-bar { position: static; }
+  .preview-days :deep(.v-expansion-panel-title) { padding: 12px; }
+  .preview-slot-table :deep(th), .preview-slot-table :deep(td) { padding: 4px; font-size: 12px; }
+  .preview-slot-table :deep(table) { table-layout: fixed; width: 100%; }
+  .preview-slot-table :deep(th) { white-space: normal; }
+  .preview-slot-table :deep(.v-btn) { min-width: 0; padding: 0 4px; font-size: 12px; }
+  .preview-slot-table :deep(td .text-caption) { max-width: 100px; }
+}
+
 /* LOGO 尺寸預覽：模擬 BookingPage 頂部呈現，尺寸定義需與 BookingPage.vue 的 .booking-page-logo--* 一致 */
 .logo-preview-bar {
   display: flex;

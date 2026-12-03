@@ -37,6 +37,7 @@
 
 
 
+const { readTotalQuota, checkTotalQuota } = require("./bookingTotalQuota");
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
 const axios = require("axios");
@@ -11155,6 +11156,15 @@ exports.updateAppointmentByAdmin = onCall({ region: "asia-east1", cors: true, se
       } // --- 日期/時段變更檢查結束 ---
 
       // --- 準備更新資料 ---
+      const currentForQuota = appointmentDoc.data();
+      const candidateForQuota = { ...currentForQuota, ...bookingPayload };
+      const quotaChanged = ['bookingType', 'inspectionMethod', 'bookingSubOption', 'batchCode', 'status', 'isDeleted']
+        .some(key => candidateForQuota[key] !== currentForQuota[key]);
+      if (!force && quotaChanged && candidateForQuota.status === '預約中' && !candidateForQuota.isDeleted) {
+        const commitTotalQuota = await checkTotalQuota(db, candidateForQuota, transaction, { id: appointmentId });
+        commitTotalQuota();
+      }
+
       const batchForTx = transaction;
       let combinedPayload = {}; // ✓ 收集實際更新
 
@@ -15892,6 +15902,11 @@ async function _handleGetAvailableSlots(data) {
     }
     // --- END: 根據 quotaMode 決定名額查詢邏輯 ---
 
+    const totalQuota = await readTotalQuota(db, {
+      projectId, bookingType, batchCode: batchData.batchCode,
+      inspectionMethod: bookingMethod, bookingSubOption: subOption,
+    });
+
     const bookingsCount = {};
     const subOptionBookingsCount = {};
     const methodBookingsCount = {}; // 各方式個別預約數
@@ -16017,6 +16032,8 @@ async function _handleGetAvailableSlots(data) {
             const currentBookings = bookingsCount[bookingKey] || 0;
             remaining = Math.max(0, cap - currentBookings);
           }
+
+          remaining = Math.min(remaining, totalQuota.remaining);
 
           if (remaining > 0) {
             slotsForDay.push(`${timeSlot} (尚餘 ${remaining} 位)`);
@@ -16377,6 +16394,11 @@ async function _handleSaveBooking(data) {
           throw new HttpsError("resource-exhausted", `SLOT_FULL: 此時段總名額剛好額滿，請返回上一步重新選擇時段。`);
         }
       }
+      const commitTotalQuota = await checkTotalQuota(db, {
+        projectId, bookingType: bookingData.bookingType, batchCode,
+        inspectionMethod: bookingData.bookingMethod, bookingSubOption: bookingData.subOption,
+      }, transaction);
+
       const bookingCode = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.split('').sort(() => 0.5 - Math.random()).join('').substring(0, 6);
       const now = new Date();
       const timeStr = now.toLocaleTimeString('sv-SE', { timeZone: 'Asia/Taipei', hour12: false }).replace(/:/g, '-');
@@ -16404,6 +16426,7 @@ async function _handleSaveBooking(data) {
         source: 'bookingPage',   // 新增：標註此筆預約為「前台預約頁」建立（與後台 'admin' 區隔）
         ...(isTestMode ? { isTest: true } : {}),
       };
+      commitTotalQuota();
       transaction.set(appointmentRef, newAppointmentData);
       return { bookingCode, newAppointmentData };
     });
@@ -18132,6 +18155,10 @@ async function _handleAddAppointmentAdmin(data) {
         console.log(`[${functionName}] Transaction: Force flag is true, skipping capacity check.`);
       }
 
+      const commitTotalQuota = force || (newBookingData.status && newBookingData.status !== '預約中') ? () => {} : await checkTotalQuota(db, {
+        ...newBookingData, projectId, batchCode, bookingSubOption: newBookingData.subOption,
+      }, transaction, { bookingCode: cancelBookingCode });
+
       const batchForTx = transaction;
       if (cancelBookingCode) {
         const oldAppointmentsQuery = db.collection("appointments")
@@ -18145,6 +18172,7 @@ async function _handleAddAppointmentAdmin(data) {
         }
       }
 
+      commitTotalQuota();
       const bookingCode = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.split('').sort(() => 0.5 - Math.random()).join('').substring(0, 6);
       const now = new Date();
       const timeStr = now.toLocaleTimeString('sv-SE', { timeZone: 'Asia/Taipei', hour12: false }).replace(/:/g, '-');
@@ -18463,6 +18491,15 @@ async function _handleUpdateAppointmentByAdmin(data) {
         else if (force) { console.log(`TX: Force mode enabled, skipping capacity check.`); }
         else { console.log(`TX: Rule check was skipped, skipping capacity check.`); }
         console.log(`[${functionName}] TX: Rule and capacity checks done (or bypassed).`);
+      }
+
+      const currentForQuota = appointmentDoc.data();
+      const candidateForQuota = { ...currentForQuota, ...bookingPayload };
+      const quotaChanged = ['bookingType', 'inspectionMethod', 'bookingSubOption', 'batchCode', 'status', 'isDeleted']
+        .some(key => candidateForQuota[key] !== currentForQuota[key]);
+      if (!force && quotaChanged && candidateForQuota.status === '預約中' && !candidateForQuota.isDeleted) {
+        const commitTotalQuota = await checkTotalQuota(db, candidateForQuota, transaction, { id: appointmentId });
+        commitTotalQuota();
       }
 
       const batchForTx = transaction;
