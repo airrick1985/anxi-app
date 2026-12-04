@@ -21,6 +21,12 @@ test('開放邊界、台灣時區、Timestamp 與未設定截止日期', () => {
   }
 });
 
+test('手動截止的批次不自動開啟可見性；依時間與手動開放照舊', () => {
+  assert.equal(openingKey({ ...batch, openOverride: 'closed' }, now), null);
+  assert.equal(openingKey({ ...batch, openOverride: 'open' }, now), openingKey(batch, now));
+  assert.equal(openingKey({ ...batch, openOverride: null }, now), openingKey(batch, now));
+});
+
 function fixture(data = batch, config = {}) {
   const stored = { ...data };
   const writes = [];

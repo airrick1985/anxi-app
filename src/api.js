@@ -3825,6 +3825,7 @@ export async function saveBatchWithRules(payload) {
     }
     delete dataToSave.dailyRules;
     delete dataToSave.customerVisibilityOpeningKey; // 後端開放紀錄，避免舊畫面覆寫
+    delete dataToSave.openOverride; // 手動開放／截止只由批次列表切換，避免編輯對話框的舊值覆寫
     delete dataToSave._originalQuotaMode; // 移除前端暫存的比對用欄位，不寫入 Firestore
     if (!isNewBatch) {
       delete dataToSave.isDeleted;

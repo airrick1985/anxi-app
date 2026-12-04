@@ -281,19 +281,20 @@
                   <span class="mk-btn"><i class="mdi mdi-plus"></i>新增批次</span>
                 </div>
                 <div class="mk-table">
-                  <div class="mk-tr mk-th"><span>批次代號</span><span>預約項目</span><span>名額模式</span><span>批次狀態</span><span>預約項目對外顯示</span><span>操作</span></div>
-                  <div class="mk-tr"><span>A1</span><span>初驗</span><span><span class="mk-chip info">共用名額</span></span><span><span class="mk-chip ok">開放中</span></span><span><span class="mk-sw on"></span>客戶可見</span><span><i class="mdi mdi-eye"></i><i class="mdi mdi-pencil"></i><i class="mdi mdi-delete"></i></span></div>
-                  <div class="mk-tr"><span>B1</span><span>複驗</span><span><span class="mk-chip grey">獨立名額</span></span><span><span class="mk-chip grey">尚未開放</span></span><span><span class="mk-sw"></span>已對客戶隱藏</span><span><i class="mdi mdi-eye"></i><i class="mdi mdi-pencil"></i><i class="mdi mdi-delete"></i></span></div>
+                  <div class="mk-tr mk-th"><span>批次代號</span><span>預約項目</span><span class="mk-span2">批次狀態</span><span class="mk-span2">批次開放</span><span>操作</span></div>
+                  <div class="mk-tr"><span>A1</span><span>初驗</span><span class="mk-span2"><span class="mk-chip ok">開放中</span></span><span class="mk-span2 mk-stack"><span class="mk-seg"><b class="on">依時間</b><b>開放</b><b>截止</b></span><span><span class="mk-sw on"></span> 項目客戶可見</span></span><span><i class="mdi mdi-eye"></i><i class="mdi mdi-pencil"></i><i class="mdi mdi-delete"></i></span></div>
+                  <div class="mk-tr"><span>B1</span><span>複驗</span><span class="mk-span2"><span class="mk-chip err">已截止（手動）</span></span><span class="mk-span2 mk-stack"><span class="mk-seg"><b>依時間</b><b>開放</b><b class="on err">截止</b></span><span><span class="mk-sw on"></span> 項目客戶可見</span></span><span><i class="mdi mdi-eye"></i><i class="mdi mdi-pencil"></i><i class="mdi mdi-delete"></i></span></div>
                 </div>
               </div>
             </div>
           </GuideFigure>
           <ul class="g-list">
-            <li><b>批次狀態：</b>尚未開放／開放中／已截止</li>
+            <li><b>批次狀態：</b>尚未開放／開放中／已截止；手動設定時加註（手動）</li>
+            <li><b>批次開放：</b>依時間＝照預約開放區間；開放／截止＝不看時間，立即生效。手動開放時，項目會一併改為客戶可見</li>
             <li>時間欄位旁的 <i class="mdi mdi-pencil"></i> 可直接改單一時間</li>
             <li><i class="mdi mdi-eye"></i> 預覽：每天每時段的已約、剩餘、額滿</li>
             <li><i class="mdi mdi-test-tube"></i> 名額測試（僅超級管理員）：用測試預約把每個時段填滿，確認額滿後送不出，測完自動刪除</li>
-            <li><b>客戶可見：</b>控制整個預約項目的入口。到預約開放時間會自動打開，也可手動關閉。</li>
+            <li><b>客戶可見：</b>控制整個預約項目的入口，同項目的批次共用。到預約開放時間會自動打開，也可手動關閉。</li>
           </ul>
           <div class="g-tip"><b>下一步：</b>到「戶別資料管理」把批次代號填給戶別。</div>
         </section>
@@ -601,7 +602,7 @@
           <ul class="g-check">
             <li><i class="mdi mdi-check-circle"></i>系統開放狀態：預約系統啟用中</li>
             <li><i class="mdi mdi-check-circle"></i>預約項目：客戶可見（批次管理）</li>
-            <li><i class="mdi mdi-check-circle"></i>批次：開放中（在預約開放時間內）</li>
+            <li><i class="mdi mdi-check-circle"></i>批次：開放中（在預約開放時間內，或手動開放）</li>
             <li><i class="mdi mdi-check-circle"></i>戶別：預約系統開關打開，且已填批次代號</li>
           </ul>
 
@@ -1008,7 +1009,7 @@ const setupFlow = [
 
 const faqs = [
   { q: '客戶說找不到自己的戶別？', a: '確認該戶「預約系統開關」已打開。' },
-  { q: '客戶說「尚未開放」？', a: '依序檢查：系統開放狀態、預約項目客戶可見、批次在預約開放時間內、戶別已填批次代號且與批次代號完全一樣。' },
+  { q: '客戶說「尚未開放」？', a: '依序檢查：系統開放狀態、預約項目客戶可見、批次開放中（依時間或手動開放）、戶別已填批次代號且與批次代號完全一樣。' },
   { q: '某個方式選不到或沒有日期？', a: '批次裡這個方式的名額是 0 或沒有勾選。新增的方式預設未開放，要到批次開名額。' },
   { q: '驗證碼一直錯誤？', a: '比對戶別資料總表「買方身分證(驗證碼)」，英文大小寫要一致；多位買方用「/」分隔。' },
   { q: '一戶有多位買方，身分證(驗證碼)怎麼填？', a: '在戶別資料總表「買方身分證(驗證碼)」填入每位買方的號碼，用「/」隔開，例如 A123456789/B223456789。任一位輸入自己的號碼都能通過，預約、上傳報告、客戶回傳都適用。也可以用空白或「、」分隔。' },
@@ -1727,6 +1728,23 @@ onBeforeUnmount(() => {
 .mk-chip.warn { background: #fff0d6; color: var(--g-warn); }
 .mk-chip.info { background: var(--g-primary-soft); color: var(--g-primary); }
 .mk-chip.ok { background: #e6f4ea; color: var(--g-ok); }
+.mk-chip.err { background: #fdecea; color: var(--g-err); }
+.mk-seg {
+  display: inline-flex;
+  border: 1px solid var(--g-border);
+  border-radius: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.mk-seg b {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  color: #59636e;
+}
+.mk-seg b + b { border-left: 1px solid var(--g-border); }
+.mk-seg b.on { background: var(--g-primary-soft); color: var(--g-primary); }
+.mk-seg b.on.err { background: #fdecea; color: var(--g-err); }
 .mk-sw {
   display: inline-block;
   width: 30px;
@@ -1919,6 +1937,12 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+.mk-tr > span.mk-span2 { grid-column: span 2; }
+.mk-tr > span.mk-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  white-space: nowrap;
 }
 .mk-th {
   background: #fafbfc;

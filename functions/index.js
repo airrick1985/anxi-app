@@ -105,6 +105,7 @@ const { DateTime } = require('luxon'); // ✅ 處理台灣時區
 const {
   toTaipeiDateStr, taipeiMidnight, buildBookingChanges, resolveNotifyRecipients, escapeHtml,
 } = require('./bookingChangeNotify');
+const { getBatchOpenOverride, BATCH_MANUALLY_CLOSED_MESSAGE } = require('./utils/batchOpenOverride');
 
 const { HttpsError, onRequest } = require("firebase-functions/v2/https");
 // 帳號停用守衛：onCall 執行前先擋下已停用的操作者（人員管理一鍵停用）
@@ -813,32 +814,38 @@ exports.getAvailableSlots = onCall(async (request) => {
     const batchId = batchDoc.id;
     console.log(`[${functionName}] Found active batch: ${batchId}`); // ✓ Log
 
-    // 步驟 2.1: 驗證申請期間 (邏輯不變，但增加 Log)
-    let applicationStart, applicationEnd;
-    try {
-      if (batchData.applicationStart?.toDate) applicationStart = batchData.applicationStart.toDate();
-      else if (batchData.applicationStart?.seconds) applicationStart = new Date(batchData.applicationStart.seconds * 1000);
-      else applicationStart = new Date(batchData.applicationStart);
-
-      if (batchData.applicationEnd?.toDate) applicationEnd = batchData.applicationEnd.toDate();
-      else if (batchData.applicationEnd?.seconds) applicationEnd = new Date(batchData.applicationEnd.seconds * 1000);
-      else applicationEnd = new Date(batchData.applicationEnd);
-
-      if (isNaN(applicationStart.getTime()) || isNaN(applicationEnd.getTime())) throw new Error('Invalid date format');
-    } catch (dateError) {
-      console.error(`[${functionName}] ERROR: Invalid date format in batch ${batchId}.`, dateError); // ✓ Log 錯誤
-      throw new HttpsError("failed-precondition", `此預約批次 (${batchData.batchCode}) 的時間格式不正確，請聯繫管理員。`);
+    // 步驟 2.1: 驗證申請期間；批次手動開放／截止時不看時間
+    const openOverride = getBatchOpenOverride(batchData);
+    if (openOverride === 'closed') {
+      throw new HttpsError("failed-precondition", BATCH_MANUALLY_CLOSED_MESSAGE);
     }
-    const now = new Date();
-    if (now < applicationStart) {
-      const startTimeString = applicationStart.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
-      console.warn(`[${functionName}] WARN: Booking not yet open.`); // ✓ Log 警告
-      throw new HttpsError("failed-precondition", `此預約尚未開放，請於 ${startTimeString} 後再試。`);
-    }
-    if (now > applicationEnd) {
-      const endTimeString = applicationEnd.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
-      console.warn(`[${functionName}] WARN: Booking already closed.`); // ✓ Log 警告
-      throw new HttpsError("failed-precondition", `此預約已於 ${endTimeString} 截止。`);
+    if (openOverride !== 'open') {
+      let applicationStart, applicationEnd;
+      try {
+        if (batchData.applicationStart?.toDate) applicationStart = batchData.applicationStart.toDate();
+        else if (batchData.applicationStart?.seconds) applicationStart = new Date(batchData.applicationStart.seconds * 1000);
+        else applicationStart = new Date(batchData.applicationStart);
+
+        if (batchData.applicationEnd?.toDate) applicationEnd = batchData.applicationEnd.toDate();
+        else if (batchData.applicationEnd?.seconds) applicationEnd = new Date(batchData.applicationEnd.seconds * 1000);
+        else applicationEnd = new Date(batchData.applicationEnd);
+
+        if (isNaN(applicationStart.getTime()) || isNaN(applicationEnd.getTime())) throw new Error('Invalid date format');
+      } catch (dateError) {
+        console.error(`[${functionName}] ERROR: Invalid date format in batch ${batchId}.`, dateError); // ✓ Log 錯誤
+        throw new HttpsError("failed-precondition", `此預約批次 (${batchData.batchCode}) 的時間格式不正確，請聯繫管理員。`);
+      }
+      const now = new Date();
+      if (now < applicationStart) {
+        const startTimeString = applicationStart.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
+        console.warn(`[${functionName}] WARN: Booking not yet open.`); // ✓ Log 警告
+        throw new HttpsError("failed-precondition", `此預約尚未開放，請於 ${startTimeString} 後再試。`);
+      }
+      if (now > applicationEnd) {
+        const endTimeString = applicationEnd.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
+        console.warn(`[${functionName}] WARN: Booking already closed.`); // ✓ Log 警告
+        throw new HttpsError("failed-precondition", `此預約已於 ${endTimeString} 截止。`);
+      }
     }
     console.log(`[${functionName}] Application period check passed.`); // ✓ Log
 
@@ -1020,14 +1027,18 @@ exports.getBookingInitialData = onCall({ memory: "512MiB" }, async (request) => 
       const bType = batchData.bookingType;
 
       if (bType) {
-        // 檢查是否在開放期間（用於 activeBookingTypes）
+        // 檢查是否在開放期間（用於 activeBookingTypes）；手動開放／截止優先於時間
+        const openOverride = getBatchOpenOverride(batchData);
         const now = new Date();
         const applicationStart = batchData.applicationStart ? new Date(batchData.applicationStart) : null;
         const applicationEnd = batchData.applicationEnd ? new Date(batchData.applicationEnd) : null;
 
-        if (applicationStart && applicationEnd && now >= applicationStart && now <= applicationEnd) {
+        if (openOverride === 'open' || (!openOverride && applicationStart && applicationEnd && now >= applicationStart && now <= applicationEnd)) {
           activeBookingTypesSet.add(bType);
         }
+
+        // 手動截止的批次不列入時間表，前台不會顯示為即將開放
+        if (openOverride === 'closed') return;
 
         // 構建 allBatchSchedules（包含完整的預約時間表和 preDisplayOnFrontend）
         if (!allBatchSchedulesMap[bType]) {
@@ -10800,6 +10811,16 @@ exports.getProjectBatchDetails = onCall(async (request) => {
         // 日期無效時，狀態維持 '狀態不明'
       }
 
+      // 批次手動開放／截止優先於時間
+      const openOverride = getBatchOpenOverride(data);
+      if (openOverride === 'open') {
+        statusText = '開放中（手動）';
+        color = 'green';
+      } else if (openOverride === 'closed') {
+        statusText = '已截止（手動）';
+        color = 'red-darken-1';
+      }
+
       if (!batchDetails[bookingType]) {
         batchDetails[bookingType] = {};
       }
@@ -15826,27 +15847,34 @@ async function _handleGetAvailableSlots(data) {
     const batchDoc = batchQuery.docs[0];
     const batchData = batchDoc.data();
     const batchId = batchDoc.id;
-    let applicationStart, applicationEnd;
-    try {
-      if (batchData.applicationStart?.toDate) applicationStart = batchData.applicationStart.toDate();
-      else if (batchData.applicationStart?.seconds) applicationStart = new Date(batchData.applicationStart.seconds * 1000);
-      else applicationStart = new Date(batchData.applicationStart);
-      if (batchData.applicationEnd?.toDate) applicationEnd = batchData.applicationEnd.toDate();
-      else if (batchData.applicationEnd?.seconds) applicationEnd = new Date(batchData.applicationEnd.seconds * 1000);
-      else applicationEnd = new Date(batchData.applicationEnd);
-      if (isNaN(applicationStart.getTime()) || isNaN(applicationEnd.getTime())) throw new Error('Invalid date format');
-    } catch (dateError) {
-      throw new HttpsError("failed-precondition", `此預約批次 (${batchData.batchCode}) 的時間格式不正確，請聯繫管理員。`);
+    // 批次手動開放／截止時不看預約開放區間；內部代填不受限制
+    const openOverride = getBatchOpenOverride(batchData);
+    if (!isDevBypass && openOverride === 'closed') {
+      throw new HttpsError("failed-precondition", BATCH_MANUALLY_CLOSED_MESSAGE);
     }
-    const now = new Date();
-    if (!isDevBypass) {
-      if (now < applicationStart) {
-        const startTimeString = applicationStart.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
-        throw new HttpsError("failed-precondition", `此預約尚未開放，請於 ${startTimeString} 後再試。`);
+    if (openOverride !== 'open') {
+      let applicationStart, applicationEnd;
+      try {
+        if (batchData.applicationStart?.toDate) applicationStart = batchData.applicationStart.toDate();
+        else if (batchData.applicationStart?.seconds) applicationStart = new Date(batchData.applicationStart.seconds * 1000);
+        else applicationStart = new Date(batchData.applicationStart);
+        if (batchData.applicationEnd?.toDate) applicationEnd = batchData.applicationEnd.toDate();
+        else if (batchData.applicationEnd?.seconds) applicationEnd = new Date(batchData.applicationEnd.seconds * 1000);
+        else applicationEnd = new Date(batchData.applicationEnd);
+        if (isNaN(applicationStart.getTime()) || isNaN(applicationEnd.getTime())) throw new Error('Invalid date format');
+      } catch (dateError) {
+        throw new HttpsError("failed-precondition", `此預約批次 (${batchData.batchCode}) 的時間格式不正確，請聯繫管理員。`);
       }
-      if (now > applicationEnd) {
-        const endTimeString = applicationEnd.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
-        throw new HttpsError("failed-precondition", `此預約已於 ${endTimeString} 截止。`);
+      const now = new Date();
+      if (!isDevBypass) {
+        if (now < applicationStart) {
+          const startTimeString = applicationStart.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
+          throw new HttpsError("failed-precondition", `此預約尚未開放，請於 ${startTimeString} 後再試。`);
+        }
+        if (now > applicationEnd) {
+          const endTimeString = applicationEnd.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
+          throw new HttpsError("failed-precondition", `此預約已於 ${endTimeString} 截止。`);
+        }
       }
     }
     const linksQuery = await db.collection('batchRuleLinks')
@@ -16126,10 +16154,14 @@ async function _handleGetBookingInitialData(data) {
       const end = parseDateStr(data.applicationEnd);
 
       let isOpened = false;
+      const openOverride = getBatchOpenOverride(data);
 
-      console.log(`[DEBUG] Batch ${doc.id} (${bType}) => start: ${start ? start.toISOString() : null}, end: ${end ? end.toISOString() : null}`);
+      console.log(`[DEBUG] Batch ${doc.id} (${bType}) => start: ${start ? start.toISOString() : null}, end: ${end ? end.toISOString() : null}, override: ${openOverride}`);
 
-      if (start && end && now >= start && now <= end) {
+      if (openOverride) {
+        // 手動開放／截止優先於時間
+        isOpened = openOverride === 'open';
+      } else if (start && end && now >= start && now <= end) {
         isOpened = true;
       } else if (start && !end && now >= start) {
         isOpened = true;
@@ -16140,8 +16172,8 @@ async function _handleGetBookingInitialData(data) {
         activeBookingTypesSet.add(bType);
       }
 
-      // 新增：收集所有批次時段資訊（無論是否開放）
-      if (bType) {
+      // 新增：收集所有批次時段資訊（無論是否開放）；手動截止的批次不列入，前台不會顯示為即將開放
+      if (bType && openOverride !== 'closed') {
         if (!allBatchSchedules[bType]) {
           allBatchSchedules[bType] = [];
         }
@@ -16304,6 +16336,10 @@ async function _handleSaveBooking(data) {
       if (batchSnapshot.empty) throw new HttpsError("not-found", `找不到對應的預約批次。`);
       const batchId = batchSnapshot.docs[0].id;
       const batchDataForQuota = batchSnapshot.docs[0].data(); // 讀取批次資料以取得 quotaMode
+      // 批次手動截止後立即擋下送出（含截止前已打開頁面的客戶）；內部代填不受限制
+      if (!isDevBypass && getBatchOpenOverride(batchDataForQuota) === 'closed') {
+        throw new HttpsError("failed-precondition", BATCH_MANUALLY_CLOSED_MESSAGE);
+      }
       const quotaMode = batchDataForQuota.quotaMode || 'shared'; // 向下相容：預設 shared
       const appointmentDateForCompare = new Date(bookingData.bookingDate);
       const appointmentDateStr = appointmentDateForCompare.toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }); // 'YYYY-MM-DD'
@@ -17728,6 +17764,16 @@ async function _handleGetProjectBatchDetails(data) {
         }
       } catch (dateError) {
         console.warn(`[${functionName}] WARN: Invalid date format for batch ${batchCode}.`, dateError);
+      }
+
+      // 批次手動開放／截止優先於時間
+      const openOverride = getBatchOpenOverride(data);
+      if (openOverride === 'open') {
+        statusText = '開放中（手動）';
+        color = 'green';
+      } else if (openOverride === 'closed') {
+        statusText = '已截止（手動）';
+        color = 'red-darken-1';
       }
 
       if (!batchDetails[bookingType]) {

@@ -40,10 +40,6 @@
               <v-btn color="primary" @click="openBatchDialog()" prepend-icon="mdi-plus">新增批次</v-btn>
             </v-toolbar>
 
-            <p class="text-caption text-grey-darken-1 mb-3">
-              「客戶可見」控制整個預約項目的入口，同項目的所有批次共用此開關；切換後立即儲存，實際預約仍依批次開放時間。
-            </p>
-
             <div class="d-none d-md-block">
               <v-data-table :headers="batchHeaders" :items="processedBookingBatches" :loading="isBatchLoading"
                 :search="searchQuery" item-value="id" class="elevation-1">
@@ -104,16 +100,30 @@
                     {{ item.statusText }}
                   </v-chip>
                 </template>
-                <template v-slot:item.customerVisibility="{ item }">
-                  <v-switch
-                    :model-value="!isItemHiddenFromCustomer(item.bookingType)"
-                    :label="isItemHiddenFromCustomer(item.bookingType) ? '已對客戶隱藏' : '客戶可見'"
-                    :aria-label="`${item.bookingType}：客戶可見開關`"
-                    :loading="itemVisibilitySavingTitle === item.bookingType ? 'warning' : false"
-                    :disabled="itemVisibilitySaving || !item.bookingType"
-                    color="green" inset hide-details density="compact" class="text-no-wrap"
-                    @update:model-value="toggleItemVisibility(item.bookingType, $event)"
-                  />
+                <template v-slot:item.openControl="{ item }">
+                  <div class="py-2">
+                    <v-btn-toggle
+                      :model-value="batchOpenMode(item)"
+                      :color="BATCH_OPEN_MODE_COLORS[batchOpenMode(item)]"
+                      :disabled="!!batchOpenSavingId"
+                      :aria-label="`${item.bookingType}(${item.batchCode})：批次開放`"
+                      mandatory divided variant="outlined" density="compact"
+                      @update:model-value="setBatchOpenMode(item, $event)">
+                      <v-btn v-for="opt in BATCH_OPEN_MODE_OPTIONS" :key="opt.value" :value="opt.value"
+                        :loading="batchOpenSavingId === item.id && batchOpenSavingMode === opt.value" size="small">
+                        {{ opt.label }}
+                      </v-btn>
+                    </v-btn-toggle>
+                    <v-switch
+                      :model-value="!isItemHiddenFromCustomer(item.bookingType)"
+                      :label="isItemHiddenFromCustomer(item.bookingType) ? '項目已對客戶隱藏' : '項目客戶可見'"
+                      :aria-label="`${item.bookingType}：客戶可見開關`"
+                      :loading="itemVisibilitySavingTitle === item.bookingType ? 'warning' : false"
+                      :disabled="itemVisibilitySaving || !item.bookingType"
+                      color="green" inset hide-details density="compact" class="text-no-wrap mt-1"
+                      @update:model-value="toggleItemVisibility(item.bookingType, $event)"
+                    />
+                  </div>
                 </template>
                 <template v-slot:item.actions="{ item }">
                   <v-btn v-if="isSuperAdmin" icon="mdi-test-tube" variant="text" color="deep-purple" size="small"
@@ -147,10 +157,22 @@
                   <v-divider></v-divider>
                   <v-card-text class="py-2">
                     <div class="mb-2">
-                      <div class="text-caption text-grey-darken-1">預約項目對外顯示</div>
+                      <div class="text-caption text-grey-darken-1">批次開放</div>
+                      <v-btn-toggle
+                        :model-value="batchOpenMode(item)"
+                        :color="BATCH_OPEN_MODE_COLORS[batchOpenMode(item)]"
+                        :disabled="!!batchOpenSavingId"
+                        :aria-label="`${item.bookingType}(${item.batchCode})：批次開放`"
+                        mandatory divided variant="outlined" density="compact" class="mt-1"
+                        @update:model-value="setBatchOpenMode(item, $event)">
+                        <v-btn v-for="opt in BATCH_OPEN_MODE_OPTIONS" :key="opt.value" :value="opt.value"
+                          :loading="batchOpenSavingId === item.id && batchOpenSavingMode === opt.value" size="small">
+                          {{ opt.label }}
+                        </v-btn>
+                      </v-btn-toggle>
                       <v-switch
                         :model-value="!isItemHiddenFromCustomer(item.bookingType)"
-                        :label="isItemHiddenFromCustomer(item.bookingType) ? '已對客戶隱藏' : '客戶可見'"
+                        :label="isItemHiddenFromCustomer(item.bookingType) ? '項目已對客戶隱藏' : '項目客戶可見'"
                         :aria-label="`${item.bookingType}：客戶可見開關`"
                         :loading="itemVisibilitySavingTitle === item.bookingType ? 'warning' : false"
                         :disabled="itemVisibilitySaving || !item.bookingType"
@@ -4288,6 +4310,57 @@ async function toggleItemVisibility(title, value) {
   }
 }
 
+// 批次手動開放／截止（bookingBatches.openOverride）：依時間＝未設定；切換後立即儲存
+const BATCH_OPEN_MODE_OPTIONS = [
+  { value: 'auto', label: '依時間' },
+  { value: 'open', label: '開放' },
+  { value: 'closed', label: '截止' },
+];
+const BATCH_OPEN_MODE_COLORS = { auto: 'primary', open: 'green', closed: 'red-darken-1' };
+const batchOpenSavingId = ref('');
+const batchOpenSavingMode = ref('');
+
+function batchOpenMode(item) {
+  return item.openOverride === 'open' || item.openOverride === 'closed' ? item.openOverride : 'auto';
+}
+
+async function setBatchOpenMode(item, mode) {
+  if (!item?.id || !BATCH_OPEN_MODE_COLORS[mode] || mode === batchOpenMode(item) || batchOpenSavingId.value) return;
+  const openOverride = mode === 'auto' ? null : mode;
+  const label = `${item.bookingType}（${item.batchCode}）`;
+  batchOpenSavingId.value = item.id;
+  batchOpenSavingMode.value = mode;
+  try {
+    const res = await saveBookingBatch({ id: item.id, openOverride });
+    if (res.status !== 'success') throw new Error(res.message);
+    const idx = bookingBatches.value.findIndex(b => b.id === item.id);
+    if (idx > -1) bookingBatches.value[idx] = { ...bookingBatches.value[idx], openOverride };
+    if (editedBatch.value.id === item.id) editedBatch.value.openOverride = openOverride;
+  } catch (err) {
+    showSnackbar(`儲存失敗: ${err.message || '未知錯誤'}`, 'error');
+    return;
+  } finally {
+    batchOpenSavingId.value = '';
+    batchOpenSavingMode.value = '';
+  }
+
+  // 手動開放時，項目若對客戶隱藏就一併打開（與到時間自動開放一致）
+  let visibilityNote = '';
+  if (mode === 'open' && isItemHiddenFromCustomer(item.bookingType)) {
+    ensurePageSettingsForItem(item.bookingType);
+    const res = await updateBookingItemVisibility(projectId.value, item.bookingType, true);
+    if (res.status === 'success') {
+      projectSettings.value.pageSettingsByItem[item.bookingType].visibleToCustomer = true;
+      visibilityNote = `，並開啟「${item.bookingType}」客戶可見`;
+    } else {
+      showSnackbar(`${label}已手動開放，但開啟客戶可見失敗: ${res.message || '未知錯誤'}`, 'error');
+      return;
+    }
+  }
+  const actionText = { auto: '改為依時間開放', open: '已手動開放', closed: '已手動截止' }[mode];
+  showSnackbar(`${label}${actionText}${visibilityNote}，立即生效`);
+}
+
 // 只同步可見欄位，保留尚未儲存的頁面文字、附件與其他設定。
 watch([projectId, isLoading], ([id, loading], _previous, onCleanup) => {
   if (!id || loading) return;
@@ -6024,7 +6097,7 @@ const batchHeaders = [
   { title: '預約開放區間', key: 'applicationWindow', sortable: false },
   { title: '可預約區間', key: 'bookingWindow', sortable: false },
   { title: '批次狀態', key: 'statusText', sortable: true },
-  { title: '預約項目對外顯示', key: 'customerVisibility', sortable: false },
+  { title: '批次開放', key: 'openControl', sortable: false },
   { title: '操作', key: 'actions', sortable: false, align: 'end' },
 ];
 
@@ -7902,6 +7975,9 @@ function saveApplicationEnd() {
 }
 
 function getBatchStatus(item) {
+  // 手動開放／截止優先於預約開放區間
+  if (item.openOverride === 'open') return { text: '開放中（手動）', color: 'green' };
+  if (item.openOverride === 'closed') return { text: '已截止（手動）', color: 'red-darken-1' };
   if (!item.applicationStart || !item.applicationEnd) return { text: '時間未設定', color: 'grey-darken-2' };
 
   const now = new Date();

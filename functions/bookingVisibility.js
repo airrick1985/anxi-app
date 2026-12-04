@@ -1,6 +1,7 @@
 const { Firestore, FieldPath } = require('@google-cloud/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+const { getBatchOpenOverride } = require('./utils/batchOpenOverride');
 
 // 舊批次使用沒有時區的字串，統一按台灣時間解讀。
 function parseBatchDate(value) {
@@ -19,6 +20,8 @@ function parseBatchDate(value) {
 
 function openingKey(batch, now) {
   if (!batch || batch.isDeleted || !batch.projectId || !batch.bookingType) return null;
+  // 手動截止的批次不因時間到了而打開客戶可見（手動開放時由後台直接打開）
+  if (getBatchOpenOverride(batch) === 'closed') return null;
   const start = parseBatchDate(batch.applicationStart);
   const end = parseBatchDate(batch.applicationEnd);
   if (!start || !Number.isFinite(start.getTime()) || (batch.applicationEnd && (!end || !Number.isFinite(end.getTime())))) return null;
