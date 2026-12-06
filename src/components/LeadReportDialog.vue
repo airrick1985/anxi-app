@@ -58,6 +58,19 @@
               </v-row>
             </v-card>
 
+            <!-- 同客戶名單：同電話、同一位負責銷售 -->
+            <v-card v-if="linkedLeads.length" class="pa-4 mb-4 rounded-xl elevation-2">
+              <div class="section-title mb-3">同客戶名單</div>
+              <div v-for="item in linkedLeads" :key="item.id" class="linked-lead">
+                <div class="d-flex align-center justify-space-between ga-2">
+                  <span class="font-weight-bold text-indigo-darken-4">{{ linkedLeadLabel(item, projectId, item.projectName) }}</span>
+                  <v-chip size="small" :color="getStatusColor(item.status)" variant="flat" class="font-weight-bold">{{ item.status || '未處理' }}</v-chip>
+                </div>
+                <div class="text-caption text-grey-darken-1">{{ item.source || '未註明' }}・{{ formatLeadDate(item.date) }}・{{ item.budget || '未填預算' }}</div>
+                <div v-if="item.note" class="text-caption text-grey-darken-3 mt-1">{{ item.note }}</div>
+              </div>
+            </v-card>
+
             <!-- 顯示現有預約記錄 -->
             <div v-if="reservations.length > 0" class="mb-6">
               <v-card class="pa-5 rounded-xl elevation-3" style="border-top: 5px solid #4caf50; background: linear-gradient(135deg, #f1f8f4 0%, #e8f5e9 100%);">
@@ -189,6 +202,25 @@
                 color="indigo-darken-4"
               ></v-textarea>
 
+              <div v-if="linkedLeads.length" class="sync-box">
+                <div class="text-caption font-weight-bold text-indigo-darken-4">同步回報</div>
+                <v-checkbox
+                  v-for="item in linkedLeads"
+                  :key="item.id"
+                  :model-value="canSyncStatus(item) && syncIds.includes(item.id)"
+                  :disabled="!canSyncStatus(item)"
+                  density="compact"
+                  hide-details
+                  color="indigo-darken-4"
+                  @update:model-value="v => toggleSync(item.id, v)"
+                >
+                  <template #label>
+                    <span class="text-body-2">{{ linkedLeadLabel(item, projectId, item.projectName) }}（{{ item.source || '未註明' }}）</span>
+                    <span v-if="!canSyncStatus(item)" class="text-caption text-error ms-1">無此狀態</span>
+                  </template>
+                </v-checkbox>
+              </div>
+
               <div class="text-center mt-6">
                 <v-btn
                   color="green"
@@ -234,6 +266,9 @@
                     {{ formatDateTime(log.createdAt) }}
                   </span>
                 </div>
+                <div v-if="linkedLeads.length && log.projectNames?.length" class="text-caption text-indigo font-weight-bold mb-1">
+                  {{ logProjectText(log) }}
+                </div>
                 <div v-if="log.reason" class="text-caption text-indigo-darken-4 font-weight-bold mb-1">
                   原因：{{ log.reason }}
                 </div>
@@ -260,10 +295,8 @@
 import { ref, computed, watch } from 'vue';
 import { resolveLeadStatusColor } from '@/utils/leadStatusColors';
 import { db } from '@/firebase';
-import {
-  collection, doc, getDocs, addDoc, updateDoc,
-  query, orderBy, serverTimestamp
-} from 'firebase/firestore';
+import { collection, doc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { fetchLinkedLeads, fetchLeadLogs, mergeLeadLogs, logProjectText, linkedLeadLabel } from '@/utils/linkedLeads';
 import { useUserStore } from '@/store/user';
 import { useUiStore } from '@/store/uiStore';
 import ViewingReservationDialog from '@/components/ViewingReservationDialog.vue';
@@ -272,6 +305,7 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   lead: { type: Object, default: null },
   projectId: { type: String, required: true },
+  projectName: { type: String, default: '' },
   statusOptions: { type: Array, default: () => [] },
   statusColors: { type: Object, default: () => ({}) }, // 🎨 各狀態自訂顏色
   reasonOptions: { type: Array, default: () => [] },
@@ -287,6 +321,15 @@ const uiStore = useUiStore();
 const reportForm = ref({ status: '', reason: '', note: '' });
 const leadLogs = ref([]);
 const logsLoading = ref(false);
+// 同客戶名單（同電話、同一位負責銷售）：預設全部勾選一起回報
+const linkedLeads = ref([]);
+const syncIds = ref([]);
+const canSyncStatus = (item) => !reportForm.value.status || item.statusOptions.includes(reportForm.value.status);
+// 他案沒有此狀態時顯示不勾選；切回可同步的狀態時保留原本的勾選
+const toggleSync = (id, checked) => {
+  syncIds.value = checked ? [...new Set([...syncIds.value, id])] : syncIds.value.filter(x => x !== id);
+};
+const currentProjectName = computed(() => props.projectName || props.lead?.projectName || props.projectId);
 const isBookingCompleted = ref(false);
 const isReasonReadonly = ref(false);
 const showBookingDialog = ref(false);
@@ -299,25 +342,35 @@ watch(() => props.modelValue, (open) => {
   if (!open || !props.lead) return;
   reportForm.value = { status: props.lead.status || '', reason: props.lead.reason || '', note: '' };
   isBookingCompleted.value = false;
-  loadLogs(props.lead.id);
+  loadDetails(props.lead);
 });
 
-const loadLogs = async (leadId) => {
+// 回報日誌與同客戶名單一起載入；同客戶名單的日誌合併成一條時間軸
+const loadDetails = async (lead) => {
+  const leadId = lead.id;
   logsLoading.value = true;
   leadLogs.value = [];
+  linkedLeads.value = [];
+  syncIds.value = [];
   try {
-    const logsSnap = await getDocs(query(
-      collection(db, `leads/${leadId}/contactLogs`),
-      orderBy('createdAt', 'desc')
-    ));
+    const linked = await fetchLinkedLeads(db, { ...lead, projectId: lead.projectId || props.projectId }, userStore.user)
+      .catch(err => { console.error('載入同客戶名單失敗', err); return []; });
+    const [ownLogs, ...linkedLogs] = await Promise.all([
+      fetchLeadLogs(db, leadId),
+      ...linked.map(item => fetchLeadLogs(db, item.id).catch(() => [])),
+    ]);
     // 避免使用者已切換到別筆名單時覆蓋
-    if (props.lead?.id === leadId) {
-      leadLogs.value = logsSnap.docs.map(d => d.data());
-    }
+    if (props.lead?.id !== leadId) return;
+    linkedLeads.value = linked;
+    syncIds.value = linked.map(item => item.id);
+    leadLogs.value = mergeLeadLogs([
+      ...ownLogs.map(log => ({ ...log, projectName: currentProjectName.value })),
+      ...linked.flatMap((item, i) => linkedLogs[i].map(log => ({ ...log, projectName: item.projectName }))),
+    ]);
   } catch (err) {
     console.error('載入回報日誌失敗', err);
   } finally {
-    logsLoading.value = false;
+    if (props.lead?.id === leadId) logsLoading.value = false;
   }
 };
 
@@ -386,23 +439,37 @@ const submitReport = async () => {
   try {
     uiStore.setLoading(true);
     const createdBy = userStore.user?.name || '系統人員';
-    // lastReport：最新一筆回報的快照，供名單表格「最新回報」欄直接顯示（不必讀 contactLogs）
-    await updateDoc(doc(db, 'leads', props.lead.id), {
-      status: reportForm.value.status,
-      reason: reportForm.value.reason,
-      lastReportedAt: serverTimestamp(),
-      lastReport: { ...reportForm.value, createdBy, createdAt: serverTimestamp() }
-    });
+    const report = { ...reportForm.value };
+    const targets = linkedLeads.value.filter(item => syncIds.value.includes(item.id) && canSyncStatus(item));
+    const syncGroupId = targets.length ? crypto.randomUUID() : null;
+    const batch = writeBatch(db);
+    const write = (leadId, projectId, extra) => {
+      // lastReport：最新一筆回報的快照，供名單表格「最新回報」欄直接顯示（不必讀 contactLogs）
+      batch.update(doc(db, 'leads', leadId), {
+        status: report.status,
+        reason: report.reason,
+        lastReportedAt: serverTimestamp(),
+        lastReport: { ...report, createdBy, createdAt: serverTimestamp() }
+      });
+      // 存入 contactLogs 時務必帶 projectId，供 collectionGroup 統計使用
+      batch.set(doc(collection(db, `leads/${leadId}/contactLogs`)), {
+        ...report,
+        projectId,
+        createdBy,
+        createdByKey: userStore.user?.key || '',
+        createdAt: serverTimestamp(),
+        ...(syncGroupId ? { syncGroupId } : {}),
+        ...extra
+      });
+    };
+    write(props.lead.id, props.projectId, {});
+    targets.forEach(item => write(item.id, item.projectId, {
+      syncedFromLeadId: props.lead.id,
+      syncedFromProjectName: currentProjectName.value
+    }));
+    await batch.commit();
 
-    // 存入 contactLogs 時務必帶 projectId，供 collectionGroup 統計使用
-    await addDoc(collection(db, `leads/${props.lead.id}/contactLogs`), {
-      ...reportForm.value,
-      projectId: props.projectId,
-      createdBy,
-      createdAt: serverTimestamp()
-    });
-
-    emit('notify', '回報成功', 'success');
+    emit('notify', targets.length ? `回報成功，已同步 ${targets.length} 筆同客戶名單` : '回報成功', 'success');
     emit('saved');
     close();
     reportForm.value = { status: '', reason: '', note: '' };
@@ -501,6 +568,9 @@ const formatLeadDate = (raw) => {
 .status-warning { border-left-color: #ff9800 !important; }
 
 .border-dashed { border: 2px dashed #e0e0e0; }
+.linked-lead { padding: 8px 0; }
+.linked-lead + .linked-lead { border-top: 1px solid #e0e0e0; }
+.sync-box { margin-top: 4px; padding: 8px 12px; border-radius: 12px; background: #e8eaf6; }
 
 .border-bottom {
   border-bottom: 1px solid #e0e0e0;

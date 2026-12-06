@@ -103,6 +103,19 @@
               </v-row>
             </v-card>
 
+            <!-- 同客戶名單：同電話、同一位負責銷售 -->
+            <v-card v-if="linkedLeads.length" class="pa-4 mb-4 rounded-xl elevation-2">
+              <div class="section-title mb-3">同客戶名單</div>
+              <div v-for="item in linkedLeads" :key="item.id" class="linked-lead">
+                <div class="d-flex align-center justify-space-between ga-2">
+                  <span class="font-weight-bold text-indigo-darken-4">{{ linkedLeadLabel(item, leadData.projectId, item.projectName) }}</span>
+                  <v-chip size="small" :color="getStatusColor(item.status)" variant="flat" class="font-weight-bold">{{ item.status || '未處理' }}</v-chip>
+                </div>
+                <div class="text-caption text-grey-darken-1">{{ item.source || '未註明' }}・{{ item.date || '無日期' }}・{{ item.budget || '未填預算' }}</div>
+                <div v-if="item.note" class="text-caption text-grey-darken-3 mt-1">{{ item.note }}</div>
+              </div>
+            </v-card>
+
             <!-- ✅ 新增：明顯位置顯示現有預約記錄 -->
             <div v-if="existingReservations.length > 0" class="mb-6">
               <v-card class="pa-5 rounded-xl elevation-3" style="border-top: 5px solid #4caf50; background: linear-gradient(135deg, #f1f8f4 0%, #e8f5e9 100%);">
@@ -232,6 +245,25 @@
               color="indigo-darken-4"
             ></v-textarea>
 
+              <div v-if="linkedLeads.length" class="sync-box">
+                <div class="text-caption font-weight-bold text-indigo-darken-4">同步回報</div>
+                <v-checkbox
+                  v-for="item in linkedLeads"
+                  :key="item.id"
+                  :model-value="canSyncStatus(item) && syncIds.includes(item.id)"
+                  :disabled="!canSyncStatus(item)"
+                  density="compact"
+                  hide-details
+                  color="indigo-darken-4"
+                  @update:model-value="v => toggleSync(item.id, v)"
+                >
+                  <template #label>
+                    <span class="text-body-2">{{ linkedLeadLabel(item, leadData.projectId, item.projectName) }}（{{ item.source || '未註明' }}）</span>
+                    <span v-if="!canSyncStatus(item)" class="text-caption text-error ms-1">無此狀態</span>
+                  </template>
+                </v-checkbox>
+              </div>
+
               <div class="text-center mt-6">
                 <v-btn 
                   :color="form.status === '已約賞屋' && !hasBooking ? 'grey-darken-1' : 'green'"
@@ -273,6 +305,9 @@
                     {{ formatTime(log.createdAt) }}
                   </span>
                 </div>
+                <div v-if="linkedLeads.length && log.projectNames?.length" class="text-caption text-indigo font-weight-bold mb-1">
+                  {{ logProjectText(log) }}
+                </div>
                 <div v-if="log.reason" class="text-caption text-indigo-darken-4 font-weight-bold mb-1">
                   原因：{{ log.reason }}
                 </div>
@@ -307,6 +342,7 @@ import { httpsCallable } from 'firebase/functions';
 import { useUserStore } from '@/store/user';
 import { initLiffAndEnsureLogin, getLiffProfileOrRelogin, getLiffAccessToken, buildLiffRedirectUri } from '@/utils/liffAuth';
 import { leadReportLiffUrl, LEAD_REPORT_LIFF_ID } from '@/utils/leadReportLink';
+import { mergeLeadLogs, logProjectText, linkedLeadLabel } from '@/utils/linkedLeads';
 // 回報表單不等待賞屋預約的大型相依套件。
 const ViewingReservationDialog = defineAsyncComponent(() => import('@/components/ViewingReservationDialog.vue'));
 
@@ -335,6 +371,14 @@ const projectName = ref('');
 const leadData = ref({ name: '', phone: '', projectId: '', source: '', budget: '', date: '', note: '' });
 const form = ref({ status: '', reason: '', note: '' });
 const historyLogs = ref([]);
+// 同客戶名單（同電話、同一位負責銷售）：預設全部勾選一起回報
+const linkedLeads = ref([]);
+const syncIds = ref([]);
+const canSyncStatus = (item) => !form.value.status || item.statusOptions.includes(form.value.status);
+// 他案沒有此狀態時顯示不勾選；切回可同步的狀態時保留原本的勾選
+const toggleSync = (id, checked) => {
+  syncIds.value = checked ? [...new Set([...syncIds.value, id])] : syncIds.value.filter(x => x !== id);
+};
 const snackbar = reactive({ show: false, text: '', color: '' });
 
 // 預約連動相關
@@ -388,7 +432,9 @@ const applyReport = (data) => {
   projectName.value = data.projectName;
   statusOptions.value = data.statusOptions;
   reasonOptions.value = data.reasonOptions;
-  historyLogs.value = data.logs;
+  linkedLeads.value = data.linked || [];
+  syncIds.value = linkedLeads.value.map(item => item.id);
+  historyLogs.value = mergeLeadLogs(data.logs);
   existingReservations.value = data.reservations
     .map(item => ({ ...item, reservationTime: new Date(item.reservationTime) }))
     .filter(item => item.reservationTime > new Date())
@@ -500,15 +546,20 @@ const submitReport = async (successMsg = '回報成功') => {
   if (isSubmitting.value || isSubmitDisabled.value) return;
   isSubmitting.value = true;
   const report = { ...form.value };
-  const fingerprint = JSON.stringify(report);
+  const syncLeadIds = linkedLeads.value.filter(item => syncIds.value.includes(item.id) && canSyncStatus(item)).map(item => item.id);
+  const fingerprint = JSON.stringify({ report, syncLeadIds });
   if (pendingSubmission?.fingerprint !== fingerprint) {
     pendingSubmission = { fingerprint, requestId: crypto.randomUUID() };
   }
   try {
-    await callLeadReport({ leadId, accessToken: getLiffAccessToken(), action: 'submit', report, requestId: pendingSubmission.requestId });
-    historyLogs.value.unshift({ ...report, createdBy: userStore.user?.name || '業務人員', createdAt: new Date().toISOString() });
+    const { data } = await callLeadReport({ leadId, accessToken: getLiffAccessToken(), action: 'submit', report, syncLeadIds, requestId: pendingSubmission.requestId });
+    const synced = new Set(data?.synced || []);
+    linkedLeads.value.forEach(item => { if (synced.has(item.id)) Object.assign(item, { status: report.status, reason: report.reason }); });
+    const projectNames = [projectName.value, ...linkedLeads.value.filter(item => synced.has(item.id)).map(item => item.projectName)];
+    historyLogs.value.unshift({ ...report, projectNames: [...new Set(projectNames)], createdBy: userStore.user?.name || '業務人員', createdAt: new Date().toISOString() });
     pendingSubmission = null;
-    showMsg(typeof successMsg === 'string' ? successMsg : '回報成功', 'success');
+    const msg = typeof successMsg === 'string' ? successMsg : '回報成功';
+    showMsg(data?.skipped?.length ? `${msg}，${data.skipped.length} 筆同客戶名單未同步` : msg, data?.skipped?.length ? 'warning' : 'success');
     form.value = { status: '', reason: '', note: '' };
     isBookingCompleted.value = false;
   } catch (err) {
@@ -533,6 +584,9 @@ const getStatusKey = (s) => ({ '已約賞屋': 'success', '不考慮': 'error', 
 .border-left-custom { border-left: 1px solid rgba(63, 81, 181, 0.15); }
 .border-dashed { border: 2px dashed #e0e0e0; }
 .history-item { border-left: 6px solid #bdbdbd; }
+.linked-lead { padding: 8px 0; }
+.linked-lead + .linked-lead { border-top: 1px solid #e0e0e0; }
+.sync-box { margin-top: 4px; padding: 8px 12px; border-radius: 12px; background: #e8eaf6; }
 .status-success { border-left-color: #4caf50; }
 .status-error { border-left-color: #f44336; }
 .status-warning { border-left-color: #ff9800; }

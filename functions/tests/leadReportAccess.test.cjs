@@ -14,11 +14,12 @@ test('名單權限：銷售限本人、櫃台限建案、管理員可用、已�
   assert.equal(canReportLead('staff-doc', {}, perms, { ...lead, isDeleted: true }), false);
   assert.equal(canReportLead('staff-doc', { disabled: true }, perms, lead), false);
 });
-function setup({ channel = '2008257338', bound = true, reassigned = false, failLogs = false } = {}) {
+function setup({ channel = '2008257338', bound = true, reassigned = false, failLogs = false, extra = [], permissions = perms } = {}) {
   const records = new Map([
     ['leads/lead', { ...lead }],
     ['users/staff-doc', { name: '測試員工', phone: 'different-phone', lineId: 'Uverified' }],
-    ['userPermissions/staff-doc', { permissions: perms }],
+    ['userPermissions/staff-doc', { permissions }],
+    ...extra,
   ]);
   const ref = path => ({ path, get: async () => snap(path), collection: name => collection(`${path}/${name}`) });
   const snap = path => ({ id: path.split('/').at(-1), ref: ref(path), exists: records.has(path), data: () => records.get(path) });
@@ -27,6 +28,7 @@ function setup({ channel = '2008257338', bound = true, reassigned = false, failL
     get: async () => {
       if (path === 'users') return { size: bound ? 1 : 0, docs: bound ? [snap('users/staff-doc')] : [] };
       if (failLogs && path.endsWith('contactLogs')) throw new Error('offline');
+      if (path === 'leads') return { docs: [...records.keys()].filter(key => /^leads\/[^/]+$/.test(key)).map(snap) };
       return { docs: [] };
     },
   });
@@ -78,4 +80,52 @@ test('開頁後名單被轉交，送出時必須拒絕且不能寫入', async ()
   const { handler, records } = setup({ reassigned: true });
   await assert.rejects(handler({ data: submit }), { code: 'permission-denied' });
   assert.equal(records.has('leads/lead/contactLogs/test-request-id-1234'), false);
+});
+
+const linkedPerms = { p: { systems: ['客資系統-銷售'], projectName: 'A建案' }, q: { systems: ['客資系統-銷售'], projectName: 'B建案' } };
+const linkedSetup = (overrides = {}) => setup({
+  permissions: linkedPerms,
+  extra: [
+    ['leads/b', { ...lead, projectId: 'q', source: 'FB' }],
+    ['leads/other-sales', { ...lead, projectId: 'q', assignedTo: 'other' }],
+    ['leads/deleted', { ...lead, projectId: 'q', isDeleted: true }],
+    ['leads/other-phone', { ...lead, projectId: 'q', phone: '0922222222' }],
+    ['projectSettings/q', { statusOptions: ['未接', '已約賞屋'] }],
+  ],
+  ...overrides,
+});
+test('同客戶名單：只列同電話、同銷售、未刪除且有權限的名單，附該建案狀態選項', async () => {
+  const result = await linkedSetup().handler({ data: request });
+  assert.deepEqual(result.linked.map(item => item.id), ['b']);
+  assert.equal(result.linked[0].projectName, 'B建案');
+  assert.deepEqual(result.linked[0].statusOptions, ['未接', '已約賞屋']);
+  const noPerm = await linkedSetup({ permissions: { p: linkedPerms.p } }).handler({ data: request });
+  assert.deepEqual(noPerm.linked, []);
+});
+test('同步回報：勾選的同客戶名單寫入相同結果與同一組 syncGroupId，非同客戶的拒絕寫入', async () => {
+  const { handler, records } = linkedSetup();
+  const result = await handler({ data: { ...submit, syncLeadIds: ['b', 'other-sales'] } });
+  assert.deepEqual(result.synced, ['b']);
+  assert.deepEqual(result.skipped, ['other-sales']);
+  assert.equal(records.get('leads/b').status, '未接');
+  assert.equal(records.get('leads/b').lastReport.note, '稍後再聯繫');
+  assert.equal(records.get('leads/other-sales').status, undefined);
+  const mainLog = records.get('leads/lead/contactLogs/test-request-id-1234');
+  const syncedLog = records.get('leads/b/contactLogs/test-request-id-1234');
+  assert.equal(mainLog.syncGroupId, 'test-request-id-1234');
+  assert.equal(mainLog.projectId, 'p');
+  assert.equal(syncedLog.syncGroupId, 'test-request-id-1234');
+  assert.equal(syncedLog.syncedFromProjectName, 'A建案');
+  assert.equal(syncedLog.projectId, 'q');
+});
+test('同步回報：他案沒有此狀態選項時不寫入', async () => {
+  const { handler, records } = linkedSetup();
+  const result = await handler({ data: { ...submit, report: { ...submit.report, status: '不考慮', reason: '總價太高' }, syncLeadIds: ['b'] } });
+  assert.deepEqual(result.skipped, ['b']);
+  assert.equal(records.get('leads/b').status, undefined);
+  assert.equal(records.get('leads/lead/contactLogs/test-request-id-1234').syncGroupId, undefined);
+});
+test('同步名單參數格式錯誤時拒絕', async () => {
+  await assert.rejects(linkedSetup().handler({ data: { ...submit, syncLeadIds: 'b' } }), { code: 'invalid-argument' });
+  await assert.rejects(linkedSetup().handler({ data: { ...submit, syncLeadIds: ['a/b'] } }), { code: 'invalid-argument' });
 });

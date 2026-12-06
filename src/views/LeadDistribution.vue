@@ -238,6 +238,11 @@
         >
           <template v-slot:item.name="{ item }">
             <span class="ld-name">{{ item.name }}</span>
+            <div v-if="getLinkedLeads(item).length" class="ld-linked">
+              <span v-for="l in getLinkedLeads(item)" :key="l.id" class="mac-tag ld-tag-linked" :style="statusTagStyle(l.status)">
+                <v-icon size="12">mdi-link-variant</v-icon>{{ linkedTagText(l) }}
+              </span>
+            </div>
           </template>
 
           <template v-slot:item.date="{ item }">
@@ -330,6 +335,11 @@
                 </button>
               </div>
               <div class="mac-list-meta">{{ item.phone }}・{{ item.assignedName || '尚未指派' }}・{{ formatLeadDate(item.date) }}</div>
+              <div v-if="getLinkedLeads(item).length" class="ld-linked">
+                <span v-for="l in getLinkedLeads(item)" :key="l.id" class="mac-tag ld-tag-linked" :style="statusTagStyle(l.status)">
+                  <v-icon size="12">mdi-link-variant</v-icon>{{ linkedTagText(l) }}
+                </span>
+              </div>
               <div v-if="item.status === '不考慮' && item.reason" class="mac-list-preview ld-reason">{{ item.reason }}</div>
               <div v-else-if="item.note" class="mac-list-preview">{{ item.note }}</div>
               <div v-if="getCustomerReservations(item.phone)?.length" class="ld-mres" :class="{ 'ld-mres--past': !hasUpcomingReservation(item.phone) }">
@@ -382,6 +392,7 @@
      v-model="showReportDialog"
      :lead="currentLead"
      :project-id="projectId"
+     :project-name="projectName"
      :status-options="statusOptions"
      :status-colors="statusColors"
      :reason-options="reasonOptions"
@@ -1604,6 +1615,25 @@
               </v-select>
             </div>
           </div>
+          <div v-if="reassignLinked.loading || reassignLinked.groups.length" class="ld-reassign-linked">
+            <div class="ld-reassign-linked-head">
+              同客戶名單一起改派
+              <v-progress-circular v-if="reassignLinked.loading" indeterminate size="12" width="2" color="#0071e3"></v-progress-circular>
+            </div>
+            <div v-if="reassignLinked.groups.length" class="mac-form-group">
+              <label v-for="g in reassignLinked.groups" :key="g.projectId" class="mac-form-row ld-pick-row" :class="{ 'is-locked': !linkedTargetCanTake(g.projectId) }">
+                <input
+                  type="checkbox"
+                  class="mac-check"
+                  :checked="linkedTargetCanTake(g.projectId) && reassignLinked.selected.includes(g.projectId)"
+                  :disabled="!linkedTargetCanTake(g.projectId) || reassignDialog.loading"
+                  @change="toggleReassignLinked(g.projectId, $event.target.checked)"
+                >
+                <span class="mac-form-row-main">{{ g.name }}・{{ g.leads.length === 1 ? (g.leads[0].name || '未填姓名') : `${g.leads.length} 筆` }}</span>
+                <span v-if="!linkedTargetCanTake(g.projectId)" class="ld-pick-note">無此建案權限</span>
+              </label>
+            </div>
+          </div>
         </v-card-text>
         <div class="mac-sheet-foot">
           <span class="mac-spacer"></span>
@@ -1611,7 +1641,7 @@
           <button
             type="button"
             class="mac-btn mac-btn--primary"
-            :disabled="!reassignDialog.salesId || reassignDialog.loading"
+            :disabled="!reassignDialog.salesId || reassignDialog.loading || reassignLinked.loading"
             @click="executeReassign"
           >
             <v-progress-circular v-if="reassignDialog.loading" indeterminate size="14" width="2"></v-progress-circular>改派
@@ -1634,6 +1664,7 @@ import { useUserStore } from '@/store/user';
 import { useUiStore } from '@/store/uiStore';
 import { useProjectStore } from '@/store/projectStore';
 import { getViewingProjects } from '@/utils/viewingReservationAccess';
+import { isLinkedLead, canReportLeadClient, leadProjectName, linkedLeadLabel } from '@/utils/linkedLeads';
 import { db } from '@/firebase';
 import {
   getFirestore,
@@ -1992,6 +2023,7 @@ const crossProjectOptions = computed(() =>
   getViewingProjects(userStore, projectStore).filter(p => p.id !== props.projectId)
 );
 const crossProjectName = (id) => crossProjectOptions.value.find(p => p.id === id)?.name || id;
+const crossProjectsStorageKey = () => `leadCrossProjects:${props.projectId}`;
 // 選擇他案：只有本案時略過；回傳他案 ID 陣列，取消回傳 null。他案預設全不勾
 const pickCrossProjects = async () => {
   if (projectStore.projectsList.length === 0) {
@@ -1999,7 +2031,11 @@ const pickCrossProjects = async () => {
   }
   if (crossProjectOptions.value.length === 0) return [];
 
-  crossProjectPicker.selected = [];
+  // 記住上次勾選的比對建案（他案名單銷售自動帶入要有勾才查得到）
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem(crossProjectsStorageKey()) || '[]'); } catch { saved = []; }
+  const valid = new Set(crossProjectOptions.value.map(p => p.id));
+  crossProjectPicker.selected = Array.isArray(saved) ? saved.filter(id => valid.has(id)) : [];
   crossProjectPicker.show = true;
   return new Promise(resolve => { crossPickerResolve = resolve; });
 };
@@ -2007,6 +2043,9 @@ const pickCrossProjects = async () => {
 const closeCrossProjectPicker = (confirmed) => {
   crossProjectPicker.show = false;
   const ids = confirmed ? [...crossProjectPicker.selected] : null;
+  if (ids) {
+    try { localStorage.setItem(crossProjectsStorageKey(), JSON.stringify(ids)); } catch { /* 無痕模式等無法寫入時略過 */ }
+  }
   crossPickerResolve?.(ids);
   crossPickerResolve = null;
 };
@@ -2191,6 +2230,26 @@ const snackbar = reactive({ show: false, text: '', color: '' });
 
 // --- 計算屬性 ---
 const userUid = computed(() => userStore.user?.key || userStore.user?.phone || '');
+
+// --- 同客戶名單（同電話、同一位負責銷售）：列表標示其他名單與回報狀況 ---
+// 本案重複由 allLeads 比對；銷售個人端另外監聽自己在其他建案的名單
+const ownLeadsOtherProjects = ref([]);
+const linkedPool = computed(() => {
+  const byPhone = new Map();
+  const add = (l) => {
+    if (!l.phone || !l.assignedTo || l.isDeleted) return;
+    if (!byPhone.has(l.phone)) byPhone.set(l.phone, []);
+    byPhone.get(l.phone).push(l);
+  };
+  allLeads.value.forEach(add);
+  ownLeadsOtherProjects.value.forEach(add);
+  return byPhone;
+});
+const getLinkedLeads = (lead) => {
+  const group = linkedPool.value.get(lead.phone);
+  return group && group.length > 1 ? group.filter(l => isLinkedLead(lead, l)) : [];
+};
+const linkedTagText = (l) => `${linkedLeadLabel(l, props.projectId, leadProjectName(userStore.user, l))}・${l.status || '未處理'}`;
 const projectName = computed(() => userStore.user?.permissions?.[props.projectId]?.projectName || props.projectId);
 const userSystems = computed(() => userStore.user?.permissions?.[props.projectId]?.systems || []);
 
@@ -2230,21 +2289,80 @@ const openReassign = (lead) => {
   reassignDialog.leadIds = [lead.id];
   reassignDialog.salesId = null;
   reassignDialog.show = true;
+  loadReassignLinked();
 };
 const openBatchReassign = () => {
   if (!selectedLeadIds.value.length) return;
   reassignDialog.leadIds = [...selectedLeadIds.value];
   reassignDialog.salesId = null;
   reassignDialog.show = true;
+  loadReassignLinked();
 };
+
+// 同客戶名單（同電話、原本同一位銷售）：改派時依建案分組詢問是否一起改派
+// 只列操作者可改派的建案（管理員或該建案櫃台）；新銷售沒有該建案客資權限時不可勾選
+const reassignLinked = reactive({ loading: false, groups: [], selected: [], targetPerms: null });
+let reassignLinkedSeq = 0;
+const canManageLeadsOf = (pid) => isAdmin.value || (userStore.user?.permissions?.[pid]?.systems || []).includes('客資系統-櫃台');
+const loadReassignLinked = async () => {
+  const seq = ++reassignLinkedSeq;
+  Object.assign(reassignLinked, { loading: true, groups: [], selected: [] });
+  try {
+    const targets = reassignTargets.value.filter(l => l.phone && l.assignedTo);
+    const targetIds = new Set(reassignDialog.leadIds);
+    const found = new Map();
+    const consider = (l) => {
+      if (targetIds.has(l.id) || l.isDeleted || !canManageLeadsOf(l.projectId)) return;
+      if (targets.some(t => isLinkedLead(t, l))) found.set(l.id, l);
+    };
+    allLeads.value.forEach(consider);
+    const phones = [...new Set(targets.map(t => t.phone))];
+    for (let i = 0; i < phones.length; i += 30) {
+      const snap = await getDocs(query(collection(db, 'leads'), where('phone', 'in', phones.slice(i, i + 30))));
+      snap.docs.forEach(d => { if (d.data().projectId !== props.projectId) consider({ id: d.id, ...d.data() }); });
+      if (seq !== reassignLinkedSeq) return;
+    }
+    const groups = new Map();
+    found.forEach(l => {
+      if (!groups.has(l.projectId)) {
+        groups.set(l.projectId, { projectId: l.projectId, name: linkedLeadLabel(l, props.projectId, leadProjectName(userStore.user, l)), leads: [] });
+      }
+      groups.get(l.projectId).leads.push(l);
+    });
+    // 本案排第一
+    reassignLinked.groups = [...groups.values()].sort((a, b) => (a.projectId === props.projectId ? -1 : b.projectId === props.projectId ? 1 : 0));
+    reassignLinked.selected = reassignLinked.groups.map(g => g.projectId);
+  } catch (err) {
+    console.warn('載入同客戶名單失敗', err);
+  } finally {
+    if (seq === reassignLinkedSeq) reassignLinked.loading = false;
+  }
+};
+watch(() => reassignDialog.salesId, async (salesId) => {
+  reassignLinked.targetPerms = null;
+  if (!salesId) return;
+  const snap = await getDoc(doc(db, 'userPermissions', String(salesId))).catch(() => null);
+  if (reassignDialog.salesId === salesId) reassignLinked.targetPerms = snap?.exists() ? (snap.data().permissions || {}) : {};
+});
+// 新銷售沒有權限的建案顯示不勾選；換回有權限的銷售時保留原本的勾選
+const toggleReassignLinked = (pid, checked) => {
+  reassignLinked.selected = checked ? [...new Set([...reassignLinked.selected, pid])] : reassignLinked.selected.filter(id => id !== pid);
+};
+const linkedTargetCanTake = (pid) => pid === props.projectId || !reassignLinked.targetPerms ||
+  (reassignLinked.targetPerms[pid]?.systems || []).some(s => s.includes('客資系統'));
 
 const REASSIGN_CHUNK = 400; // 後端單次上限 450
 const executeReassign = async () => {
   const salesId = reassignDialog.salesId;
   if (!salesId || reassignDialog.loading) return;
   const salesName = salesStaff.value.find(s => s.id === salesId)?.name || '';
-  const ids = reassignTargets.value.filter(l => l.assignedTo !== salesId).map(l => l.id);
-  if (!ids.length) {
+  if (reassignLinked.loading) return;
+  // 勾選的同客戶名單：本案併入同一次改派，他案依建案分別送出（權限由後端逐案檢查）
+  const linkedGroups = reassignLinked.groups.filter(g => reassignLinked.selected.includes(g.projectId) && linkedTargetCanTake(g.projectId));
+  const linkedIds = (pid) => linkedGroups.filter(g => g.projectId === pid).flatMap(g => g.leads).filter(l => l.assignedTo !== salesId).map(l => l.id);
+  const otherGroups = linkedGroups.filter(g => g.projectId !== props.projectId).map(g => ({ ...g, ids: linkedIds(g.projectId) })).filter(g => g.ids.length);
+  const ids = [...new Set([...reassignTargets.value.filter(l => l.assignedTo !== salesId).map(l => l.id), ...linkedIds(props.projectId)])];
+  if (!ids.length && !otherGroups.length) {
     showMsg(`名單已是 ${salesName} 負責`, 'info');
     reassignDialog.show = false;
     return;
@@ -2263,6 +2381,22 @@ const executeReassign = async () => {
       });
       updated += res?.updated || 0;
       failed += res?.failed?.length || 0;
+    }
+    for (const g of otherGroups) {
+      try {
+        const res = await reassignLeadsAPI({
+          projectId: g.projectId,
+          leadIds: g.ids,
+          salesId,
+          operatorKey: userUid.value,
+          operator: userStore.user?.name || ''
+        });
+        updated += res?.updated || 0;
+        failed += res?.failed?.length || 0;
+      } catch (err) {
+        console.warn(`同客戶名單改派失敗（${g.name}）`, err);
+        failed += g.ids.length;
+      }
     }
     showMsg(
       failed ? `已改派 ${updated} 筆給 ${salesName}，${failed} 筆失敗` : `已改派 ${updated} 筆給 ${salesName}`,
@@ -3018,7 +3152,8 @@ const quickAssignInPreview = (lead, salesId, autoInfo = null) => {
 const AUTO_SOURCE_META = {
   customer: { label: '客戶資料', color: 'text-orange-darken-3' },
   lead: { label: '聯絡名單', color: 'text-blue-grey-darken-2' },
-  reservation: { label: '賞屋預約', color: 'text-purple-darken-2' }
+  reservation: { label: '賞屋預約', color: 'text-purple-darken-2' },
+  crossLead: { label: '他案名單', color: 'text-indigo-darken-2' }
 };
 
 // ✅ 預約待現場裁決：該電話有 active 賞屋預約但預約未指定銷售
@@ -3077,6 +3212,22 @@ const autoAssignByDuplicate = (lead) => {
       basisLabel: '預約時間',
       basisDate: res.data.date || ''
     });
+  }
+
+  // 本案沒有可帶入的銷售：改用他案同電話名單最近一次分配的銷售（須在本案銷售名單內）
+  if (!lead.assignedTo) {
+    const hit = getCrossHits(lead.phone)
+      .map(h => ({ projectId: h.projectId, data: h.type === 'lead' ? h.data : h.data?.leadDup }))
+      .filter(h => h.data?.assignedTo && salesStaff.value.some(s => s.id === h.data.assignedTo && !s.disabled))
+      .sort((a, b) => (b.data.assignedAtMillis || 0) - (a.data.assignedAtMillis || 0))[0];
+    if (hit) {
+      quickAssignInPreview(lead, hit.data.assignedTo, {
+        source: 'crossLead',
+        salesName: hit.data.assignedName,
+        basisLabel: `${crossProjectName(hit.projectId)} 名單分配`,
+        basisDate: hit.data.assignedAt || ''
+      });
+    }
   }
 };
 
@@ -4066,6 +4217,16 @@ onMounted(async () => {
   });
   snapshotUnsubs.push(unsubLeads);
 
+  // 銷售個人端：自己在其他建案的名單，供列表標示同客戶名單
+  if (!(isReceptionist.value || isAdmin.value) && userUid.value) {
+    const unsubOwn = onSnapshot(query(collection(db, 'leads'), where('assignedTo', '==', userUid.value)), (snap) => {
+      ownLeadsOtherProjects.value = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(l => l.projectId !== props.projectId && canReportLeadClient(userStore.user, l));
+    }, (err) => console.warn('載入同客戶名單失敗', err));
+    snapshotUnsubs.push(unsubOwn);
+  }
+
   // ✅ 新增：監聽預約記錄資料
   const unsubReservations = onSnapshot(query(collection(db, 'viewing_reservations'), where('projectId', '==', props.projectId), where('status', '==', 'active')), (snap) => {
     allReservations.value = snap.docs.map(d => {
@@ -4975,6 +5136,9 @@ const handleExcelFileSelect = async (input) => {
 .ld-lr-dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 14px; align-items: baseline; font-size: 14px; }
 .ld-lr-dl > span:nth-child(odd) { font-size: 12.5px; color: #6e6e73; white-space: nowrap; }
 .ld-tag-pending { animation: chip-pulse 2.2s ease-in-out infinite; }
+.ld-linked { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.ld-reassign-linked { margin-top: 12px; }
+.ld-reassign-linked-head { display: flex; align-items: center; gap: 6px; margin: 0 4px 6px; color: #6e6e73; font-size: 12px; font-weight: 600; }
 .ld-tag-res { --mac-tag-bg: rgba(52, 199, 89, 0.14); --mac-tag-color: #248a3d; }
 .ld-tag-res--past { --mac-tag-bg: rgba(142, 142, 147, 0.16); --mac-tag-color: #6e6e73; }
 .ld-res-past { opacity: 0.6; }

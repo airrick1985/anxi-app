@@ -25883,7 +25883,10 @@ exports.processAndAssignLead = onCall({
       if (recipients.length > 0) {
         const notifyData = { ...leadData, ...updatePayload };
         try {
-          if (!(await shouldBlockOutbound(projectId, 'line'))) await _sendLeadAssignmentFlex(channelToken, recipients, notifyData, leadId); // [TrialGuard]
+          if (!(await shouldBlockOutbound(projectId, 'line'))) { // [TrialGuard]
+            notifyData.linkedNote = await _linkedLeadsNote(db, notifyData, leadId);
+            await _sendLeadAssignmentFlex(channelToken, recipients, notifyData, leadId);
+          }
         } catch (lineError) {
           const status = lineError?.response?.status;
           const lineMsg = lineError?.response?.data?.message || lineError.message;
@@ -26020,7 +26023,8 @@ exports.reassignLeads = onCall({
           if (recipients.length > 0) {
             if (updatedLeads.length <= 5) {
               for (const { leadId, data } of updatedLeads) {
-                await _sendLeadAssignmentFlex(channelToken, recipients, { ...data, projectName: data.projectName || projectName }, leadId, { title: "名單改派" })
+                const linkedNote = await _linkedLeadsNote(db, data, leadId);
+                await _sendLeadAssignmentFlex(channelToken, recipients, { ...data, projectName: data.projectName || projectName, linkedNote }, leadId, { title: "名單改派" })
                   .catch(err => console.warn(`[${functionName}] LINE 名單卡失敗 ${leadId}:`, err?.response?.data?.message || err.message));
               }
             } else {
@@ -26172,6 +26176,32 @@ function _parseLeadText(text) {
  * @param {string} token - LINE Channel Access Token
  * @param {string|string[]} to - 單一 LINE ID 或多筆 LINE ID 陣列（多筆時走 multicast）
  */
+/**
+ * 同客戶名單（同電話、同負責銷售、不在垃圾桶，含他案與本案重複）：LINE 名單卡附註一行
+ * 例：「同客戶：B建案（未接 12/1）、本案另一筆（未回報）」；查詢失敗回空字串，不影響通知
+ */
+async function _linkedLeadsNote(db, lead, leadId) {
+  if (!lead?.phone || !lead?.assignedTo) return "";
+  try {
+    const snap = await db.collection("leads").where("phone", "==", lead.phone).limit(50).get();
+    const items = snap.docs
+      .filter(d => d.id !== leadId)
+      .map(d => d.data())
+      .filter(l => !l.isDeleted && String(l.assignedTo || "") === String(lead.assignedTo));
+    if (!items.length) return "";
+    const md = (ts) => (ts?.toDate ? ts.toDate().toLocaleDateString("zh-TW", { timeZone: "Asia/Taipei", month: "numeric", day: "numeric" }) : "");
+    const parts = items.slice(0, 5).map(l => {
+      const name = l.projectId === lead.projectId ? "本案另一筆" : (l.projectName || l.projectId);
+      const status = l.status ? `${l.status}${md(l.lastReportedAt) ? ` ${md(l.lastReportedAt)}` : ""}` : "未回報";
+      return `${name}（${status}）`;
+    });
+    return `同客戶：${parts.join("、")}${items.length > 5 ? ` 等 ${items.length} 筆` : ""}`;
+  } catch (e) {
+    console.warn("[_linkedLeadsNote] 查詢同客戶名單失敗:", e.message);
+    return "";
+  }
+}
+
 async function _sendLeadAssignmentFlex(token, to, lead, docId, { title = "名單分配" } = {}) {
   // 統一為去重後的有效 LINE ID 陣列
   const recipients = Array.from(new Set(
@@ -26234,6 +26264,7 @@ async function _sendLeadAssignmentFlex(token, to, lead, docId, { title = "名單
               margin: "sm",
               wrap: true
             },
+            ...(lead.linkedNote ? [{ type: "text", text: lead.linkedNote, color: "#3634A3", size: "md", weight: "bold", margin: "md", wrap: true }] : []),
             { type: "separator", margin: "md" },
             {
               type: "text",
@@ -26706,6 +26737,7 @@ exports.batchImportAndAssignLeads = onCall({
     const projectName = projectDoc.exists ? (projectDoc.data().name || projectId) : projectId;
 
     const results = [];
+    const written = [];
     const now = admin.firestore.Timestamp.now();
     const channelToken = process.env.ANXISMART_LINE_CRM_TOKEN;
     // 系統管理員 LINE ID（不論建案皆通知）
@@ -26764,35 +26796,44 @@ exports.batchImportAndAssignLeads = onCall({
       const docRef = await db.collection("leads").add(payload);
       const leadId = docRef.id;
 
-      // 3. 如果有指派且需要發送通知，發送 LINE 通知（業務員 + 系統管理員）
-      if (shouldNotify && payload.assignedTo) {
-        try {
-          const userDoc = await db.collection("users").doc(payload.assignedTo).get();
-          const salesLineId = userDoc.exists ? userDoc.data().lineId : null;
+      results.push(leadId);
+      written.push({ leadId, payload });
+    }
 
-          if (channelToken) {
-            // 收件人去重：被分配業務員 + 本建案固定通知主管 + 系統管理員
-            const recipientSet = new Set();
-            if (salesLineId && salesLineId.startsWith('U')) recipientSet.add(salesLineId);
-            managerLineIds.forEach(lid => recipientSet.add(lid));
-            if (adminLineId && adminLineId.startsWith('U')) recipientSet.add(adminLineId);
-            const recipients = [...recipientSet];
-            if (recipients.length > 0) {
-              if (!(await shouldBlockOutbound(projectId, 'line'))) await _sendLeadAssignmentFlex(channelToken, recipients, payload, leadId); // [TrialGuard]
-            }
-          }
-        } catch (lineError) {
-          // LINE 通知失敗不中斷主流程（可能是月度上限、Token 失效等）
-          const status = lineError?.response?.status;
-          const lineMsg = lineError?.response?.data?.message || lineError.message;
-          if (status === 429) {
-            console.warn(`[${functionName}] LINE 通知跳過 (已達月度上限): leadId=${leadId}`);
-          } else {
-            console.error(`[${functionName}] LINE 通知失敗: leadId=${leadId}, status=${status}, msg=${lineMsg}`);
+    // 3. 全部寫入後再發 LINE 通知（業務員 + 固定通知人員 + 系統管理員）
+    //    同一次匯入裡同電話、同銷售的名單只發一張卡，卡上列出同客戶名單（含他案）
+    const notifiedKeys = new Set();
+    for (const { leadId, payload } of written) {
+      if (!shouldNotify || !payload.assignedTo) continue;
+      const groupKey = payload.phone ? `${payload.phone}|${payload.assignedTo}` : `id:${leadId}`;
+      if (notifiedKeys.has(groupKey)) continue;
+      notifiedKeys.add(groupKey);
+      try {
+        const userDoc = await db.collection("users").doc(payload.assignedTo).get();
+        const salesLineId = userDoc.exists ? userDoc.data().lineId : null;
+
+        if (channelToken) {
+          // 收件人去重：被分配業務員 + 本建案固定通知主管 + 系統管理員
+          const recipientSet = new Set();
+          if (salesLineId && salesLineId.startsWith('U')) recipientSet.add(salesLineId);
+          managerLineIds.forEach(lid => recipientSet.add(lid));
+          if (adminLineId && adminLineId.startsWith('U')) recipientSet.add(adminLineId);
+          const recipients = [...recipientSet];
+          if (recipients.length > 0 && !(await shouldBlockOutbound(projectId, 'line'))) { // [TrialGuard]
+            const linkedNote = await _linkedLeadsNote(db, payload, leadId);
+            await _sendLeadAssignmentFlex(channelToken, recipients, { ...payload, linkedNote }, leadId);
           }
         }
+      } catch (lineError) {
+        // LINE 通知失敗不中斷主流程（可能是月度上限、Token 失效等）
+        const status = lineError?.response?.status;
+        const lineMsg = lineError?.response?.data?.message || lineError.message;
+        if (status === 429) {
+          console.warn(`[${functionName}] LINE 通知跳過 (已達月度上限): leadId=${leadId}`);
+        } else {
+          console.error(`[${functionName}] LINE 通知失敗: leadId=${leadId}, status=${status}, msg=${lineMsg}`);
+        }
       }
-      results.push(leadId);
     }
 
     console.log(`[${functionName}] 完成：匯入 ${results.length} 筆，LINE 通知: ${shouldNotify ? '已發送' : '已跳過'}`);

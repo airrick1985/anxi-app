@@ -256,6 +256,7 @@ export const useReservationStore = defineStore('reservation', {
      * - action = 'add' / 'update'：主檔狀態一律覆蓋為「已約賞屋」（並清除舊的未約原因）
      * - action = 'cancel'：不動主檔狀態，僅補一筆取消日誌
      * 每筆名單各寫入一筆 contactLogs 回報日誌
+     * 同客戶他案名單（同電話、同一位負責銷售）一起更新，日誌註明預約所在建案
      * 同步失敗不影響預約本身的成敗（僅記錄於 console）
      */
     async syncReservationToLeads(action, resData, operatorName = '') {
@@ -289,18 +290,49 @@ export const useReservationStore = defineStore('reservation', {
         const createdBy = `${operatorName || resData.operatorName || '系統'}（系統自動同步）`;
         const log = { status: logStatus, reason: '', note: summary, createdBy };
 
-        await Promise.all(snap.docs.map(async (leadDoc) => {
+        // 同客戶他案名單：同電話、負責銷售與本案名單相同、不在垃圾桶
+        const owners = new Set(snap.docs.map(d => d.data().assignedTo).filter(Boolean));
+        let linkedDocs = [];
+        let linkedNote = summary;
+        if (owners.size) {
+          // 查他案失敗只略過他案，本案名單照常同步
+          try {
+            const all = await getDocs(query(collection(db, 'leads'), where('phone', '==', phone)));
+            linkedDocs = all.docs.filter(d => {
+              const lead = d.data();
+              return lead.projectId !== projectId && !lead.isDeleted && owners.has(lead.assignedTo);
+            });
+          } catch (err) {
+            console.warn('查詢同客戶他案名單失敗，僅同步本案名單', err);
+          }
+        }
+        if (linkedDocs.length) {
+          let projectName = resData.projectName || '';
+          if (!projectName) {
+            const pSnap = await getDoc(doc(db, 'projects', projectId)).catch(() => null);
+            projectName = pSnap?.exists() ? (pSnap.data().name || projectId) : projectId;
+          }
+          linkedNote = summary.replace(`【${logStatus}】`, `【${logStatus}】預約在 ${projectName}`);
+        }
+        const syncGroupId = linkedDocs.length ? crypto.randomUUID() : null;
+
+        const writeLead = async (leadDoc, note) => {
+          const leadLog = { ...log, note, ...(syncGroupId ? { syncGroupId } : {}) };
           // lastReport（名單「最新回報」欄）取消也要更新；狀態與最後回報時間取消時不動
-          const lastReport = { ...log, createdAt: serverTimestamp() };
+          const lastReport = { status: logStatus, reason: '', note, createdBy, createdAt: serverTimestamp() };
           await updateDoc(doc(db, 'leads', leadDoc.id), action !== 'cancel'
             ? { status: '已約賞屋', reason: '', lastReportedAt: serverTimestamp(), lastReport }
             : { lastReport });
           await addDoc(collection(db, `leads/${leadDoc.id}/contactLogs`), {
-            ...log,
-            projectId,
+            ...leadLog,
+            projectId: leadDoc.data().projectId || projectId,
             createdAt: serverTimestamp()
           });
-        }));
+        };
+        await Promise.all([
+          ...snap.docs.map(leadDoc => writeLead(leadDoc, summary)),
+          ...linkedDocs.map(leadDoc => writeLead(leadDoc, linkedNote)),
+        ]);
       } catch (err) {
         console.error('syncReservationToLeads Error:', err);
       }
