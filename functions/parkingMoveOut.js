@@ -123,6 +123,7 @@ exports.onSalesParkingRebound = onDocumentUpdated({
   document: 'salesParkings/{docId}',
   database: 'anxi-app',
   region: 'asia-east1',
+  memory: '512MiB',
 }, async (event) => {
   await handleParkingRebound(
     new Firestore({ databaseId: 'anxi-app' }),

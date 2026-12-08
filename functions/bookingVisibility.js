@@ -52,6 +52,7 @@ exports.openBookingItemOnBatchWrite = onDocumentWritten({
   document: 'bookingBatches/{batchId}',
   database: 'anxi-app',
   region: 'asia-east1',
+  memory: '512MiB',
 }, async event => {
   if (!event.data?.after.exists) return;
   const batch = event.data.after.data();

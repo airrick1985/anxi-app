@@ -17,7 +17,8 @@ module.exports = onSchedule({
     schedule: "every 30 mins",
     region: "asia-east1",
     secrets: ["EVERY8D_UID", "EVERY8D_PWD"],
-    timeZone: "Asia/Taipei"
+    timeZone: "Asia/Taipei",
+    memory: "512MiB"
 }, async (event) => {
     const functionName = "autoSmsReminderTrigger";
     const UID = process.env.EVERY8D_UID;

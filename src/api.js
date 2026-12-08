@@ -6873,93 +6873,32 @@ export const testNotDownloadedReminderToAdmins = async (projectId, userKey) => {
 };
 
 
-// ✓ 在您的 src/api.js 檔案中加入這兩個新的函式
-
-/**
- * [API] 根據手機號碼驗證使用者是否存在
- * @param {object} payload - 包含 { phone }
- * @returns {Promise<object>} - 後端回傳的結果
- */
-export const verifyUserByPhone = async (payload) => {
+// ===== LINE 綁定（LineBinding.vue／VerifyLineBinding.vue）=====
+// 錯誤保留 code 與 details（details.reason：expired、used、cooldown…），頁面依此顯示對應的處理方式
+const callLineBinding = async (name, payload) => {
   try {
-    const verifyFunction = httpsCallable(functions, 'verifyUserByPhone');
-    const result = await verifyFunction(payload);
+    const result = await httpsCallable(functions, name)(payload);
     return result.data;
   } catch (error) {
-    console.error("API Error in verifyUserByPhone:", error);
-    throw new Error(error.message);
+    console.error(`API Error in ${name}:`, error);
+    const wrapped = new Error(error.message);
+    wrapped.code = error.code;
+    wrapped.details = error.details;
+    throw wrapped;
   }
 };
 
-/**
- * [API] 將 LINE User ID 綁定到指定使用者
- * @param {object} payload - 包含 { phone, lineId }
- * @returns {Promise<object>} - 後端回傳的結果
- */
-export const bindLineIdToUser = async (payload) => {
-  try {
-    const bindFunction = httpsCallable(functions, 'bindLineIdToUser');
-    const result = await bindFunction(payload);
-    return result.data;
-  } catch (error) {
-    console.error("API Error in bindLineIdToUser:", error);
-    throw new Error(error.message);
-  }
-};
+/** [API] 根據手機號碼驗證使用者是否存在：{ phone } → { name, maskedEmail } */
+export const verifyUserByPhone = payload => callLineBinding('verifyUserByPhone', payload);
 
+/** [API] 檢查指定的 LINE ID 是否已綁定：{ lineId } → { status: found／disabled／not_found } */
+export const checkLineBindingStatus = payload => callLineBinding('checkLineBindingStatus', payload);
 
+/** [API] 寄送（或重新寄送）LINE 綁定驗證信：{ phone, lineId } → { maskedEmail, resendAfter } */
+export const initiateLineBindingVerification = payload => callLineBinding('initiateLineBindingVerification', payload);
 
-// ✓ START: 新增 - 呼叫後端檢查 LINE 綁定狀態
-/**
- * [API] 呼叫後端檢查指定的 LINE ID 是否已綁定
- * @param {object} payload - 包含 { lineId }
- * @returns {Promise<object>} - 後端回傳的結果
- */
-export const checkLineBindingStatus = async (payload) => {
-  try {
-    const checkFunction = httpsCallable(functions, 'checkLineBindingStatus');
-    const result = await checkFunction(payload);
-    return result.data;
-  } catch (error) {
-    console.error("API Error in checkLineBindingStatus:", error);
-    throw new Error(error.message);
-  }
-};
-// ✓ END
-
-// ✓ START: 替換舊的 bindLineIdToUser，改為新的兩段式驗證 API
-
-/**
- * [API] 請求後端發送 LINE 綁定驗證信
- * @param {object} payload - 包含 { phone, lineId }
- * @returns {Promise<object>} - 後端回傳的結果
- */
-export const initiateLineBindingVerification = async (payload) => {
-  try {
-    const initiateFunction = httpsCallable(functions, 'initiateLineBindingVerification');
-    const result = await initiateFunction(payload);
-    return result.data;
-  } catch (error) {
-    console.error("API Error in initiateLineBindingVerification:", error);
-    throw new Error(error.message);
-  }
-};
-
-/**
- * [API] 傳送驗證 Token 至後端，完成最終綁定
- * @param {object} payload - 包含 { token }
- * @returns {Promise<object>} - 後端回傳的結果
- */
-export const finalizeLineBinding = async (payload) => {
-  try {
-    const finalizeFunction = httpsCallable(functions, 'finalizeLineBinding');
-    const result = await finalizeFunction(payload);
-    return result.data;
-  } catch (error) {
-    console.error("API Error in finalizeLineBinding:", error);
-    throw new Error(error.message);
-  }
-};
+/** [API] 以驗證信中的 Token 完成綁定：{ token } → { name, alreadyBound? } */
+export const finalizeLineBinding = payload => callLineBinding('finalizeLineBinding', payload);
 
 /**
  * [API] 由超級管理員解除指定用戶的 LINE 綁定（人員管理用）

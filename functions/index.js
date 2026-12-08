@@ -8764,7 +8764,7 @@ exports.initiateAuthSigningProcess = onCall({
 
 
 //  START: 新增 - 獲取簽署階段資料 (供受託人頁面使用)
-exports.getAuthSigningSession = onCall(async (request) => {
+exports.getAuthSigningSession = onCall({ memory: "512MiB" }, async (request) => {
   const { token } = request.data;
   if (!token) {
     throw new HttpsError("invalid-argument", "缺少 token。");
@@ -9778,13 +9778,34 @@ exports.sendUploadReminderForUnit = onCall({
 });
 
 
-// ✓ START: 新增 - 驗證使用者手機
+// ================= LINE 綁定：LIFF 頁 /line-binding → Email 驗證連結 /verify-line-binding =================
+// 載入 index.js 本身就接近 256MiB，綁定流程一律給 512MiB；記憶體不足被強制終止時，前端只會看到「internal」。
+const LINE_BINDING_RUNTIME = { memory: "512MiB" };
+const LINE_BINDING_TOKEN_TTL_MS = 15 * 60 * 1000;
+const LINE_BINDING_RESEND_COOLDOWN_MS = 60 * 1000;
+
+// 綁定頁顯示寄送對象：保留帳號前兩字與完整網域，讓使用者看得出 Email 是否打錯
+function maskEmail(email) {
+  const value = String(email || "").trim();
+  const at = value.lastIndexOf("@");
+  if (at < 1) return "";
+  const local = value.slice(0, at);
+  return `${local.slice(0, local.length <= 2 ? 1 : 2)}***${value.slice(at)}`;
+}
+
+const lineBindingMillis = (value) => {
+  if (!value) return 0;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.toDate === "function") return value.toDate().getTime();
+  return 0;
+};
+
 /**
  * [LIFF綁定用] 根據手機號碼查找使用者
  * @param {string} phone - 使用者在 LIFF 頁面輸入的手機號碼
- * @returns {Promise<object>} - 如果找到，回傳 { status: 'success', name: '使用者姓名' }
+ * @returns {Promise<object>} - { status: 'success', name, maskedEmail }；maskedEmail 空白代表未設定 Email
  */
-exports.verifyUserByPhone = onCall(async (request) => {
+exports.verifyUserByPhone = onCall(LINE_BINDING_RUNTIME, async (request) => {
   const { phone } = request.data;
   const functionName = "verifyUserByPhone";
 
@@ -9810,7 +9831,7 @@ exports.verifyUserByPhone = onCall(async (request) => {
     }
 
     console.log(`[${functionName}] 成功找到用戶: ${userName} (Phone: ${phone})`);
-    return { status: "success", name: userName };
+    return { status: "success", name: userName, maskedEmail: maskEmail(userData.email) };
 
   } catch (error) {
     console.error(`[${functionName}] 驗證手機時發生錯誤 (Phone: ${phone}):`, error);
@@ -9820,61 +9841,13 @@ exports.verifyUserByPhone = onCall(async (request) => {
     throw new HttpsError("internal", "驗證時發生未預期的錯誤。");
   }
 });
-// ✓ END
 
-
-// ✓ START: 新增 - 綁定 LINE ID 至使用者
-/**
- * [LIFF綁定用] 將 LINE User ID 寫入指定的手機號碼對應的使用者文件
- * @param {string} phone - 使用者的手機號碼
- * @param {string} lineId - 從 LIFF SDK 獲取的 LINE User ID
- * @returns {Promise<object>} - 回傳成功訊息
- */
-exports.bindLineIdToUser = onCall(async (request) => {
-  const { phone, lineId } = request.data;
-  const functionName = "bindLineIdToUser";
-
-  if (!phone || !lineId) {
-    throw new HttpsError("invalid-argument", "缺少手機號碼(phone)或 LINE ID(lineId)參數。");
-  }
-
-  try {
-    const db = new Firestore({ databaseId: "anxi-app" });
-    const userDocRef = db.collection("users").doc(phone);
-
-    // 再次驗證文件是否存在，確保安全
-    const userDoc = await userDocRef.get();
-    if (!userDoc.exists) {
-      throw new HttpsError("not-found", "在執行綁定時，找不到對應的手機號碼。");
-    }
-    if (userDoc.data().disabled === true) throw disabledError();
-
-    // 執行更新
-    await userDocRef.update({
-      lineId: lineId
-    });
-
-    const userName = userDoc.data().name || phone;
-    console.log(`[${functionName}] 成功將 LINE ID [${lineId}] 綁定至用戶 [${userName}]`);
-    return { status: "success", message: "綁定成功！" };
-
-  } catch (error) {
-    console.error(`[${functionName}] 綁定 LINE ID 時發生錯誤 (Phone: ${phone}):`, error);
-    if (error instanceof HttpsError) {
-      throw error;
-    }
-    throw new HttpsError("internal", "綁定時發生未預期的錯誤。");
-  }
-});
-// ✓ END
-
-// ✓ START: 新增 - 檢查 LINE 綁定狀態
 /**
  * [LIFF綁定用] 檢查指定的 LINE User ID 是否已綁定至任何用戶
  * @param {string} lineId - 從 LIFF SDK 獲取的 LINE User ID
  * @returns {Promise<object>} - 如果找到，回傳 { status: 'found', name: '使用者姓名' }；否則回傳 { status: 'not_found' }
  */
-exports.checkLineBindingStatus = onCall(async (request) => {
+exports.checkLineBindingStatus = onCall(LINE_BINDING_RUNTIME, async (request) => {
   const { lineId } = request.data;
   const functionName = "checkLineBindingStatus";
 
@@ -9915,18 +9888,16 @@ exports.checkLineBindingStatus = onCall(async (request) => {
     throw new HttpsError("internal", "檢查綁定狀態時發生未預期的錯誤。");
   }
 });
-// ✓ END
 
-
-// ✓ START: 新增 - 發起 LINE 綁定驗證程序
 /**
- * [LIFF綁定用] 發起 Email 驗證程序
- * 產生一個一次性的 Token，並寄送驗證信給使用者。
+ * [LIFF綁定用] 發起 Email 驗證程序（也用於重新寄送）
+ * 產生一個一次性的 Token，並寄送驗證信給使用者。同一支手機 60 秒內只寄一次。
  * @param {string} phone - 使用者的手機號碼
  * @param {string} lineId - 從 LIFF SDK 獲取的 LINE User ID
- * @returns {Promise<object>} - 回傳成功訊息
+ * @returns {Promise<object>} - { status: 'success', maskedEmail, resendAfter }
  */
 exports.initiateLineBindingVerification = onCall({
+  ...LINE_BINDING_RUNTIME,
   region: "asia-east1",
   secrets: ["SENDER_EMAIL", "GMAIL_APP_PASSWORD"],
 }, async (request) => {
@@ -9941,29 +9912,54 @@ exports.initiateLineBindingVerification = onCall({
 
   try {
     // 步驟 1: 查找使用者以取得 Email
-    const userDocRef = db.collection("users").doc(phone);
-    const userDoc = await userDocRef.get();
-    if (!userDoc.exists || !userDoc.data().email) {
-      throw new HttpsError("not-found", "找不到此手機號碼對應的使用者，或該用戶未設定 Email。");
+    const userDoc = await db.collection("users").doc(phone).get();
+    if (!userDoc.exists) {
+      throw new HttpsError("not-found", "查無此手機號碼，請確認輸入是否正確，或洽詢管理員。");
     }
     const userData = userDoc.data();
     if (userData.disabled === true) throw disabledError();
-    const userEmail = userData.email;
+    const userEmail = String(userData.email || "").trim();
+    if (!userEmail) {
+      throw new HttpsError("failed-precondition", "此帳號未設定 Email，請聯絡管理員。", { reason: "no-email" });
+    }
     const userName = userData.name || phone;
+    const maskedEmail = maskEmail(userEmail);
 
-    // 步驟 2: 產生一個安全、唯一的 Token，並設定 15 分鐘後過期
+    // 步驟 2: 同一支手機 60 秒內只寄一次；順便清掉已過期的驗證連結
+    const nowMs = Date.now();
+    const tokenSnap = await db.collection("lineBindingTokens").where("phone", "==", phone).get();
+    let lastSentMs = 0;
+    const expiredRefs = [];
+    tokenSnap.forEach((doc) => {
+      const data = doc.data();
+      if (lineBindingMillis(data.expiresAt) < nowMs) expiredRefs.push(doc.ref);
+      else if (data.status !== "used") lastSentMs = Math.max(lastSentMs, lineBindingMillis(data.createdAt));
+    });
+    if (expiredRefs.length) {
+      try {
+        const batch = db.batch();
+        expiredRefs.forEach(ref => batch.delete(ref));
+        await batch.commit();
+      } catch (cleanupErr) {
+        console.error(`[${functionName}] 清除過期驗證連結失敗:`, cleanupErr);
+      }
+    }
+    const waitMs = lastSentMs + LINE_BINDING_RESEND_COOLDOWN_MS - nowMs;
+    if (waitMs > 0) {
+      const seconds = Math.ceil(waitMs / 1000);
+      throw new HttpsError("resource-exhausted", `請 ${seconds} 秒後再重新寄送。`, { reason: "cooldown", retryAfter: seconds, maskedEmail });
+    }
+
+    // 步驟 3: 產生一個安全、唯一的 Token，並設定 15 分鐘後過期
     const token = crypto.randomBytes(32).toString('hex');
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + 15 * 60 * 1000); // 15 分鐘
-
-    // 步驟 3: 將 Token 和待綁定資訊存入新的 'lineBindingTokens' 集合
+    const now = new Date(nowMs);
     const tokenRef = db.collection("lineBindingTokens").doc(token);
     await tokenRef.set({
       phone: phone,
       lineId: lineId,
       status: 'pending',
       createdAt: Timestamp.fromDate(now),
-      expiresAt: Timestamp.fromDate(expiresAt),
+      expiresAt: Timestamp.fromDate(new Date(nowMs + LINE_BINDING_TOKEN_TTL_MS)),
     });
 
     // 步驟 4: 準備並寄送 Email
@@ -9990,15 +9986,26 @@ exports.initiateLineBindingVerification = onCall({
           </div>
         `;
 
-    await mailTransport.sendMail({
-      from: `"安熙智慧系統" <${process.env.SENDER_EMAIL}>`,
-      to: userEmail,
-      subject: '【安熙智慧】請完成您的 LINE 帳號綁定驗證',
-      html: emailBodyHtml,
-    });
+    try {
+      await mailTransport.sendMail({
+        from: `"安熙智慧系統" <${process.env.SENDER_EMAIL}>`,
+        to: userEmail,
+        subject: '【安熙智慧】請完成您的 LINE 帳號綁定驗證',
+        html: emailBodyHtml,
+      });
+    } catch (mailErr) {
+      console.error(`[${functionName}] 寄送驗證信失敗 (${userEmail}):`, mailErr);
+      await tokenRef.delete().catch(() => {});
+      throw new HttpsError("unavailable", "驗證信寄送失敗，請稍後再試。", { reason: "send-failed", maskedEmail });
+    }
 
     console.log(`[${functionName}] 已成功寄送驗證信至 ${userEmail} (Phone: ${phone})`);
-    return { status: "success", message: "驗證信已寄出" };
+    return {
+      status: "success",
+      message: "驗證信已寄出",
+      maskedEmail,
+      resendAfter: Math.round(LINE_BINDING_RESEND_COOLDOWN_MS / 1000),
+    };
 
   } catch (error) {
     console.error(`[${functionName}] 發起驗證時發生錯誤:`, error);
@@ -10006,15 +10013,15 @@ exports.initiateLineBindingVerification = onCall({
     throw new HttpsError("internal", "發起驗證程序時發生錯誤。");
   }
 });
-// ✓ END
 
-// ✓ START: 新增 - 完成 LINE 綁定驗證
 /**
  * [LIFF綁定用] 驗證 Token 並完成最終綁定
+ * 用過的 Token 保留並標記 used：綁定完成但回應沒送達時，使用者重點連結仍會看到成功。
+ * 失敗回傳的 details.reason：invalid（無效）、used（已用過且綁定已不在）、expired（過期）。
  * @param {string} token - 從 Email 驗證連結中取得的一次性 Token
- * @returns {Promise<object>} - 回傳成功或失敗訊息
+ * @returns {Promise<object>} - { status: 'success', name, alreadyBound? }
  */
-exports.finalizeLineBinding = onCall(async (request) => {
+exports.finalizeLineBinding = onCall(LINE_BINDING_RUNTIME, async (request) => {
   const { token } = request.data;
   const functionName = "finalizeLineBinding";
 
@@ -10023,56 +10030,57 @@ exports.finalizeLineBinding = onCall(async (request) => {
   }
 
   const db = new Firestore({ databaseId: "anxi-app" });
-  const tokenRef = db.collection("lineBindingTokens").doc(token);
+  const tokenRef = db.collection("lineBindingTokens").doc(String(token));
+  const invalidLink = () => new HttpsError("not-found", "驗證連結無效。", { reason: "invalid" });
 
   try {
     const tokenDoc = await tokenRef.get();
-
-    // 驗證 Token 是否存在
-    if (!tokenDoc.exists) {
-      throw new HttpsError("not-found", "驗證連結無效或已失效。");
-    }
+    if (!tokenDoc.exists) throw invalidLink();
 
     const tokenData = tokenDoc.data();
+    const { phone, lineId } = tokenData;
+    if (!phone || !lineId) throw invalidLink();
 
-    // 驗證 Token 是否已過期
-    if (new Date() > tokenData.expiresAt.toDate()) {
-      await tokenRef.delete(); // 刪除過期的 Token
-      throw new HttpsError("deadline-exceeded", "驗證連結已過期，請重新操作。");
+    const userDocRef = db.collection("users").doc(phone);
+    const userDoc = await userDocRef.get();
+    const userData = userDoc.exists ? userDoc.data() : null;
+
+    if (tokenData.status === "used") {
+      if (userData && userData.disabled !== true && userData.lineId === lineId) {
+        return { status: "success", alreadyBound: true, name: userData.name || phone, message: "此 LINE 帳號已完成綁定。" };
+      }
+      throw new HttpsError("failed-precondition", "此驗證連結已使用過。", { reason: "used" });
     }
 
-    // 取得待綁定的資料
-    const { phone, lineId } = tokenData;
+    if (Date.now() > lineBindingMillis(tokenData.expiresAt)) {
+      await tokenRef.delete(); // 刪除過期的 Token
+      throw new HttpsError("failed-precondition", "驗證連結已過期。", { reason: "expired" });
+    }
 
-    // 執行最終綁定（帳號停用期間不可綁定，驗證連結一併作廢）
-    const userDocRef = db.collection("users").doc(phone);
-    const bindingUserDoc = await userDocRef.get();
-    if (bindingUserDoc.exists && bindingUserDoc.data().disabled === true) {
+    if (!userData) {
+      await tokenRef.delete();
+      throw invalidLink();
+    }
+    // 帳號停用期間不可綁定，驗證連結一併作廢
+    if (userData.disabled === true) {
       await tokenRef.delete();
       throw disabledError();
     }
-    await userDocRef.update({
-      lineId: lineId
-    });
 
-    // 銷毀 Token，確保只能使用一次
-    await tokenRef.delete();
+    await userDocRef.update({ lineId: lineId });
+    await tokenRef.update({ status: "used", usedAt: Timestamp.now() });
 
-    const userName = (await userDocRef.get()).data().name || phone;
+    const userName = userData.name || phone;
     console.log(`[${functionName}] 驗證成功！已將 LINE ID [${lineId}] 綁定至用戶 [${userName}]`);
-    return { status: "success", message: "您的 LINE 帳號已成功綁定！" };
+    return { status: "success", name: userName, message: "您的 LINE 帳號已成功綁定！" };
 
   } catch (error) {
-    console.error(`[${functionName}] 完成綁定時發生錯誤 (Token: ${token}):`, error);
-    // 如果 Token 已被使用 (刪除)，也會回報 not-found
-    if (error.code === 'not-found') {
-      throw new HttpsError("not-found", "驗證連結無效或已失效。");
-    }
+    console.error(`[${functionName}] 完成綁定時發生錯誤 (Token: ${String(token).slice(0, 8)}…):`, error);
     if (error instanceof HttpsError) throw error;
     throw new HttpsError("internal", "完成綁定時發生未預期的錯誤。");
   }
 });
-// ✓ END
+// ================= LINE 綁定 END =================
 
 
 /**
@@ -24169,7 +24177,7 @@ async function _handleDeleteInteractionLogNote(data, db) {
  * [新功能] 客資查詢 (供前端 CustomerQuery 使用)
  * 修改：修正 exists 語法錯誤 (Admin SDK 中 exists 是屬性不是函式)
  */
-exports.queryCustomerData = onCall(async (request) => {
+exports.queryCustomerData = onCall({ memory: "512MiB" }, async (request) => {
   // 1. 接收參數
   const { projectId, queryText, requestingUserKey } = request.data;
 
@@ -28251,6 +28259,7 @@ exports.onHouseholdWrite = onDocumentWritten({
   document: "households/{householdId}",
   database: "anxi-app",
   region: "asia-east1",
+  memory: "512MiB",
 }, async (event) => {
   const functionName = "onHouseholdWrite";
   const householdId = event.params.householdId;

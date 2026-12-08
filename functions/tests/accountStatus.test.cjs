@@ -131,7 +131,7 @@ test('停用後：LINE 入口顯示已停用、不可重新綁定、不列入通
   assert.equal((await call('checkLineBindingStatus', { lineId: 'Unobody' })).status, 'not_found');
 
   await rejects(call('verifyUserByPhone', { phone: 'staff' }), 'permission-denied', new RegExp(DISABLED));
-  await rejects(call('bindLineIdToUser', { phone: 'staff', lineId: 'Unew' }), 'permission-denied', new RegExp(DISABLED));
+  assert.equal(index.bindLineIdToUser, undefined); // 免驗證的直接綁定已移除
   await rejects(call('initiateLineBindingVerification', { phone: 'staff', lineId: 'Unew' }), 'permission-denied', new RegExp(DISABLED));
   store.set('lineBindingTokens/tok2', { phone: 'staff', lineId: 'Unew', expiresAt: { toDate: () => new Date(Date.now() + 60000) } });
   await rejects(call('finalizeLineBinding', { token: 'tok2' }), 'permission-denied', new RegExp(DISABLED));

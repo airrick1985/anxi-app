@@ -51,10 +51,14 @@
               <p>我們在系統中找到的使用者是：</p>
               <p class="text-h5 font-weight-bold text-primary my-4">{{ foundUserName }}</p>
               <p>請問這是您本人嗎？</p>
+              <p v-if="maskedEmail" class="text-body-2 text-medium-emphasis mt-2">驗證信將寄至 <b>{{ maskedEmail }}</b></p>
+              <v-alert v-else type="warning" variant="tonal" density="compact" class="mt-3 text-left">
+                此帳號未設定 Email，請聯絡管理員。
+              </v-alert>
               <v-row class="mt-4">
                 <v-col><v-btn @click="resetProcess" block size="large" variant="outlined">這不是我</v-btn></v-col>
                 <v-col>
-                  <v-btn @click="initiateBinding" :loading="isBinding" :disabled="isBinding" color="success" block size="large" variant="elevated">
+                  <v-btn @click="initiateBinding" :loading="isBinding" :disabled="isBinding || !maskedEmail" color="success" block size="large" variant="elevated">
                     是的，發送驗證信
                   </v-btn>
                 </v-col>
@@ -64,8 +68,23 @@
             <div v-else-if="pageStep === 4" class="text-center">
               <v-icon size="80" color="info" class="mb-4">mdi-email-fast-outline</v-icon>
               <p class="text-h5 font-weight-bold">請至您的信箱收信</p>
-              <p class="mt-2">一封驗證信已寄出，請點擊信中的連結以完成綁定。</p>
-              <p class="text-caption text-grey mt-4">此驗證連結將於 15 分鐘後失效。</p>
+              <p class="mt-2">驗證信已寄至 <b>{{ maskedEmail }}</b></p>
+              <p class="text-body-2 text-medium-emphasis">點擊信中的連結即完成綁定（15 分鐘內有效）</p>
+              <v-btn
+                class="mt-6"
+                variant="outlined"
+                color="primary"
+                block
+                size="large"
+                prepend-icon="mdi-email-sync-outline"
+                :loading="isBinding"
+                :disabled="isBinding || resendCountdown > 0"
+                @click="initiateBinding"
+              >
+                {{ resendCountdown > 0 ? `重新寄送（${resendCountdown} 秒）` : '重新寄送' }}
+              </v-btn>
+              <p v-if="resentNotice" class="text-body-2 text-success mt-2">已重新寄出</p>
+              <p class="text-caption text-grey mt-4">Email 有誤請聯絡管理員</p>
             </div>
             <div v-else-if="pageStep === 3" class="text-center">
               <v-icon size="80" color="success" class="mb-4">mdi-check-circle-outline</v-icon>
@@ -76,6 +95,9 @@
             
             <v-alert v-if="errorMessage" type="error" class="mt-4" prominent border="start">
               {{ errorMessage }}
+              <v-btn v-if="canReload" class="mt-3" variant="outlined" size="small" prepend-icon="mdi-refresh" @click="reloadPage">
+                重新載入
+              </v-btn>
             </v-alert>
 
           </v-card-text>
@@ -96,12 +118,13 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
 import liff from '@line/liff';
 import { initializeLiff } from '@/utils/liffAuth';
 import { LIFF_IDS } from '@/utils/liffApps';
 // ✓ 匯入新的 API 函式
-import { verifyUserByPhone, initiateLineBindingVerification, checkLineBindingStatus } from '@/api'; 
+import { verifyUserByPhone, initiateLineBindingVerification, checkLineBindingStatus } from '@/api';
+import { describeBindingError, withBindingRetry } from '@/utils/lineBindingError';
 
 const isLoading = ref(true);
 const loadingText = ref('正在初始化...');
@@ -114,6 +137,24 @@ const phoneForm = ref(null);
 const phoneNumber = ref('');
 const foundUserName = ref('');
 const lineUserId = ref('');
+const maskedEmail = ref('');
+const canReload = ref(false);
+const resentNotice = ref(false);
+const resendCountdown = ref(0);
+let countdownTimer = null;
+
+const startCountdown = (seconds) => {
+  clearInterval(countdownTimer);
+  resendCountdown.value = Math.max(0, Math.ceil(Number(seconds) || 0));
+  if (!resendCountdown.value) return;
+  countdownTimer = setInterval(() => {
+    resendCountdown.value -= 1;
+    if (resendCountdown.value <= 0) clearInterval(countdownTimer);
+  }, 1000);
+};
+onBeforeUnmount(() => clearInterval(countdownTimer));
+
+const reloadPage = () => window.location.reload();
 
 onMounted(async () => {
   try {
@@ -142,7 +183,7 @@ onMounted(async () => {
     lineUserId.value = profile.userId;
 
     loadingText.value = '正在檢查綁定狀態...';
-    const statusResult = await checkLineBindingStatus({ lineId: lineUserId.value });
+    const statusResult = await withBindingRetry(() => checkLineBindingStatus({ lineId: lineUserId.value }));
 
     if (statusResult.status === 'found') {
       foundUserName.value = statusResult.name;
@@ -158,7 +199,11 @@ onMounted(async () => {
 
   } catch (error) {
     console.error('LIFF 初始化或狀態檢查失敗:', error);
-    errorMessage.value = `初始化失敗：${error.message}`;
+    // 後端錯誤（functions/…）改成看得懂的訊息；LIFF 本身的錯誤保留原文
+    errorMessage.value = String(error?.code || '').startsWith('functions/')
+      ? describeBindingError(error).message
+      : `初始化失敗：${error.message}`;
+    canReload.value = true;
     isLoading.value = false;
   }
 });
@@ -170,51 +215,60 @@ const verifyPhoneNumber = async () => {
   isVerifying.value = true;
   errorMessage.value = '';
   try {
-    const result = await verifyUserByPhone({ phone: phoneNumber.value });
+    const result = await withBindingRetry(() => verifyUserByPhone({ phone: phoneNumber.value }));
     if (result.status === 'success') {
       foundUserName.value = result.name;
+      maskedEmail.value = result.maskedEmail || '';
       pageStep.value = 2;
     } else {
       throw new Error(result.message || '發生未知錯誤');
     }
   } catch (error) {
-    errorMessage.value = error.message;
+    errorMessage.value = describeBindingError(error).message;
   } finally {
     isVerifying.value = false;
   }
 };
 
-// ✓ START: 修改 - 將 confirmAndBind 改名為 initiateBinding 並更新邏輯
+// 寄送驗證信；在「請收信」頁也用來重新寄送。寄信不自動重試，避免重複寄出
 const initiateBinding = async () => {
+  const resending = pageStep.value === 4;
   isBinding.value = true;
   errorMessage.value = '';
+  resentNotice.value = false;
   try {
-    // 現在呼叫發起驗證的 API
     const result = await initiateLineBindingVerification({
       phone: phoneNumber.value,
       lineId: lineUserId.value,
     });
-
-    if (result.status === 'success') {
-      // 不再直接跳到成功頁，而是跳到「請檢查信箱」的頁面
-      pageStep.value = 4; 
-    } else {
-      throw new Error(result.message || '發送驗證信時發生未知錯誤');
-    }
+    if (result.status !== 'success') throw new Error(result.message || '發送驗證信時發生未知錯誤');
+    if (result.maskedEmail) maskedEmail.value = result.maskedEmail;
+    startCountdown(result.resendAfter ?? 60);
+    resentNotice.value = resending;
+    pageStep.value = 4;
   } catch (error) {
-    errorMessage.value = error.message;
-    pageStep.value = 2; 
+    const info = describeBindingError(error);
+    if (info.reason === 'cooldown') {
+      // 剛剛已寄出（例如上一次回應沒送達）：直接到收信頁，倒數結束才能重寄
+      if (info.details.maskedEmail) maskedEmail.value = info.details.maskedEmail;
+      startCountdown(info.details.retryAfter);
+      pageStep.value = 4;
+      return;
+    }
+    errorMessage.value = info.message;
   } finally {
     isBinding.value = false;
   }
 };
-// ✓ END
 
 const resetProcess = () => {
   pageStep.value = 1;
   phoneNumber.value = '';
   foundUserName.value = '';
+  maskedEmail.value = '';
   errorMessage.value = '';
+  resentNotice.value = false;
+  startCountdown(0);
 };
 
 </script>
