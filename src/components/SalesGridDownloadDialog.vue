@@ -66,6 +66,7 @@
               <v-checkbox v-model="content.unit" label="單價" density="compact" hide-details />
               <v-checkbox v-model="content.terrace" label="露台標示" density="compact" hide-details />
               <v-checkbox v-model="content.tags" label="文字標籤" density="compact" hide-details />
+              <v-checkbox v-model="content.color" label="網格顏色" density="compact" hide-details />
             </div>
           </div>
         </div>
@@ -301,7 +302,7 @@ const paper = ref('A4');
 const orientation = ref('landscape');
 const rowsPerPage = ref(1);
 const colsPerPage = ref(1);
-const content = reactive({ total: true, area: true, unit: true, terrace: true, tags: true });
+const content = reactive({ total: true, area: true, unit: true, terrace: true, tags: true, color: true });
 const isGenerating = ref(false);
 const snackbar = reactive({ show: false, message: '', color: 'success' });
 const generatedAt = ref('');
@@ -318,6 +319,7 @@ watch(() => props.show, (val) => {
     content.unit = true;
     content.terrace = true;
     content.tags = true;
+    content.color = true;
     generatedAt.value = formatTaiwanNow();
   }
 });
@@ -344,8 +346,8 @@ const titleSuffix = computed(() => props.displayType === '店面' ? '（店面�
 const docTitle = computed(() => `${props.projectName}${titleSuffix.value} 銷控表`);
 
 const legendItems = computed(() => {
-  // 報價模式：不顯示銷控狀態顏色圖例（圖例高度歸零，網格空間變大）
-  if (props.viewMode === 'quote') return [];
+  // 報價模式或不顯示網格顏色：不顯示銷控狀態顏色圖例（圖例高度歸零，網格空間變大）
+  if (props.viewMode === 'quote' || !content.color) return [];
   return [...props.salesParameters]
     .filter(p => p.statusName)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
@@ -377,7 +379,7 @@ function getCell(floor, building) {
   const soldOnly = props.viewMode === 'quote' && data.salesStatus_quote === '已售';
   const cell = {
     unitId: data.unitId ?? '',
-    bgColor: props.statusColorMap.get(data[statusField.value]) || '#ffffff',
+    bgColor: content.color ? (props.statusColorMap.get(data[statusField.value]) || '#ffffff') : '#ffffff',
     soldOnly,
     hasTerrace: content.terrace && Number(data.area_terrace_ping) > 0,
     // ✅ 文字標籤（右上角 chip，最多 2 個 + '+N'；後端照 text/bgColor/textColor 繪製）
