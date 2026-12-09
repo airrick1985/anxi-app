@@ -1,7 +1,7 @@
 <template>
   <v-dialog
     :model-value="modelValue"
-    max-width="1080"
+    max-width="1140"
     scrollable
     :persistent="mode === 'price' || mode === 'excel'"
     content-class="mac-dialog-fit"
@@ -37,6 +37,7 @@
               <v-icon size="17">mdi-refresh</v-icon>
             </button>
           </div>
+          <PriceSnapshotEntry @open="openSnapshots()" />
           <div v-if="loadingList && !jobs.length" class="sud-list-empty">載入中…</div>
           <div v-else-if="!jobs.length" class="sud-list-empty">尚無排程</div>
           <div v-else class="sud-rows">
@@ -74,8 +75,19 @@
             <div class="mac-form-label">執行時間</div>
             <div class="mac-form-group">
               <div class="mac-form-row sud-wrap-row">
-                <span class="mac-form-row-label">日期時間</span>
-                <div class="sud-when">
+                <div class="mac-form-seg sud-when-seg" role="radiogroup" aria-label="執行時間">
+                  <button
+                    v-for="m in WHEN_MODE_OPTIONS"
+                    :key="m.value"
+                    type="button"
+                    role="radio"
+                    class="mac-form-seg-btn"
+                    :class="{ 'is-active': when.mode === m.value }"
+                    :aria-checked="when.mode === m.value"
+                    @click="when.mode = m.value"
+                  >{{ m.label }}</button>
+                </div>
+                <div v-if="when.mode === 'later'" class="sud-when">
                   <input v-model="when.date" type="date" class="mac-form-input sud-date" aria-label="日期">
                   <input v-model="when.time" type="time" step="60" class="mac-form-input sud-time" aria-label="時間">
                   <span v-if="whenWeekday" class="sud-weekday">（{{ whenWeekday }}）</span>
@@ -116,6 +128,36 @@
                     @click="toggleIn(form.buildings, b)"
                   >{{ b }}</button>
                 </div>
+              </div>
+              <div class="mac-form-row sud-inline-row">
+                <span class="mac-form-row-label">日期條件</span>
+                <button type="button" class="mac-link-btn sud-push" :disabled="!scope.statuses.length" @click="addDateRule">
+                  <v-icon size="14">mdi-plus</v-icon>新增
+                </button>
+              </div>
+              <div v-for="(rule, i) in form.dateRules" :key="i" class="mac-form-row sud-rule-row">
+                <select v-model="rule.status" class="mac-form-input mac-form-select sud-rule-status" :aria-label="`條件 ${i + 1} 狀態`">
+                  <option v-for="s in ruleStatusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
+                </select>
+                <select v-model="rule.field" class="mac-form-input mac-form-select sud-rule-field" :aria-label="`條件 ${i + 1} 日期欄位`">
+                  <option v-for="f in DATE_FIELDS" :key="f" :value="f">{{ DATE_FIELD_LABEL[f] }}</option>
+                </select>
+                <MacDateInput v-model="rule.date" class="sud-rule-date" :aria-label="`條件 ${i + 1} 日期`" />
+                <div class="mac-form-seg sud-rule-op" role="radiogroup" :aria-label="`條件 ${i + 1} 之前或之後`">
+                  <button
+                    v-for="op in DATE_OPS"
+                    :key="op"
+                    type="button"
+                    role="radio"
+                    class="mac-form-seg-btn"
+                    :class="{ 'is-active': rule.op === op }"
+                    :aria-checked="rule.op === op"
+                    @click="rule.op = op"
+                  >{{ DATE_OP_LABEL[op] }}</button>
+                </div>
+                <button type="button" class="mac-icon-btn" :aria-label="`移除條件 ${i + 1}`" @click="form.dateRules.splice(i, 1)">
+                  <v-icon size="16">mdi-close</v-icon>
+                </button>
               </div>
             </div>
 
@@ -295,49 +337,95 @@
                     <th class="sud-col-check">
                       <input type="checkbox" class="mac-check" aria-label="全部套用" :checked="allUnitsIncluded" :disabled="!plan.households.length" @change="toggleAllUnits">
                     </th>
-                    <th>戶別</th>
+                    <th class="sud-col-id">戶別</th>
                     <th>狀態</th>
+                    <th v-if="hasDateRules">日期</th>
                     <th class="num">坪數</th>
-                    <th class="num">{{ form.houseMode === 'manual' ? '新房屋表價' : '房屋總表價' }}</th>
-                    <th class="num">{{ form.houseMode === 'manual' ? '新房屋底價' : '房屋總底價' }}</th>
+                    <template v-for="kind in PRICE_KINDS" :key="kind">
+                      <th class="num">{{ form.houseMode === 'manual' ? '新房屋' : '房屋總' }}{{ KIND_LABEL[kind] }}</th>
+                      <th v-if="form.houseMode !== 'manual'" class="num">{{ KIND_LABEL[kind] }}加減</th>
+                      <th class="num">{{ KIND_LABEL[kind] }}價差</th>
+                    </template>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-if="!plan.households.length"><td colspan="6" class="sud-table-empty">沒有符合條件的戶別</td></tr>
-                  <tr v-for="row in plan.households" :key="row.id" :class="{ 'is-excluded': row.excluded }">
+                  <tr v-if="!housePreview.rows.length"><td :colspan="houseColspan" class="sud-table-empty">沒有符合條件的戶別</td></tr>
+                  <tr v-for="row in housePreview.rows" :key="row.id" :class="{ 'is-excluded': row.excluded }">
                     <td class="sud-col-check">
                       <input type="checkbox" class="mac-check" :aria-label="`套用 ${row.id}`" :checked="!row.excluded" @change="toggleIn(form.excludedUnitIds, row.id)">
                     </td>
                     <td class="sud-strong">{{ row.id }}</td>
                     <td>{{ row.status || '空白' }}</td>
+                    <td v-if="hasDateRules">
+                      <template v-for="d in row.dates" :key="d.field">
+                        <span v-if="d.date" class="sud-date-val" :title="DATE_FIELD_LABEL[d.field]">{{ fmtDateKey(d.date) }}</span>
+                        <span v-else class="sud-nodate" :title="DATE_FIELD_LABEL[d.field]">無日期</span>
+                      </template>
+                    </td>
                     <td class="num">{{ fmtNum(row.area) }}</td>
-                    <td v-for="kind in PRICE_KINDS" :key="kind" class="num">
-                      <template v-if="form.houseMode === 'manual'">
+                    <template v-for="kind in PRICE_KINDS" :key="kind">
+                      <td class="num">
+                        <template v-if="form.houseMode === 'manual'">
+                          <input
+                            :value="manualValue(form.manual, row.id, kind)"
+                            type="number"
+                            inputmode="decimal"
+                            step="any"
+                            class="mac-form-input sud-cell-input"
+                            :placeholder="fmtNum(unitById.get(row.id)?.[HOUSE_ONLY[kind]])"
+                            :disabled="row.excluded"
+                            :aria-label="`${row.id} 新房屋${KIND_LABEL[kind]}`"
+                            @input="setManual(form.manual, row.id, kind, $event.target.value)"
+                          >
+                        </template>
+                        <template v-else>
+                          <span v-if="row.cells[kind].changed" class="sud-change">
+                            <span class="sud-from">{{ fmtNum(row.cells[kind].from) }}</span>
+                            <span class="sud-arrow">→</span>
+                            <span class="sud-to">{{ fmtNum(row.cells[kind].to) }}</span>
+                          </span>
+                          <span v-else class="sud-same">{{ fmtNum(row.cells[kind].to) }}</span>
+                        </template>
+                        <span v-if="kindSkip(row, kind)" class="sud-skip">{{ kindSkip(row, kind) }}</span>
+                      </td>
+                      <td v-if="form.houseMode !== 'manual'" class="num">
                         <input
-                          :value="manualValue(form.manual, row.id, kind)"
+                          :value="manualValue(form.houseExtra, row.id, kind)"
                           type="number"
                           inputmode="decimal"
                           step="any"
-                          class="mac-form-input sud-cell-input"
-                          :placeholder="fmtNum(unitById.get(row.id)?.[HOUSE_ONLY[kind]])"
+                          class="mac-form-input sud-cell-input sud-cell-input--extra"
+                          placeholder="0"
                           :disabled="row.excluded"
-                          :aria-label="`${row.id} 新房屋${kind === 'list' ? '表價' : '底價'}`"
-                          @input="setManual(form.manual, row.id, kind, $event.target.value)"
+                          :aria-label="`${row.id} ${KIND_LABEL[kind]}加減`"
+                          @input="setManual(form.houseExtra, row.id, kind, $event.target.value)"
                         >
-                      </template>
-                      <template v-else>
-                        <span v-if="row.changes[HOUSE_TOTAL[kind]]" class="sud-change">
-                          <span class="sud-from">{{ fmtNum(row.changes[HOUSE_TOTAL[kind]].from) }}</span>
-                          <span class="sud-arrow">→</span>
-                          <span class="sud-to">{{ fmtNum(row.changes[HOUSE_TOTAL[kind]].to) }}</span>
-                          <span class="sud-delta">{{ fmtDelta(row.changes[HOUSE_TOTAL[kind]]) }}</span>
-                        </span>
-                        <span v-else class="sud-same">{{ fmtNum(unitById.get(row.id)?.[HOUSE_TOTAL[kind]]) }}</span>
-                      </template>
-                      <span v-if="kindSkip(row, kind)" class="sud-skip">{{ kindSkip(row, kind) }}</span>
-                    </td>
+                      </td>
+                      <td class="num sud-delta" :class="{ 'is-minus': row.cells[kind].delta < 0 }">{{ fmtSigned(row.cells[kind].delta) }}</td>
+                    </template>
                   </tr>
                 </tbody>
+                <tfoot v-if="housePreview.totals.count">
+                  <tr>
+                    <td class="sud-col-check"></td>
+                    <td class="sud-strong">合計</td>
+                    <td>{{ housePreview.totals.count }} 戶</td>
+                    <td v-if="hasDateRules"></td>
+                    <td class="num">{{ fmtNum(housePreview.totals.area) }}</td>
+                    <template v-for="kind in PRICE_KINDS" :key="kind">
+                      <td class="num">
+                        <span v-if="housePreview.totals[kind].delta" class="sud-change">
+                          <span class="sud-from">{{ fmtNum(housePreview.totals[kind].from) }}</span>
+                          <span class="sud-arrow">→</span>
+                          <span class="sud-to">{{ fmtNum(housePreview.totals[kind].to) }}</span>
+                        </span>
+                        <span v-else>{{ fmtNum(housePreview.totals[kind].to) }}</span>
+                      </td>
+                      <td v-if="form.houseMode !== 'manual'"></td>
+                      <td class="num sud-delta" :class="{ 'is-minus': housePreview.totals[kind].delta < 0 }">{{ fmtSigned(housePreview.totals[kind].delta) }}</td>
+                    </template>
+                  </tr>
+                </tfoot>
               </table>
             </div>
 
@@ -350,48 +438,80 @@
                       <th class="sud-col-check">
                         <input type="checkbox" class="mac-check" aria-label="全部套用" :checked="allSpotsIncluded" :disabled="!plan.parkings.length" @change="toggleAllSpots">
                       </th>
-                      <th>車位</th>
+                      <th class="sud-col-id">車位</th>
                       <th>形式</th>
                       <th>狀態</th>
-                      <th class="num">表價</th>
-                      <th class="num">底價</th>
+                      <th v-if="hasDateRules">日期</th>
+                      <template v-for="kind in PRICE_KINDS" :key="kind">
+                        <th class="num">{{ KIND_LABEL[kind] }}</th>
+                        <th class="num">{{ KIND_LABEL[kind] }}價差</th>
+                      </template>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-if="!plan.parkings.length"><td colspan="6" class="sud-table-empty">沒有符合條件的車位</td></tr>
-                    <tr v-for="row in plan.parkings" :key="row.id" :class="{ 'is-excluded': row.excluded }">
+                    <tr v-if="!parkingPreview.rows.length"><td :colspan="hasDateRules ? 9 : 8" class="sud-table-empty">沒有符合條件的車位</td></tr>
+                    <tr v-for="row in parkingPreview.rows" :key="row.id" :class="{ 'is-excluded': row.excluded }">
                       <td class="sud-col-check">
                         <input type="checkbox" class="mac-check" :aria-label="`套用 ${row.id}`" :checked="!row.excluded" @change="toggleIn(form.excludedSpotIds, row.id)">
                       </td>
                       <td class="sud-strong">{{ row.id }}</td>
                       <td>{{ row.type }}</td>
                       <td>{{ row.status || '空白' }}</td>
-                      <td v-for="kind in PRICE_KINDS" :key="kind" class="num">
-                        <template v-if="form.parkingMode === 'manual'">
-                          <input
-                            :value="manualValue(form.parkingManual, row.id, kind)"
-                            type="number"
-                            inputmode="decimal"
-                            step="any"
-                            class="mac-form-input sud-cell-input"
-                            :placeholder="fmtNum(spotById.get(row.id)?.[PARKING_FIELD[kind]])"
-                            :disabled="row.excluded"
-                            :aria-label="`${row.id} 新${kind === 'list' ? '表價' : '底價'}`"
-                            @input="setManual(form.parkingManual, row.id, kind, $event.target.value)"
-                          >
+                      <td v-if="hasDateRules">
+                        <template v-for="d in row.dates" :key="d.field">
+                          <span v-if="d.date" class="sud-date-val" :title="DATE_FIELD_LABEL[d.field]">{{ fmtDateKey(d.date) }}</span>
+                          <span v-else class="sud-nodate" :title="DATE_FIELD_LABEL[d.field]">無日期</span>
                         </template>
-                        <template v-else>
-                          <span v-if="row.changes[PARKING_FIELD[kind]]" class="sud-change">
-                            <span class="sud-from">{{ fmtNum(row.changes[PARKING_FIELD[kind]].from) }}</span>
-                            <span class="sud-arrow">→</span>
-                            <span class="sud-to">{{ fmtNum(row.changes[PARKING_FIELD[kind]].to) }}</span>
-                          </span>
-                          <span v-else class="sud-same">{{ fmtNum(spotById.get(row.id)?.[PARKING_FIELD[kind]]) }}</span>
-                        </template>
-                        <span v-if="kindSkip(row, kind)" class="sud-skip">{{ kindSkip(row, kind) }}</span>
                       </td>
+                      <template v-for="kind in PRICE_KINDS" :key="kind">
+                        <td class="num">
+                          <template v-if="form.parkingMode === 'manual'">
+                            <input
+                              :value="manualValue(form.parkingManual, row.id, kind)"
+                              type="number"
+                              inputmode="decimal"
+                              step="any"
+                              class="mac-form-input sud-cell-input"
+                              :placeholder="fmtNum(spotById.get(row.id)?.[PARKING_FIELD[kind]])"
+                              :disabled="row.excluded"
+                              :aria-label="`${row.id} 新${KIND_LABEL[kind]}`"
+                              @input="setManual(form.parkingManual, row.id, kind, $event.target.value)"
+                            >
+                          </template>
+                          <template v-else>
+                            <span v-if="row.cells[kind].changed" class="sud-change">
+                              <span class="sud-from">{{ fmtNum(row.cells[kind].from) }}</span>
+                              <span class="sud-arrow">→</span>
+                              <span class="sud-to">{{ fmtNum(row.cells[kind].to) }}</span>
+                            </span>
+                            <span v-else class="sud-same">{{ fmtNum(row.cells[kind].to) }}</span>
+                          </template>
+                          <span v-if="kindSkip(row, kind)" class="sud-skip">{{ kindSkip(row, kind) }}</span>
+                        </td>
+                        <td class="num sud-delta" :class="{ 'is-minus': row.cells[kind].delta < 0 }">{{ fmtSigned(row.cells[kind].delta) }}</td>
+                      </template>
                     </tr>
                   </tbody>
+                  <tfoot v-if="parkingPreview.totals.count">
+                    <tr>
+                      <td class="sud-col-check"></td>
+                      <td class="sud-strong">合計</td>
+                      <td>{{ parkingPreview.totals.count }} 個</td>
+                      <td></td>
+                      <td v-if="hasDateRules"></td>
+                      <template v-for="kind in PRICE_KINDS" :key="kind">
+                        <td class="num">
+                          <span v-if="parkingPreview.totals[kind].delta" class="sud-change">
+                            <span class="sud-from">{{ fmtNum(parkingPreview.totals[kind].from) }}</span>
+                            <span class="sud-arrow">→</span>
+                            <span class="sud-to">{{ fmtNum(parkingPreview.totals[kind].to) }}</span>
+                          </span>
+                          <span v-else>{{ fmtNum(parkingPreview.totals[kind].to) }}</span>
+                        </td>
+                        <td class="num sud-delta" :class="{ 'is-minus': parkingPreview.totals[kind].delta < 0 }">{{ fmtSigned(parkingPreview.totals[kind].delta) }}</td>
+                      </template>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </template>
@@ -469,6 +589,8 @@
               </div>
             </template>
 
+            <PriceSnapshotJobLinks :job="viewJob" @open="openSnapshots" />
+
             <template v-if="viewJob.revert">
               <div class="mac-form-label">還原</div>
               <div class="mac-form-group">
@@ -504,7 +626,62 @@
                   </table>
                 </div>
               </template>
-              <template v-if="detailRows.length">
+              <template v-for="t in priceDetailTables" :key="t.key">
+                <div class="mac-form-label">
+                  {{ t.title }}
+                  <span class="mac-spacer"></span>
+                  <span class="sud-label-stat">{{ t.rows.length }} {{ t.unit }}</span>
+                </div>
+                <div class="mac-form-group sud-table-wrap">
+                  <table class="sud-table sud-table--nowrap">
+                    <thead>
+                      <tr>
+                        <th class="sud-col-id">{{ t.idHead }}</th>
+                        <th v-if="t.hasArea" class="num">坪數</th>
+                        <template v-for="kind in PRICE_KINDS" :key="kind">
+                          <th class="num">{{ t.heads[kind] }}</th>
+                          <th class="num">{{ KIND_LABEL[kind] }}價差</th>
+                        </template>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="row in t.rows" :key="row.id">
+                        <td class="sud-strong">{{ row.id }}<span v-if="row.noDate" class="sud-nodate sud-nodate--after">無日期</span></td>
+                        <td v-if="t.hasArea" class="num">{{ fmtNum(row.area) }}</td>
+                        <template v-for="kind in PRICE_KINDS" :key="kind">
+                          <td class="num">
+                            <span v-if="row.cells[kind]" class="sud-change">
+                              <span class="sud-from">{{ fmtNum(row.cells[kind].from) }}</span>
+                              <span class="sud-arrow">→</span>
+                              <span class="sud-to">{{ fmtNum(row.cells[kind].to) }}</span>
+                            </span>
+                            <span v-else class="sud-same">—</span>
+                          </td>
+                          <td class="num sud-delta" :class="{ 'is-minus': row.cells[kind]?.delta < 0 }">{{ fmtSigned(row.cells[kind]?.delta) }}</td>
+                        </template>
+                      </tr>
+                    </tbody>
+                    <tfoot>
+                      <tr>
+                        <td class="sud-strong">合計</td>
+                        <td v-if="t.hasArea" class="num">{{ fmtNum(t.totals.area) }}</td>
+                        <template v-for="kind in PRICE_KINDS" :key="kind">
+                          <td class="num">
+                            <span v-if="t.totals[kind]" class="sud-change">
+                              <span class="sud-from">{{ fmtNum(t.totals[kind].from) }}</span>
+                              <span class="sud-arrow">→</span>
+                              <span class="sud-to">{{ fmtNum(t.totals[kind].to) }}</span>
+                            </span>
+                            <span v-else class="sud-same">—</span>
+                          </td>
+                          <td class="num sud-delta" :class="{ 'is-minus': t.totals[kind]?.delta < 0 }">{{ fmtSigned(t.totals[kind]?.delta) }}</td>
+                        </template>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </template>
+              <template v-if="!priceDetailTables.length && detailRows.length">
                 <div class="mac-form-label">
                   {{ detailTitle }}
                   <span class="mac-spacer"></span>
@@ -537,8 +714,8 @@
           <span class="sud-confirm-text">{{ confirmText }}</span>
           <span class="mac-spacer"></span>
           <button type="button" class="mac-btn" :disabled="busy" @click="confirmAction = null">返回</button>
-          <button type="button" class="mac-btn mac-btn--danger-fill" :disabled="busy" @click="runConfirm">
-            {{ confirmAction === 'revert' ? '確定還原' : '確定取消' }}
+          <button type="button" class="mac-btn" :class="confirmAction === 'runNow' ? 'mac-btn--primary' : 'mac-btn--danger-fill'" :disabled="busy" @click="runConfirm">
+            {{ confirmAction === 'revert' ? '確定還原' : (confirmAction === 'runNow' ? '確定執行' : '確定取消') }}
           </button>
         </template>
         <template v-else>
@@ -557,15 +734,31 @@
             @click="confirmAction = 'revert'"
           ><v-icon size="15">mdi-undo-variant</v-icon><span>還原</span></button>
           <span class="mac-spacer"></span>
-          <span v-if="whenText && (mode === 'price' || mode === 'excel')" class="sud-foot-when">{{ whenText }} 執行</span>
-          <button v-if="mode === 'price'" type="button" class="mac-btn mac-btn--primary" :disabled="busy" @click="savePrice">
-            {{ form.jobId ? '儲存變更' : '建立排程' }}
+          <button
+            v-if="mode === 'view' && viewJob?.status === 'pending'"
+            type="button"
+            class="mac-btn mac-btn--primary"
+            :disabled="busy"
+            @click="confirmAction = 'runNow'"
+          >立即執行</button>
+          <span v-if="when.mode === 'later' && whenText && (mode === 'price' || mode === 'excel')" class="sud-foot-when">{{ whenText }} 執行</span>
+          <button v-if="mode === 'price'" type="button" class="mac-btn mac-btn--primary" :disabled="busy" @click="submitPrice">
+            {{ when.mode === 'now' ? '立即執行' : (form.jobId ? '儲存變更' : '建立排程') }}
           </button>
-          <button v-if="mode === 'excel'" type="button" class="mac-btn mac-btn--primary" :disabled="busy || !excel.preview || !excel.preview.unitCount" @click="createExcel">
-            建立排程
+          <button v-if="mode === 'excel'" type="button" class="mac-btn mac-btn--primary" :disabled="busy || !excel.preview || !excel.preview.unitCount" @click="submitExcel">
+            {{ when.mode === 'now' ? '立即執行' : '建立排程' }}
           </button>
         </template>
       </div>
+
+      <!-- 全案價格快照（首次開啟才掛載） -->
+      <PriceSnapshotDialog
+        v-if="snapshotMounted"
+        v-model="snapshotOpen"
+        :project-id="projectId"
+        :snapshot-id="snapshotTarget"
+        @data-updated="emit('data-updated')"
+      />
     </v-card>
   </v-dialog>
 </template>
@@ -579,8 +772,13 @@ import { scheduledUpdateApi } from '@/api';
 import { COLUMN_DEFINITIONS } from '@/constants/householdColumns';
 import { buildCommitmentOverrides, classifyCommitment } from '@/utils/salesStatusGroups';
 import {
-  PRICE_KINDS, PARKING_FIELD, hasPriceAdjustment, householdStatus, planPriceUpdate,
+  PRICE_KINDS, KIND_LABEL, PARKING_FIELD, DATE_FIELDS, DATE_FIELD_LABEL, DATE_OPS, DATE_OP_LABEL,
+  hasPriceAdjustment, householdStatus, planPriceUpdate,
 } from '@/utils/scheduledPricePlan';
+import MacDateInput from '@/components/MacDateInput.vue';
+import PriceSnapshotDialog from './PriceSnapshotDialog.vue';
+import PriceSnapshotEntry from './PriceSnapshotEntry.vue';
+import PriceSnapshotJobLinks from './PriceSnapshotJobLinks.vue';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -591,13 +789,18 @@ const props = defineProps({
   // (file) => Promise<{ rows, message, messageType }>：沿用「上傳戶別EXCEL」的解析
   parseExcel: { type: Function, default: null },
 });
-const emit = defineEmits(['update:modelValue']);
+// data-updated：立即執行或還原後價格已寫入，請上層重新載入銷控資料
+const emit = defineEmits(['update:modelValue', 'data-updated']);
 
 const toast = useToast();
 const userStore = useUserStore();
 const { width } = useDisplay();
 const isNarrow = computed(() => width.value < 760);
 
+const WHEN_MODE_OPTIONS = [
+  { value: 'later', label: '指定時間' },
+  { value: 'now', label: '立即執行' },
+];
 const HOUSE_MODE_OPTIONS = [
   { value: 'perPing', label: '每坪加價' },
   { value: 'perUnit', label: '每戶加價' },
@@ -663,10 +866,22 @@ const fmtNum = (v) => {
   const n = toNum(v);
   return n === null ? '—' : n.toLocaleString('zh-TW', { maximumFractionDigits: 2 });
 };
-const fmtDelta = (c) => {
-  const d = Math.round(((toNum(c.to) || 0) - (toNum(c.from) || 0)) * 100) / 100;
-  return d === 0 ? '' : `${d > 0 ? '+' : ''}${d.toLocaleString('zh-TW', { maximumFractionDigits: 2 })}`;
-};
+const round2 = (n) => Math.round(n * 100) / 100;
+const fmtSigned = (d) => (!d ? '' : `${d > 0 ? '+' : ''}${d.toLocaleString('zh-TW', { maximumFractionDigits: 2 })}`);
+// 一格價格：原值、新值、價差（空值以 0 計）
+function priceCell(from, to, changed = true) {
+  const f = toNum(from);
+  const t = toNum(to);
+  return { from: f, to: t, delta: round2((t || 0) - (f || 0)), changed };
+}
+function sumCells(cells) {
+  const list = cells.filter(Boolean);
+  if (!list.length) return null;
+  const from = round2(list.reduce((n, c) => n + (c.from || 0), 0));
+  const to = round2(list.reduce((n, c) => n + (c.to || 0), 0));
+  return { from, to, delta: round2(to - from) };
+}
+const sumArea = (rows) => round2(rows.reduce((n, r) => n + (toNum(r.area) || 0), 0));
 function formatValue(v) {
   if (v === null || v === undefined || v === '') return '（空白）';
   if (typeof v === 'object' && !Array.isArray(v) && v._ts) {
@@ -733,16 +948,18 @@ const selfKey = ref('');
 const loadingRecipients = ref(false);
 const recipientKeys = ref([]);
 
-const when = reactive({ date: '', time: '10:00' });
+const when = reactive({ mode: 'later', date: '', time: '10:00' });
 const scope = reactive({ statuses: [] });
 const form = reactive({
   jobId: null,
   buildings: [],
+  dateRules: [],
   excludedUnitIds: [],
   houseMode: 'perPing',
   houseList: '',
   houseFloor: '',
   manual: {},
+  houseExtra: {}, // 逐戶加減：{ 戶別: { list, floor } }，在每坪／每戶／百分比的結果上再加減
   parkingEnabled: false,
   parkingMode: 'fixed',
   parkingAmounts: {},
@@ -754,6 +971,16 @@ const excel = reactive({ fileName: '', rows: [], loading: false, error: '', warn
 const viewJob = ref(null);
 const detail = ref(null);
 const loadingDetail = ref(false);
+
+// ───── 全案價格快照 ─────
+const snapshotMounted = ref(false);
+const snapshotOpen = ref(false);
+const snapshotTarget = ref('');
+function openSnapshots(id = '') {
+  snapshotTarget.value = id || '';
+  snapshotMounted.value = true;
+  snapshotOpen.value = true;
+}
 
 const userKey = () => userStore.user?.key || '';
 const call = (action, extra = {}) => scheduledUpdateApi({ action, projectId: props.projectId, userKey: userKey(), ...extra });
@@ -776,9 +1003,36 @@ const footVisible = computed(() => {
   if (mode.value === 'price' || mode.value === 'excel') return true;
   return mode.value === 'view' && ['pending', 'done'].includes(viewJob.value?.status);
 });
-const confirmText = computed(() => (confirmAction.value === 'revert'
-  ? '把這次排程改過的價格與欄位改回原值？'
-  : '取消這個排程？'));
+const confirmText = computed(() => {
+  if (confirmAction.value === 'revert') return '把這次排程改過的價格與欄位改回原值？';
+  if (confirmAction.value !== 'runNow') return '取消這個排程？';
+  if (mode.value === 'price') {
+    const { unitCount, parkingCount } = plan.value.summary;
+    return `立即調價：房屋 ${unitCount} 戶${form.parkingEnabled ? `、車位 ${parkingCount} 個` : ''}？`;
+  }
+  if (mode.value === 'excel') return `立即套用 Excel：${excel.preview?.unitCount || 0} 戶？`;
+  return '立即執行這個排程？';
+});
+// 房屋預覽表欄數：勾選、戶別、狀態、坪數＋每組價格（新價、價差，非逐戶填價多一欄加減）＋日期
+const houseColspan = computed(() => 4 + PRICE_KINDS.length * (form.houseMode === 'manual' ? 2 : 3) + (hasDateRules.value ? 1 : 0));
+
+// ───── 日期條件（每個狀態各自設定） ─────
+const hasDateRules = computed(() => form.dateRules.length > 0);
+const ruleStatusOptions = computed(() => statusOptions.value.filter(o => scope.statuses.includes(o.value)));
+const fmtDateKey = (key) => key.split('-').map(Number).join('/');
+function guessDateField(status) {
+  if (status.includes('簽')) return 'payment_contract_date';
+  if (status.includes('補')) return 'payment_supplement_date';
+  return 'payment_deposit_date';
+}
+function addDateRule() {
+  const options = ruleStatusOptions.value;
+  if (!options.length) return;
+  // 預設挑還沒設條件、且不是未售類的狀態（未售戶通常沒有日期）
+  const used = new Set(form.dateRules.map(r => r.status));
+  const pick = options.find(o => !o.unsold && !used.has(o.value)) || options.find(o => !o.unsold) || options[0];
+  form.dateRules.push({ status: pick.value, field: guessDateField(pick.value), op: 'after', date: '' });
+}
 
 function toggleIn(list, value) {
   const i = list.indexOf(value);
@@ -789,9 +1043,10 @@ function toggleIn(list, value) {
 // ───── 調價設定與預覽 ─────
 const priceConfig = computed(() => ({
   statuses: scope.statuses,
+  dateRules: form.dateRules,
   buildings: form.buildings,
   excludedUnitIds: form.excludedUnitIds,
-  house: { mode: form.houseMode, list: form.houseList, floor: form.houseFloor, manual: form.manual },
+  house: { mode: form.houseMode, list: form.houseList, floor: form.houseFloor, manual: form.manual, extra: form.houseExtra },
   parking: {
     enabled: form.parkingEnabled,
     mode: form.parkingMode,
@@ -801,9 +1056,32 @@ const priceConfig = computed(() => ({
   },
 }));
 const plan = computed(() => planPriceUpdate(props.households, props.parkings, priceConfig.value));
+// 預覽列補上每格的原值／新值／價差，合計只算有勾選套用的列
+function previewTable(rows, sourceById, fieldOf) {
+  const out = rows.map(row => {
+    const source = sourceById.get(row.id) || {};
+    const cells = {};
+    PRICE_KINDS.forEach(kind => {
+      const field = fieldOf(kind);
+      const change = row.changes[field];
+      cells[kind] = change ? priceCell(change.from, change.to) : priceCell(source[field], source[field], false);
+    });
+    return { ...row, cells };
+  });
+  const included = out.filter(r => !r.excluded);
+  const totals = { count: included.length, area: sumArea(included) };
+  PRICE_KINDS.forEach(kind => { totals[kind] = sumCells(included.map(r => r.cells[kind])); });
+  return { rows: out, totals };
+}
+const housePreview = computed(() => previewTable(
+  plan.value.households,
+  unitById.value,
+  kind => (form.houseMode === 'manual' ? HOUSE_ONLY : HOUSE_TOTAL)[kind],
+));
+const parkingPreview = computed(() => previewTable(plan.value.parkings, spotById.value, kind => PARKING_FIELD[kind]));
 const parkingTypes = computed(() => {
   // 依「目前狀態篩選」列出車位形式（不受排除影響）
-  const rows = planPriceUpdate([], props.parkings, { ...priceConfig.value, parking: { enabled: true, mode: 'fixed' } }).parkings;
+  const rows = planPriceUpdate(props.households, props.parkings, { ...priceConfig.value, parking: { enabled: true, mode: 'fixed' } }).parkings;
   const counts = new Map();
   rows.forEach(r => counts.set(r.type, (counts.get(r.type) || 0) + 1));
   return [...counts.entries()].map(([key, count]) => ({ key, count })).sort((a, b) => naturalSort(a.key, b.key));
@@ -902,6 +1180,7 @@ function scrollTop() {
 }
 function defaultWhen() {
   const tomorrow = taipeiParts(Date.now() + 24 * 3600 * 1000);
+  when.mode = 'later';
   when.date = tomorrow.date;
   when.time = '10:00';
 }
@@ -918,8 +1197,8 @@ function resetCommon() {
 function startPrice(job = null) {
   resetCommon();
   Object.assign(form, {
-    jobId: null, buildings: [], excludedUnitIds: [], houseMode: 'perPing', houseList: '', houseFloor: '',
-    manual: {}, parkingEnabled: false, parkingMode: 'fixed', parkingAmounts: {}, parkingManual: {}, excludedSpotIds: [],
+    jobId: null, buildings: [], dateRules: [], excludedUnitIds: [], houseMode: 'perPing', houseList: '', houseFloor: '',
+    manual: {}, houseExtra: {}, parkingEnabled: false, parkingMode: 'fixed', parkingAmounts: {}, parkingManual: {}, excludedSpotIds: [],
   });
   if (job) {
     const c = job.config || {};
@@ -934,11 +1213,13 @@ function startPrice(job = null) {
     Object.assign(form, {
       jobId: job.id,
       buildings: [...(c.buildings || [])],
+      dateRules: (c.dateRules || []).map(r => ({ ...r })),
       excludedUnitIds: [...(c.excludedUnitIds || [])],
       houseMode: house.mode || 'perPing',
       houseList: house.list ?? '',
       houseFloor: house.floor ?? '',
       manual: JSON.parse(JSON.stringify(house.manual || {})),
+      houseExtra: JSON.parse(JSON.stringify(house.extra || {})),
       parkingEnabled: parking.enabled === true,
       parkingMode: parking.mode || 'fixed',
       parkingAmounts: JSON.parse(JSON.stringify(parking.amounts || {})),
@@ -995,6 +1276,39 @@ const detailRows = computed(() => {
   if (viewJob.value?.type === 'excel' && viewJob.value?.status === 'pending') return flattenChanges(detail.value.items);
   return [];
 });
+// 調價排程的異動明細：每戶／每個車位一列，附價差與合計（Excel 排程欄位不固定，維持逐欄列出）
+function detailTable(changes, base) {
+  const rows = changes.map(c => {
+    const fields = c.fields || {};
+    const cells = {};
+    PRICE_KINDS.forEach(kind => {
+      const v = base.fields(kind).map(key => fields[key]).find(Boolean);
+      cells[kind] = v ? priceCell(v.from, v.to) : null;
+    });
+    return { id: c.id, noDate: c.noDate === true, area: base.hasArea ? unitById.value.get(c.id)?.area_house_ping : null, cells };
+  }).sort((a, b) => naturalSort(a.id, b.id));
+  const totals = { area: sumArea(rows) };
+  PRICE_KINDS.forEach(kind => { totals[kind] = sumCells(rows.map(r => r.cells[kind])); });
+  return { ...base, rows, totals };
+}
+const priceDetailTables = computed(() => {
+  const changes = detail.value?.changes || [];
+  if (viewJob.value?.type !== 'price' || !changes.length) return [];
+  const parkings = changes.filter(c => c.kind === 'parking');
+  const houses = changes.filter(c => c.kind !== 'parking');
+  return [
+    houses.length && detailTable(houses, {
+      key: 'house', title: '異動明細', unit: '戶', idHead: '戶別', hasArea: true,
+      heads: { list: '房屋總表價', floor: '房屋總底價' },
+      fields: kind => [HOUSE_TOTAL[kind], HOUSE_ONLY[kind]],
+    }),
+    parkings.length && detailTable(parkings, {
+      key: 'parking', title: '車位異動明細', unit: '個', idHead: '車位', hasArea: false,
+      heads: { list: '表價', floor: '底價' },
+      fields: kind => [PARKING_FIELD[kind]],
+    }),
+  ].filter(Boolean);
+});
 const detailUnitCount = computed(() => new Set(detailRows.value.map(r => r.id)).size);
 const detailTitle = computed(() => (detail.value?.changes?.length ? '異動明細' : '預定異動'));
 const skippedRows = computed(() => (viewJob.value?.revert?.skipped?.length ? viewJob.value.revert.skipped : (viewJob.value?.result?.skipped || [])));
@@ -1003,33 +1317,65 @@ const excelPreviewRows = computed(() => flattenChanges(excel.preview?.items));
 
 // ───── 動作 ─────
 function validateWhen() {
+  if (when.mode === 'now') return '';
   const ms = runAtFrom(when.date, when.time);
   if (!ms) return '請設定執行時間';
   if (ms <= Date.now()) return '執行時間必須晚於現在';
   return '';
 }
 
-async function savePrice() {
+// 立即執行的結果提示（ran：done 完成／retry 這次失敗稍後自動重試／failed 失敗／null 已在執行中）
+function reportRun(res) {
+  const r = res.job?.result || {};
+  if (res.ran === 'done') {
+    toast.success(`已執行：房屋 ${r.unitsUpdated || 0} 戶${r.parkingsUpdated ? `、車位 ${r.parkingsUpdated} 個` : ''}${r.skippedCount ? `，略過 ${r.skippedCount} 筆` : ''}`);
+  } else if (res.ran === 'retry') {
+    toast.warning(`執行失敗，稍後自動重試：${res.job?.lastError || ''}`);
+  } else if (res.ran === 'failed') {
+    toast.error(`執行失敗：${res.job?.lastError || ''}`);
+  } else {
+    toast.info('排程執行中');
+  }
+  emit('data-updated');
+}
+
+// 立即執行先在底部確認，指定時間直接建立
+function submitPrice() {
   const err = validateWhen()
     || (!scope.statuses.length ? '請至少勾選一個狀態' : '')
+    || (form.dateRules.some(r => !r.date) ? '請填寫日期條件的日期' : '')
     || (!hasPriceAdjustment(priceConfig.value) ? '請填寫調整金額' : '');
   if (err) {
     toast.warning(err);
     return;
   }
+  if (when.mode === 'now') confirmAction.value = 'runNow';
+  else savePrice();
+}
+
+// 逐戶加減只送目前有列出、有勾選的戶別（範圍改過後留下的不送）
+function priceConfigToSave() {
+  const config = JSON.parse(JSON.stringify(priceConfig.value));
+  const listed = new Set(plan.value.households.filter(r => !r.excluded).map(r => r.id));
+  config.house.extra = Object.fromEntries(Object.entries(config.house.extra || {}).filter(([id]) => listed.has(id)));
+  return config;
+}
+
+async function savePrice(runNow = false) {
   busy.value = true;
   try {
     const res = await call('savePrice', {
       jobId: form.jobId || undefined,
-      runAt: runAtFrom(when.date, when.time),
-      config: JSON.parse(JSON.stringify(priceConfig.value)),
+      ...(runNow ? { runNow: true } : { runAt: runAtFrom(when.date, when.time) }),
+      config: priceConfigToSave(),
       recipients: recipientKeys.value,
     });
     if (res?.status !== 'success') throw new Error(res?.message || '儲存失敗');
-    toast.success(form.jobId ? '排程已更新' : `已排程：${whenText.value} 執行`);
+    if (runNow) reportRun(res);
+    else toast.success(form.jobId ? '排程已更新' : `已排程：${whenText.value} 執行`);
     await loadJobs();
     const saved = jobs.value.find(j => j.id === res.jobId);
-    if (saved) startPrice(saved);
+    if (saved) openJob(saved);
   } catch (e) {
     toast.error(e.message);
   } finally {
@@ -1061,23 +1407,29 @@ async function onExcelFile(event) {
   }
 }
 
-async function createExcel() {
+function submitExcel() {
   const err = validateWhen() || (!scope.statuses.length ? '請至少勾選一個可調價狀態' : '');
   if (err) {
     toast.warning(err);
     return;
   }
+  if (when.mode === 'now') confirmAction.value = 'runNow';
+  else createExcel();
+}
+
+async function createExcel(runNow = false) {
   busy.value = true;
   try {
     const res = await call('createExcel', {
       rows: excel.rows,
       fileName: excel.fileName,
-      runAt: runAtFrom(when.date, when.time),
+      ...(runNow ? { runNow: true } : { runAt: runAtFrom(when.date, when.time) }),
       statuses: scope.statuses,
       recipients: recipientKeys.value,
     });
     if (res?.status !== 'success') throw new Error(res?.message || '建立失敗');
-    toast.success(`已排程：${whenText.value} 執行`);
+    if (runNow) reportRun(res);
+    else toast.success(`已排程：${whenText.value} 執行`);
     await loadJobs();
     const saved = jobs.value.find(j => j.id === res.jobId);
     if (saved) openJob(saved);
@@ -1090,13 +1442,23 @@ async function createExcel() {
 
 async function runConfirm() {
   const action = confirmAction.value;
+  // 建立／修改畫面的立即執行：連同目前內容一起送出
+  if (action === 'runNow' && (mode.value === 'price' || mode.value === 'excel')) {
+    confirmAction.value = null;
+    if (mode.value === 'price') await savePrice(true);
+    else await createExcel(true);
+    return;
+  }
   const jobId = mode.value === 'price' ? form.jobId : viewJob.value?.id;
   if (!action || !jobId) return;
   busy.value = true;
   try {
-    const res = await call(action === 'revert' ? 'revert' : 'cancel', { jobId });
+    const res = await call(action === 'runNow' ? 'runNow' : (action === 'revert' ? 'revert' : 'cancel'), { jobId });
     if (res?.status !== 'success') throw new Error(res?.message || '操作失敗');
-    if (action === 'revert') {
+    if (action === 'runNow') {
+      reportRun(res);
+    } else if (action === 'revert') {
+      emit('data-updated');
       toast.success(`已還原：房屋 ${res.unitsRestored} 戶${res.parkingsRestored ? `、車位 ${res.parkingsRestored} 個` : ''}${res.skippedCount ? `，略過 ${res.skippedCount} 筆` : ''}`);
     } else {
       toast.success('排程已取消');
@@ -1141,6 +1503,13 @@ watch(() => props.modelValue, async (open) => {
   startPolling();
   await Promise.all([loadJobs(), loadRecipients()]);
 }, { immediate: true });
+
+// 取消勾選的狀態，其日期條件一併移除
+watch(() => [...scope.statuses], (statuses) => {
+  if (form.dateRules.some(r => !statuses.includes(r.status))) {
+    form.dateRules = form.dateRules.filter(r => statuses.includes(r.status));
+  }
+});
 
 watch(isNarrow, (narrow) => { if (!narrow) pane.value = 'detail'; });
 onBeforeUnmount(stopPolling);
@@ -1200,7 +1569,6 @@ function close() {
 .sud-row-time { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sud-row-sub { font-size: 11.5px; color: #6e6e73; line-height: 1.35; overflow-wrap: anywhere; }
 .sud-row-chev { flex-shrink: 0; color: #c7c7cc; }
-
 /* 右：內容 */
 .sud-detail { min-width: 0; min-height: 0; overflow-y: auto; padding: 0 18px 18px; }
 .sud-detail > .mac-form-label:first-child { margin-top: 14px; }
@@ -1290,19 +1658,50 @@ function close() {
 .sud-table tr:last-child td { border-bottom: 0; }
 .sud-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sud-table tr.is-excluded td { color: #aeaeb2; }
+.sud-table tr.is-excluded td.sud-delta { color: #aeaeb2; }
 .sud-col-check { width: 34px; }
 .sud-strong { font-weight: 600; white-space: nowrap; }
 .sud-table-empty { padding: 18px 10px; text-align: center; color: #8e8e93; }
 .sud-table--nowrap td { white-space: nowrap; overflow-wrap: normal; }
+/* 橫向捲動時戶別／車位欄固定在左側 */
+.sud-table--nowrap th.sud-col-id,
+.sud-table--nowrap td.sud-strong { position: sticky; left: 0; }
+.sud-table--nowrap tbody td.sud-strong { z-index: 1; background: #fff; }
+.sud-table--nowrap th,
+.sud-table--nowrap tfoot td { z-index: 2; }
+.sud-table--nowrap th.sud-col-id,
+.sud-table--nowrap tfoot td.sud-strong { z-index: 3; }
 .sud-table:not(.sud-table--nowrap) td:not(.num) { min-width: 64px; }
 .sud-change { display: inline-flex; align-items: baseline; gap: 4px; }
 .sud-from { color: #8e8e93; }
 .sud-arrow { color: #aeaeb2; }
 .sud-to { font-weight: 600; }
-.sud-delta { color: #1f7a36; font-size: 11.5px; }
+.sud-table td.sud-delta { color: #1f7a36; font-weight: 600; }
+.sud-table td.sud-delta.is-minus { color: #d70015; }
+.sud-table tfoot td {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: #f6f6f8;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.1);
+}
 .sud-same { color: #8e8e93; }
 .sud-skip { display: block; color: #c27400; font-size: 11.5px; }
+.sud-date-val + .sud-date-val,
+.sud-date-val + .sud-nodate,
+.sud-nodate + .sud-date-val { margin-left: 6px; }
+.sud-nodate { color: #c27400; font-size: 11.5px; font-weight: 500; }
+.sud-nodate--after { margin-left: 6px; }
+
+/* 日期條件列 */
+.sud-rule-row { gap: 8px; }
+.sud-rule-row > .mac-form-input { flex: 1 1 96px; max-width: 150px; margin-left: 0; }
+.sud-rule-date { flex: 1 1 130px; max-width: 160px; }
+.sud-rule-op { flex-shrink: 0; margin-left: auto; }
 .sud-cell-input { width: 110px; flex: 0 0 auto; text-align: right; }
+.sud-cell-input--extra { width: 68px; }
+.sud-when-seg { flex-shrink: 0; }
 .sud-from-cell { color: #8e8e93; }
 .sud-to-cell { font-weight: 600; }
 
@@ -1330,6 +1729,10 @@ function close() {
   .sud-value { text-align: left; margin-left: 0; }
   .sud-foot-when { display: none; }
   .sud-inline-row { flex-wrap: nowrap; }
+  .sud-rule-row > .mac-form-input { flex: 1 1 40%; max-width: none; }
+  .sud-rule-date { flex: 1 1 100%; max-width: none; }
+  .sud-rule-op { margin-left: 0; }
+  .sud-rule-row > .mac-icon-btn { margin-left: auto; }
   .sud-inline-row > .mac-form-row-label { width: auto; flex: 1 1 auto; }
   .sud-table th, .sud-table td { padding-left: 7px; padding-right: 7px; }
 }

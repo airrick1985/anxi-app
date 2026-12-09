@@ -95,6 +95,31 @@
       </v-table>
     </template>
 
+    <!-- 補調價：成交期間錯過的調價（沒有銷控權限或讀取失敗時不顯示） -->
+    <template v-if="catchUp.loaded && (catchUpAvailable || catchUp.history.length)">
+      <v-divider class="my-3"></v-divider>
+      <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-2">
+        <div class="section-title mb-0">
+          <v-icon size="small" class="mr-1" color="deep-orange">mdi-cash-sync</v-icon>
+          補調價
+          <v-chip v-if="catchUpAvailable && catchUp.pending" size="x-small" color="deep-orange" variant="tonal" class="ml-2">錯過 {{ catchUp.pending }} 次</v-chip>
+        </div>
+        <v-btn v-if="catchUpAvailable" size="small" color="primary" variant="tonal" prepend-icon="mdi-cash-sync" @click="catchUp.dialog = true">
+          補調價
+        </v-btn>
+      </div>
+      <PriceCatchUpHistory v-if="catchUp.history.length" :records="catchUp.history" />
+    </template>
+
+    <PriceCatchUpDialog
+      v-if="catchUp.dialog"
+      v-model="catchUp.dialog"
+      :project-id="projectId"
+      :cancelled-doc-id="item.docId"
+      :unit-id="item.unitId"
+      @applied="onCatchUpApplied"
+    />
+
     <!-- 退戶日期 -->
     <v-divider class="my-3"></v-divider>
     <div class="d-flex align-center justify-space-between mb-2">
@@ -428,13 +453,15 @@
 </template>
 
 <script setup>
-import { computed, ref, reactive } from 'vue';
-import { restoreCancelledPurchase, updateCancelReason, updateCancellationDate, updateRemarks, softDeleteCancelledPurchase, undoSoftDeleteCancelledPurchase, hardDeleteCancelledPurchase } from '@/api';
+import { computed, ref, reactive, watch } from 'vue';
+import { restoreCancelledPurchase, updateCancelReason, updateCancellationDate, updateRemarks, softDeleteCancelledPurchase, undoSoftDeleteCancelledPurchase, hardDeleteCancelledPurchase, scheduledUpdateApi } from '@/api';
 import { useUserStore } from '@/store/user';
 import { useToast, POSITION } from 'vue-toastification';
 import { formatSalespersons } from '@/utils/salespersonUtils';
 import RemarkNotesPanel from './RemarkNotesPanel.vue';
 import CancelReasonSelector from './CancelReasonSelector.vue';
+import PriceCatchUpHistory from './priceCatchUp/PriceCatchUpHistory.vue';
+import PriceCatchUpDialog from './priceCatchUp/PriceCatchUpDialog.vue';
 import { formatCancelDateTime, formatPrice, formatNum, parkingStateLabel, calculateTotalTransactionPrice, calculatePremiumPrice } from '@/utils/cancelledPurchaseUtils';
 
 const props = defineProps({
@@ -443,13 +470,43 @@ const props = defineProps({
 });
 
 // patched：(docId, patch) 局部欄位更新；removed：(docId) 已自資料庫移除；restored：(docId, keepRecord) 已回寫戶別銷售資料
-const emit = defineEmits(['patched', 'removed', 'restored']);
+// price-updated：補調價已寫入戶別／車位的表價、底價
+const emit = defineEmits(['patched', 'removed', 'restored', 'price-updated']);
 
 const userStore = useUserStore();
 const toast = useToast();
 const operatorName = () => userStore.user?.name || '未知用戶';
 
 const restoring = ref(false);
+
+// 補調價：pending＝還沒補的錯過調價次數；blocked＝已復原或戶別已有新買方
+const catchUp = reactive({ loaded: false, pending: 0, blocked: false, history: [], dialog: false });
+const catchUpAvailable = computed(() => !catchUp.blocked && !props.item.isRestored && !props.item.isDeleted);
+let catchUpSeq = 0;
+
+async function loadCatchUp() {
+  const seq = ++catchUpSeq;
+  const res = await scheduledUpdateApi({
+    action: 'catchUpPreview', projectId: props.projectId, userKey: userStore.user?.key || '', cancelledDocId: props.item.docId,
+  });
+  if (seq !== catchUpSeq) return;
+  catchUp.loaded = res?.status === 'success';
+  if (!catchUp.loaded) return;
+  catchUp.pending = res.steps.length;
+  catchUp.blocked = !!res.blocked;
+  catchUp.history = res.history;
+}
+
+function onCatchUpApplied() {
+  loadCatchUp();
+  emit('price-updated');
+}
+
+watch(() => props.item.docId, () => {
+  catchUp.loaded = false;
+  catchUp.history = [];
+  loadCatchUp();
+}, { immediate: true });
 
 const confirmDialog = reactive({ show: false, message: '', loading: false, keepRecord: true });
 const conflictDialog = reactive({ show: false, message: '', currentBuyerName: '', currentStatus: '' });

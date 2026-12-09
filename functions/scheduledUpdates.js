@@ -18,9 +18,13 @@ const { getEligibleRecipients } = require('./utils/getEligibleRecipients');
 const { shouldBlockOutbound } = require('./utils/trialGuard');
 const { normalizeHouseholdUploadRow } = require('./utils/householdUploadRow');
 const {
-  normalizePriceConfig, planPriceUpdate, describePriceConfig, hasPriceAdjustment, householdStatus,
+  normalizePriceConfig, planPriceUpdate, describePriceConfig, hasPriceAdjustment, householdStatus, countValidDateRules,
 } = require('./utils/scheduledPricePlan');
 const { buildExcelDiff, finalizeHouseholdUpdate, planExcelApply, planRevert } = require('./utils/scheduledUpdateDiff');
+// 全案價格快照（排程執行前／後自動建立、快照 action）
+const priceSnapshotStore = require('./utils/priceSnapshotStore');
+// 退戶補調價（列出成交期間錯過的調價、套用並留紀錄）
+const priceCatchUpStore = require('./utils/priceCatchUpStore');
 
 const COLLECTION = 'scheduledUpdates';
 const MANAGE_SYSTEM = '銷控系統';
@@ -112,6 +116,12 @@ function parseRunAt(value) {
   return Timestamp.fromMillis(minute);
 }
 
+/** 執行時間：runNow＝立即執行（記為現在這一分鐘），否則必須晚於現在 */
+function resolveRunAt(data) {
+  if (data.runNow === true) return Timestamp.fromMillis(Math.floor(Date.now() / 60000) * 60000);
+  return parseRunAt(data.runAt);
+}
+
 function sanitizeKeys(list, limit = 200) {
   if (!Array.isArray(list)) return [];
   return [...new Set(list.map(text).filter(Boolean))].slice(0, limit);
@@ -175,7 +185,7 @@ async function executePriceJob(db, jobRef, job) {
     if (!Object.keys(fin.changes).length) continue;
     writes.push({
       collection: 'salesHouseholds', docId: h.docId, update: fin.update, changeId,
-      change: { kind: 'household', id: row.id, docId: h.docId, fields: fin.changes },
+      change: { kind: 'household', id: row.id, docId: h.docId, fields: fin.changes, ...(row.noDate ? { noDate: true } : {}) },
     });
   }
 
@@ -194,7 +204,7 @@ async function executePriceJob(db, jobRef, job) {
     }
     writes.push({
       collection: 'salesParkings', docId: p.docId, update, changeId,
-      change: { kind: 'parking', id: row.id, docId: p.docId, fields },
+      change: { kind: 'parking', id: row.id, docId: p.docId, fields, ...(row.noDate ? { noDate: true } : {}) },
     });
   }
 
@@ -279,11 +289,15 @@ async function processJob(db, ref, now = Date.now()) {
   }
 
   const job = claim.job;
+  // 執行前快照（失敗不中斷排程）
+  await priceSnapshotStore.takeJobSnapshot(db, ref, job, 'before');
   try {
     const raw = job.type === 'excel' ? await executeExcelJob(db, ref, job) : await executePriceJob(db, ref, job);
     const result = finalResult(raw);
     await ref.update({ status: 'done', result, lastError: null, leaseUntil: null, finishedAt: serverTime(), updatedAt: serverTime() });
     console.log(`[scheduledUpdates] ${ref.id} 完成：戶別 ${result.unitsUpdated}、車位 ${result.parkingsUpdated}、略過 ${result.skippedCount}`);
+    // 執行後快照（反映實際寫入後的資料；失敗不影響已完成的排程）
+    await priceSnapshotStore.takeJobSnapshot(db, ref, job, 'after');
     await notifyJob(db, ref, { ...job, status: 'done', result });
     return 'done';
   } catch (err) {
@@ -403,11 +417,14 @@ async function handleSavePrice({ db, projectId, access, data }) {
   const config = normalizePriceConfig(data.config);
   if (!config.statuses.length) throw new HttpsError('invalid-argument', '請至少勾選一個狀態。');
   if (!hasPriceAdjustment(config)) throw new HttpsError('invalid-argument', '請填寫調整金額。');
+  // 沒填完的日期條件不可默默丟掉（少一條條件＝套用範圍變大）
+  const rawRules = Array.isArray(data.config?.dateRules) ? data.config.dateRules.length : 0;
+  if (rawRules !== countValidDateRules(data.config)) throw new HttpsError('invalid-argument', '日期條件不完整，請確認狀態、欄位與日期。');
   const payload = {
     projectId,
     type: 'price',
     status: 'pending',
-    runAt: parseRunAt(data.runAt),
+    runAt: resolveRunAt(data),
     config,
     summary: describePriceConfig(config),
     recipients: sanitizeKeys(data.recipients),
@@ -425,11 +442,11 @@ async function handleSavePrice({ db, projectId, access, data }) {
       if (job.status !== 'pending') throw new HttpsError('failed-precondition', '排程已開始執行或已結束，無法修改。');
       tx.update(ref, payload);
     });
-    return { status: 'success', jobId };
+    return { status: 'success', jobId, ...(data.runNow === true ? await runJobNow(db, ref) : {}) };
   }
   const ref = jobsCol(db).doc();
   await ref.set({ ...payload, createdAt: serverTime(), createdBy: { userKey: access.userKey, name: access.name } });
-  return { status: 'success', jobId: ref.id };
+  return { status: 'success', jobId: ref.id, ...(data.runNow === true ? await runJobNow(db, ref) : {}) };
 }
 
 async function buildExcelPlan(db, projectId, rows) {
@@ -480,7 +497,7 @@ async function handleCreateExcel({ db, projectId, access, data }) {
   // '' 代表空白狀態
   const statuses = Array.isArray(data.statuses) ? [...new Set(data.statuses.map(text))].slice(0, 200) : [];
   if (!statuses.length) throw new HttpsError('invalid-argument', '請至少勾選一個可調價狀態。');
-  const runAt = parseRunAt(data.runAt);
+  const runAt = resolveRunAt(data);
   const diff = await buildExcelPlan(db, projectId, data.rows);
   if (!diff.items.length) throw new HttpsError('invalid-argument', 'Excel 內容與目前資料相同，沒有需要更新的欄位。');
   const preview = excelPreview(diff);
@@ -510,7 +527,7 @@ async function handleCreateExcel({ db, projectId, access, data }) {
     updatedAt: serverTime(),
     createdBy: { userKey: access.userKey, name: access.name },
   });
-  return { status: 'success', jobId: ref.id };
+  return { status: 'success', jobId: ref.id, ...(data.runNow === true ? await runJobNow(db, ref) : {}) };
 }
 
 async function getOwnJob(db, projectId, jobId) {
@@ -520,6 +537,31 @@ async function getOwnJob(db, projectId, jobId) {
   const job = snap.data();
   if (!job || job.projectId !== projectId) throw new HttpsError('not-found', '找不到排程。');
   return { ref, job };
+}
+
+/**
+ * 立即執行一筆待執行排程（與每分鐘排程共用 processJob：交易內認領、執行前後快照、通知、失敗重試都相同）。
+ * @returns {{ ran: 'done' | 'failed' | 'retry' | null, job: object }} ran=null：已被每分鐘排程認領執行中；retry：這次失敗，排程會自動重試
+ */
+async function runJobNow(db, ref) {
+  const ran = await processJob(db, ref);
+  const snap = await ref.get();
+  return { ran, job: serializeJob(ref.id, snap.data() || {}) };
+}
+
+/** 待執行的排程提前到現在執行（調價、Excel 皆可） */
+async function handleRunNow({ db, projectId, access, data }) {
+  const { ref } = await getOwnJob(db, projectId, data.jobId);
+  await db.runTransaction(async tx => {
+    const job = (await tx.get(ref)).data();
+    if (!job || job.status !== 'pending') throw new HttpsError('failed-precondition', '只有待執行的排程可以立即執行。');
+    tx.update(ref, {
+      runAt: resolveRunAt({ runNow: true }),
+      updatedAt: serverTime(),
+      updatedBy: { userKey: access.userKey, name: access.name },
+    });
+  });
+  return { status: 'success', jobId: ref.id, ...(await runJobNow(db, ref)) };
 }
 
 async function handleCancel({ db, projectId, access, data }) {
@@ -604,8 +646,11 @@ async function handleRevert({ db, projectId, access, data }) {
 const scheduledUpdateApi = onCall({
   region: 'asia-east1',
   memory: '1GiB',
-  timeoutSeconds: 300,
+  // 立即執行在這支函式內同步跑完整排程（含執行前後快照），時間比照每分鐘排程
+  timeoutSeconds: 540,
   cors: true,
+  // 立即執行完成後要發 LINE 通知
+  secrets: LINE_SECRETS,
 }, async (request) => {
   const data = request.data || {};
   const action = data.action;
@@ -620,9 +665,17 @@ const scheduledUpdateApi = onCall({
       case 'savePrice': return await handleSavePrice(ctx);
       case 'previewExcel': return await handlePreviewExcel(ctx);
       case 'createExcel': return await handleCreateExcel(ctx);
+      case 'runNow': return await handleRunNow(ctx);
       case 'cancel': return await handleCancel(ctx);
       case 'detail': return await handleDetail(ctx);
       case 'revert': return await handleRevert(ctx);
+      case 'snapshotList': return await priceSnapshotStore.handleSnapshotList(ctx);
+      case 'snapshotCreate': return await priceSnapshotStore.handleSnapshotCreate(ctx);
+      case 'snapshotDetail': return await priceSnapshotStore.handleSnapshotDetail(ctx);
+      case 'snapshotDelete': return await priceSnapshotStore.handleSnapshotDelete(ctx);
+      case 'snapshotRestore': return await priceSnapshotStore.handleSnapshotRestore(ctx);
+      case 'catchUpPreview': return await priceCatchUpStore.handleCatchUpPreview(ctx);
+      case 'catchUpApply': return await priceCatchUpStore.handleCatchUpApply(ctx);
       default: throw new HttpsError('invalid-argument', `未知的 action: ${action}`);
     }
   } catch (err) {
@@ -672,6 +725,7 @@ module.exports = {
     handleList,
     handleSavePrice,
     handleCreateExcel,
+    handleRunNow,
     handleCancel,
     handleDetail,
     handleRevert,

@@ -944,9 +944,9 @@ export async function paymentReminderApi(payload) {
 }
 
 /**
- * 排程更新（指定時間更新資料）：調價排程、Excel 排程、取消、還原
- * @param {object} payload - { action: 'list'|'recipients'|'savePrice'|'previewExcel'|'createExcel'|'cancel'|'detail'|'revert',
- *   projectId, userKey, ... }
+ * 排程更新（指定時間更新資料）：調價排程、Excel 排程、取消、還原；全案價格快照
+ * @param {object} payload - { action: 'list'|'recipients'|'savePrice'|'previewExcel'|'createExcel'|'cancel'|'detail'|'revert'
+ *   |'snapshotList'|'snapshotCreate'|'snapshotDetail'|'snapshotDelete'|'snapshotRestore', projectId, userKey, ... }
  * @returns {Promise<object>} { status, ... }；失敗回 { status: 'error', message }
  */
 export async function scheduledUpdateApi(payload) {

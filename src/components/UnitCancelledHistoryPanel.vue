@@ -72,6 +72,7 @@
             @patched="onPatched"
             @removed="onRemoved"
             @restored="onRestored"
+            @price-updated="emit('price-updated')"
           />
         </v-card-text>
       </v-card>
@@ -95,7 +96,7 @@ const props = defineProps({
 });
 
 // count：本戶紀錄筆數（分頁 badge）；restored：已復原退戶，銷售資料已回寫，戶別資訊需刷新
-const emit = defineEmits(['count', 'restored']);
+const emit = defineEmits(['count', 'restored', 'price-updated']);
 
 const { mobile: isMobile } = useDisplay();
 const toast = useToast();

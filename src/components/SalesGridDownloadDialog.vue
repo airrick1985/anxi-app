@@ -8,14 +8,38 @@
   >
     <v-card>
       <v-toolbar color="primary" density="compact">
-        <v-toolbar-title>下載銷控表（PDF）</v-toolbar-title>
+        <v-toolbar-title>下載銷控表</v-toolbar-title>
         <v-spacer />
         <v-btn icon="mdi-close" @click="$emit('update:show', false)" />
       </v-toolbar>
 
       <v-card-text class="pa-4">
+        <!-- 版型（價格表只在銷控模式提供） -->
+        <div v-if="viewMode === 'sales'" class="template-bar">
+          <div class="param-label">版型</div>
+          <v-btn-toggle v-model="template" color="primary" variant="outlined" density="compact" mandatory>
+            <v-btn value="grid" size="small">銷控網格</v-btn>
+            <v-btn value="price" size="small">價格表</v-btn>
+          </v-btn-toggle>
+        </div>
+
+        <!-- 價格表版型：參數與預覽都在面板內 -->
+        <SalesPriceSheetPanel
+          v-if="isPriceTemplate"
+          ref="pricePanelRef"
+          :active="show && isPriceTemplate"
+          :households="households"
+          :parkings="parkings"
+          :status-color-map="statusColorMap"
+          :sales-parameters="salesParameters"
+          :price-display-mode="priceDisplayMode"
+          :project-name="projectName"
+          :project-id="projectId"
+          @notify="showNotice"
+        />
+
         <!-- 參數列 -->
-        <div class="params-bar">
+        <div v-if="!isPriceTemplate" class="params-bar">
           <div class="param-item">
             <div class="param-label">紙張</div>
             <v-btn-toggle v-model="paper" color="primary" variant="outlined" density="compact" mandatory>
@@ -29,6 +53,13 @@
             <v-btn-toggle v-model="orientation" color="primary" variant="outlined" density="compact" mandatory>
               <v-btn value="landscape" size="small">橫式</v-btn>
               <v-btn value="portrait" size="small">直式</v-btn>
+            </v-btn-toggle>
+          </div>
+
+          <div v-if="viewMode === 'sales'" class="param-item">
+            <div class="param-label">價格</div>
+            <v-btn-toggle v-model="priceMode" color="primary" variant="outlined" density="compact" mandatory>
+              <v-btn v-for="opt in PRICE_MODES" :key="opt.value" :value="opt.value" size="small">{{ opt.label }}</v-btn>
             </v-btn-toggle>
           </div>
 
@@ -67,12 +98,13 @@
               <v-checkbox v-model="content.terrace" label="露台標示" density="compact" hide-details />
               <v-checkbox v-model="content.tags" label="文字標籤" density="compact" hide-details />
               <v-checkbox v-model="content.color" label="網格顏色" density="compact" hide-details />
+              <v-checkbox v-if="viewMode === 'sales'" v-model="content.summary" label="總銷統計" density="compact" hide-details />
             </div>
           </div>
         </div>
 
         <!-- 資訊列 -->
-        <div class="info-bar">
+        <div v-if="!isPriceTemplate" class="info-bar">
           <v-chip size="small" variant="tonal" color="primary" class="mr-2">
             共 {{ plan.totalPages }} 頁（樓層 {{ floorChunkCount }} 段 × 棟別 {{ buildingChunkCount }} 段）
           </v-chip>
@@ -86,7 +118,7 @@
         </div>
 
         <!-- 分頁即時預覽 -->
-        <div class="preview-scroll">
+        <div v-if="!isPriceTemplate" class="preview-scroll">
           <div
             v-for="page in previewPages"
             :key="page.pageNo"
@@ -187,17 +219,33 @@
                       }"
                     >+{{ cell.tags.length - 2 }}</span>
                   </div>
-                  <span class="pv-line pv-unit" :style="{ fontSize: px(plan.fonts.unitName), lineHeight: px(plan.fonts.unitName * 1.25) }">{{ cell.unitId }}</span>
-                  <template v-if="cell.soldOnly">
-                    <span class="pv-line pv-sold" :style="{ fontSize: px(plan.fonts.sold), lineHeight: px(plan.fonts.sold * 1.25) }">已售</span>
-                  </template>
-                  <template v-else>
-                    <span v-if="cell.lines.total" class="pv-line pv-total" :style="{ fontSize: px(plan.fonts.total), lineHeight: px(plan.fonts.total * 1.25) }">{{ cell.lines.total }}</span>
-                    <span v-if="cell.lines.breakdown" class="pv-line pv-sub" :style="{ fontSize: px(plan.fonts.sub), lineHeight: px(plan.fonts.sub * 1.25) }">{{ cell.lines.breakdown }}</span>
-                    <span v-if="cell.lines.area" class="pv-line pv-sub" :style="{ fontSize: px(plan.fonts.sub), lineHeight: px(plan.fonts.sub * 1.25) }">{{ cell.lines.area }}</span>
-                    <span v-if="cell.lines.unit" class="pv-line pv-sub" :style="{ fontSize: px(plan.fonts.sub), lineHeight: px(plan.fonts.sub * 1.25) }">{{ cell.lines.unit }}</span>
-                  </template>
+                  <!-- 內容行：放不下時縮字（fitCellLines，與後端同公式） -->
+                  <span
+                    v-for="line in fitCellLines(cell, plan).lines"
+                    :key="line.key"
+                    class="pv-line"
+                    :class="LINE_CLASS[line.key] || 'pv-sub'"
+                    :style="{ fontSize: px(line.size), height: px(line.lineH), lineHeight: px(line.lineH) }"
+                  >{{ line.text }}</span>
                 </template>
+              </div>
+
+              <!-- 總銷統計（網格右側） -->
+              <div
+                v-if="plan.summary && summaryRows"
+                class="pv-summary"
+                :style="{ left: px(plan.summary.x), top: px(plan.summary.y), width: px(plan.summary.w) }"
+              >
+                <div
+                  v-for="row in summaryRows"
+                  :key="row.key"
+                  class="pv-summary-row"
+                  :class="{ highlight: row.highlight }"
+                  :style="{ height: px(plan.summary.rowH), fontSize: px(plan.summary.font) }"
+                >
+                  <span class="pv-summary-label" :style="{ width: px(plan.summary.labelW) }">{{ row.label }}</span>
+                  <span class="pv-summary-value" :style="{ width: px(plan.summary.valueW) }">{{ row.value }}</span>
+                </div>
               </div>
 
               <!-- 圖例 -->
@@ -240,7 +288,28 @@
       <v-card-actions class="pa-3">
         <v-spacer />
         <v-btn variant="text" @click="$emit('update:show', false)">關閉</v-btn>
+        <template v-if="isPriceTemplate">
+          <v-btn
+            color="primary"
+            variant="tonal"
+            prepend-icon="mdi-file-excel-box"
+            :loading="pricePanelRef?.excelBusy"
+            @click="pricePanelRef?.downloadExcel()"
+          >
+            下載 Excel
+          </v-btn>
+          <v-btn
+            color="primary"
+            variant="flat"
+            prepend-icon="mdi-file-pdf-box"
+            :loading="pricePanelRef?.pdfBusy"
+            @click="pricePanelRef?.downloadPdf()"
+          >
+            下載 PDF
+          </v-btn>
+        </template>
         <v-btn
+          v-else
           color="primary"
           variant="flat"
           prepend-icon="mdi-file-pdf-box"
@@ -263,15 +332,25 @@ import { ref, reactive, computed, watch } from 'vue';
 import { useDisplay } from 'vuetify';
 import { saveAs } from 'file-saver';
 import { generateSalesGridPdf } from '@/api';
-import { buildPagePlan, groupLegendRows } from '@/utils/salesGridLayout';
+import { buildPagePlan, groupLegendRows, fitCellLines, TAG_TOP_INSET } from '@/utils/salesGridLayout';
+import { buildSalesSummaryRows, getHouseholdPrice } from '@/utils/salesGridSummary';
 import { getUnitTags } from '@/utils/unitTags';
 import { getUnitEffect } from '@/utils/unitEffects';
+import SalesPriceSheetPanel from '@/components/salesGrid/SalesPriceSheetPanel.vue';
 
 // 文字標籤帶尺寸（畫面 px 基準，乘 scale；與後端 salesGridDocument.js 同值）
 const TAG_STRIP_H = 14;
 const TAG_CHIP_H = 13;
 const TAG_MAX_W = 48;
-const TAG_TOP_INSET = 16;
+
+// 格內文字行的樣式（key 來自 salesGridLayout.js cellLines）
+const LINE_CLASS = { unit: 'pv-unit', total: 'pv-total', sold: 'pv-sold' };
+
+const PRICE_MODES = [
+  { value: 'list', label: '表價' },
+  { value: 'floor', label: '底價' },
+  { value: 'transaction', label: '成交價' },
+];
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -281,13 +360,12 @@ const props = defineProps({
   statusColorMap: { type: Object, default: () => new Map() },
   salesParameters: { type: Array, default: () => [] },
   viewMode: { type: String, default: 'sales' },    // 'sales' | 'quote'
-  priceDisplayMode: { type: String, default: 'list' }, // 'list' | 'floor' | 'transaction'（sales 模式）
-  priceDisplayLabel: { type: String, default: '表價' },
+  priceDisplayMode: { type: String, default: 'list' }, // 開啟時的預設價格：'list' | 'floor' | 'transaction'（sales 模式）
   projectName: { type: String, default: '' },
   projectId: { type: String, default: '' },
   displayType: { type: String, default: '住家' },  // '住家' | '店面'
-  getTotalPrice: { type: Function, required: true },
-  getUnitPrice: { type: Function, required: true },
+  households: { type: Array, default: () => [] }, // 全案戶別（總銷統計用，不分住家/店面）
+  parkings: { type: Array, default: () => [] },   // 全案車位（總銷統計用）
 });
 
 defineEmits(['update:show']);
@@ -302,10 +380,21 @@ const paper = ref('A4');
 const orientation = ref('landscape');
 const rowsPerPage = ref(1);
 const colsPerPage = ref(1);
-const content = reactive({ total: true, area: true, unit: true, terrace: true, tags: true, color: true });
+const priceMode = ref('list'); // 對話框內切換，不影響畫面網格
+const content = reactive({ total: true, area: true, unit: true, terrace: true, tags: true, color: true, summary: true });
 const isGenerating = ref(false);
 const snackbar = reactive({ show: false, message: '', color: 'success' });
 const generatedAt = ref('');
+
+// 版型：'grid' 銷控網格｜'price' 價格表（報價模式只有銷控網格）
+const template = ref('grid');
+const pricePanelRef = ref(null);
+const isPriceTemplate = computed(() => props.viewMode === 'sales' && template.value === 'price');
+function showNotice({ message, color }) {
+  snackbar.message = message;
+  snackbar.color = color;
+  snackbar.show = true;
+}
 
 // 開啟時重置為「全部塞一頁」預設
 watch(() => props.show, (val) => {
@@ -314,12 +403,14 @@ watch(() => props.show, (val) => {
     orientation.value = 'landscape';
     rowsPerPage.value = Math.max(1, props.floors.length);
     colsPerPage.value = Math.max(1, props.buildings.length);
+    priceMode.value = PRICE_MODES.some(m => m.value === props.priceDisplayMode) ? props.priceDisplayMode : 'list';
     content.total = true;
     content.area = true;
     content.unit = true;
     content.terrace = true;
     content.tags = true;
     content.color = true;
+    content.summary = true;
     generatedAt.value = formatTaiwanNow();
   }
 });
@@ -340,8 +431,11 @@ function formatTaiwanNow() {
 
 // --- 資料組裝 ---
 const statusField = computed(() => props.viewMode === 'quote' ? 'salesStatus_quote' : 'salesStatus_backend');
-// 報價模式：不顯示價格模式標註（空字串 → 頁首該欄整個省略）
-const priceModeLabel = computed(() => props.viewMode === 'quote' ? '' : props.priceDisplayLabel);
+// 報價模式固定表價，且不顯示價格模式標註（空字串 → 頁首該欄整個省略）
+const activePriceMode = computed(() => props.viewMode === 'sales' ? priceMode.value : 'list');
+const priceModeLabel = computed(() => props.viewMode === 'quote'
+  ? ''
+  : (PRICE_MODES.find(m => m.value === priceMode.value)?.label || ''));
 const titleSuffix = computed(() => props.displayType === '店面' ? '（店面）' : '');
 const docTitle = computed(() => `${props.projectName}${titleSuffix.value} 銷控表`);
 
@@ -356,17 +450,25 @@ const legendItems = computed(() => {
 
 const fmtWan = (v) => Math.round(Number(v) || 0).toLocaleString('en-US');
 
+// 每戶總價／單價：與畫面網格 getDisplayTotalPrice／calculateUnitPrice 同口徑
+const getTotalPrice = (data) => Math.round(getHouseholdPrice(data, activePriceMode.value).total);
+function getUnitPrice(data) {
+  const area = parseFloat(data.area_house_ping);
+  if (isNaN(area) || area === 0) return '-';
+  return (getTotalPrice(data) / area).toFixed(1);
+}
+
 /**
  * 露臺戶拆分加註「房屋+露臺」（精簡：'1,100+134'）。
  * 取與顯示總價同一價格模式的欄位；成交價為單一議定價無拆分 → 不加註。
  */
 function getTerraceBreakdown(data) {
   if (!(Number(data.area_terrace_ping) > 0)) return null;
-  const isSales = props.viewMode === 'sales';
-  const showTransaction = isSales && props.priceDisplayMode === 'transaction'
+  const mode = activePriceMode.value;
+  const showTransaction = mode === 'transaction'
     && ['小訂', '補足', '簽約'].includes(data.salesStatus_backend) && data.price_transaction_house;
   if (showTransaction) return null;
-  const useFloor = isSales && props.priceDisplayMode === 'floor' && data.price_floor_house_total;
+  const useFloor = mode === 'floor' && data.price_floor_house_total;
   const house = useFloor ? data.price_floor_house_only : data.price_list_house_only;
   const terrace = useFloor ? data.price_floor_terrace : data.price_list_terrace;
   if (!Number(house) || !Number(terrace)) return null;
@@ -390,17 +492,27 @@ function getCell(floor, building) {
   };
   if (!soldOnly) {
     if (content.total) {
-      cell.lines.total = fmtWan(props.getTotalPrice(data)); // 紅色粗體、無「萬」
+      cell.lines.total = fmtWan(getTotalPrice(data)); // 紅色粗體、無「萬」
       if (content.terrace) {
         const breakdown = getTerraceBreakdown(data);
         if (breakdown) cell.lines.breakdown = breakdown;
       }
     }
     if (content.area) cell.lines.area = `${data.area_house_ping ?? '-'}坪`;
-    if (content.unit) cell.lines.unit = `${props.getUnitPrice(data)}萬/坪`;
+    if (content.unit) cell.lines.unit = `${getUnitPrice(data)}萬/坪`;
   }
   return cell;
 }
+
+// 總銷統計：僅銷控模式且勾選時產生（全案數字，不受住家/店面切換影響）
+const summaryRows = computed(() => {
+  if (props.viewMode !== 'sales' || !content.summary) return null;
+  return buildSalesSummaryRows({
+    households: props.households,
+    parkings: props.parkings,
+    priceDisplayMode: priceMode.value,
+  });
+});
 
 const plan = computed(() => buildPagePlan({
   paper: paper.value,
@@ -411,6 +523,7 @@ const plan = computed(() => buildPagePlan({
   floors: props.floors,
   getCell,
   legendItems: legendItems.value,
+  summaryRows: summaryRows.value,
 }));
 
 const contentW = computed(() => plan.value.paperW - plan.value.margin * 2);
@@ -447,26 +560,30 @@ async function handleDownload() {
   generatedAt.value = formatTaiwanNow();
   try {
     const p = plan.value;
-    const payload = {
-      projectId: props.projectId,
-      doc: {
-        projectName: props.projectName,
-        titleSuffix: titleSuffix.value,
-        generatedAt: generatedAt.value,
-        priceModeLabel: priceModeLabel.value,
-        layout: {
-          paperW: p.paperW, paperH: p.paperH,
-          margin: p.margin, headerH: p.headerH,
-          legendH: p.legendH, legendRowH: p.legendRowH,
-          floorHeaderW: p.floorHeaderW, buildingHeaderH: p.buildingHeaderH,
-          cellW: p.cellW, cellH: p.cellH, gapX: p.gapX, gapY: p.gapY,
-          gridLeft: p.gridLeft, gridTop: p.gridTop, scale: p.scale,
-          fonts: p.fonts,
-        },
-        legend: legendItems.value,
-        pages: p.pages,
-      },
+    const layout = {
+      paperW: p.paperW, paperH: p.paperH,
+      margin: p.margin, headerH: p.headerH,
+      legendH: p.legendH, legendRowH: p.legendRowH,
+      floorHeaderW: p.floorHeaderW, buildingHeaderH: p.buildingHeaderH,
+      cellW: p.cellW, cellH: p.cellH, gapX: p.gapX, gapY: p.gapY,
+      gridLeft: p.gridLeft, gridTop: p.gridTop, scale: p.scale,
+      fonts: p.fonts,
     };
+    const doc = {
+      projectName: props.projectName,
+      titleSuffix: titleSuffix.value,
+      generatedAt: generatedAt.value,
+      priceModeLabel: priceModeLabel.value,
+      layout,
+      legend: legendItems.value,
+      pages: p.pages,
+    };
+    // 總銷統計：未勾選或報價模式兩者都不帶
+    if (p.summary && summaryRows.value?.length) {
+      layout.summary = p.summary;
+      doc.summary = summaryRows.value;
+    }
+    const payload = { projectId: props.projectId, doc };
     const result = await generateSalesGridPdf(payload);
     if (result?.status === 'success' && result.base64) {
       saveAs(base64ToBlob(result.base64, result.mimeType), result.fileName);
@@ -492,6 +609,9 @@ async function handleDownload() {
   flex-wrap: wrap;
   gap: 12px 24px;
   align-items: flex-end;
+  margin-bottom: 12px;
+}
+.template-bar {
   margin-bottom: 12px;
 }
 .param-label {
@@ -577,6 +697,7 @@ async function handleDownload() {
 }
 .pv-line {
   display: block;
+  flex: none;
   white-space: nowrap;
   color: #212121;
   text-align: center;
@@ -618,6 +739,42 @@ async function handleDownload() {
 .pv-tag-more {
   background: #eceff1;
   color: #455a64;
+}
+.pv-summary {
+  position: absolute;
+}
+.pv-summary-row {
+  display: flex;
+  background: #ffffff;
+  color: #212121;
+  line-height: 1;
+}
+.pv-summary-row.highlight {
+  background: #FFEB3B;
+  color: #C00000;
+}
+.pv-summary-label,
+.pv-summary-value {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  box-sizing: border-box;
+  border-right: 1px solid #9e9e9e;
+  border-bottom: 1px solid #9e9e9e;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.pv-summary-label {
+  border-left: 1px solid #9e9e9e;
+}
+.pv-summary-row:first-child > span {
+  border-top: 1px solid #9e9e9e;
+}
+.pv-summary-label,
+.pv-summary-row.highlight .pv-summary-value {
+  font-weight: 700;
 }
 .pv-legend {
   position: absolute;

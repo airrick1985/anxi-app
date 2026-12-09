@@ -33,16 +33,19 @@ class Ref {
   async get() { return new Snap(this, this.db.store.get(this.path)); }
   async set(data, opts) { this.db.write(this.path, data, opts); }
   async update(...args) { this.db.patch(this.path, args); }
+  async delete() { this.db.store.delete(this.path); }
 }
 
 class Query {
-  constructor(db, path, filters = []) { this.db = db; this.path = path; this.filters = filters; }
-  where(field, op, value) { return new Query(this.db, this.path, [...this.filters, { field, op, value }]); }
+  constructor(db, path, filters = [], max = null) { this.db = db; this.path = path; this.filters = filters; this.max = max; }
+  where(field, op, value) { return new Query(this.db, this.path, [...this.filters, { field, op, value }], this.max); }
+  limit(n) { return new Query(this.db, this.path, this.filters, n); }
   async get() {
     const prefix = `${this.path}/`;
     const docs = [...this.db.store.entries()]
       .filter(([p]) => p.startsWith(prefix) && !p.slice(prefix.length).includes('/'))
       .filter(([, d]) => this.filters.every(f => (f.op === '==' ? d[f.field] === f.value : f.value.includes(d[f.field]))))
+      .slice(0, this.max ?? undefined)
       .map(([p, d]) => new Snap(new Ref(this.db, p), d));
     return { docs, empty: docs.length === 0, size: docs.length, forEach: fn => docs.forEach(fn) };
   }
@@ -53,17 +56,20 @@ class Col extends Query {
 }
 
 class Batch {
-  constructor(db) { this.db = db; this.ops = []; }
-  set(ref, data, opts) { this.ops.push(() => this.db.write(ref.path, data, opts)); }
-  update(ref, ...args) { this.ops.push(() => this.db.patch(ref.path, args)); }
+  constructor(db) { this.db = db; this.ops = []; this.paths = []; }
+  set(ref, data, opts) { this.paths.push(ref.path); this.ops.push(() => this.db.write(ref.path, data, opts)); }
+  update(ref, ...args) { this.paths.push(ref.path); this.ops.push(() => this.db.patch(ref.path, args)); }
+  delete(ref) { this.paths.push(ref.path); this.ops.push(() => this.db.store.delete(ref.path)); }
   async commit() {
-    if (this.db.failCommits > 0) { this.db.failCommits -= 1; throw new Error('模擬寫入失敗'); }
+    // failOnly：只讓寫到該路徑開頭的批次失敗（例如只模擬資料寫入失敗、不影響快照）
+    const target = !this.db.failOnly || this.paths.some(p => p.startsWith(this.db.failOnly));
+    if (this.db.failCommits > 0 && target) { this.db.failCommits -= 1; throw new Error('模擬寫入失敗'); }
     this.ops.forEach(op => op());
   }
 }
 
 class FakeDb {
-  constructor() { this.store = new Map(); this.seq = 0; this.failCommits = 0; }
+  constructor() { this.store = new Map(); this.seq = 0; this.failCommits = 0; this.failOnly = null; }
   collection(name) { return new Col(this, name); }
   batch() { return new Batch(this); }
   async getAll(...refs) { return Promise.all(refs.map(r => r.get())); }
@@ -173,6 +179,7 @@ test('寫入中途失敗重試：已寫入的戶不重複加價，三次失敗�
   const id = await createPriceJob(db, { statuses: [''], house: { mode: 'perUnit', list: 20 } });
   const now = afterRun(db, id);
 
+  db.failOnly = 'salesHouseholds/';
   db.failCommits = 1;
   assert.equal(await api.processJob(db, jobRef(db, id), now), 'retry');
   assert.equal(jobDoc(db, id).status, 'pending');
@@ -333,4 +340,251 @@ test('通知文字', () => {
   assert.match(textFail, /【排程更新失敗】/);
   assert.match(textFail, /Excel 排程（a.xlsx）：3 戶/);
   assert.match(textFail, /原因：逾時/);
+});
+
+// ───── 全案價格快照 ─────
+const store = require('../../functions/utils/priceSnapshotStore.js');
+const snapshotDocs = (db) => [...db.store.entries()]
+  .filter(([p]) => /^priceSnapshots\/[^/]+$/.test(p))
+  .map(([p, d]) => ({ id: p.split('/')[1], ...d }));
+const snapshotChunkPaths = (db, id) => [...db.store.keys()].filter(p => p.startsWith(`priceSnapshots/${id}/chunks/`));
+const snapshotRows = async (db, id) => {
+  const res = await store.handleSnapshotDetail({ db, projectId: PROJECT, access, data: { snapshotId: id } });
+  return res;
+};
+const rowOf = (rows, unitId) => rows.find(r => r.unitId === unitId);
+
+test('快照：排程執行前／執行後自動建立，內容分別是寫入前與寫入後的資料，且不含個資', async () => {
+  const db = seed();
+  const id = await createPriceJob(db);
+  assert.equal(await api.processJob(db, jobRef(db, id), afterRun(db, id)), 'done');
+  const job = jobDoc(db, id);
+  assert.ok(job.snapshotBeforeId && job.snapshotAfterId);
+  assert.notEqual(job.snapshotBeforeId, job.snapshotAfterId);
+  assert.equal(job.snapshotBeforeError, null);
+
+  const before = db.doc(`priceSnapshots/${job.snapshotBeforeId}`);
+  assert.equal(before.source, 'beforeJob');
+  assert.equal(before.auto, true);
+  assert.equal(before.jobId, id);
+  assert.equal(before.jobType, 'price');
+  assert.equal(before.jobSummary, job.summary);
+  assert.deepEqual({ u: before.unitCount, p: before.parkingCount }, { u: 3, p: 2 });
+  assert.equal(before.createdBy.name, '系統');
+  assert.equal(db.doc(`priceSnapshots/${job.snapshotAfterId}`).source, 'afterJob');
+
+  const b = await snapshotRows(db, job.snapshotBeforeId);
+  assert.equal(rowOf(b.households, 'A1').price_list_house_only, 1000);
+  assert.equal(b.parkings.find(p => p.spotId === 'B1').price_list, 250);
+  assert.equal(rowOf(b.households, 'A2').salesStatus_backend, '簽約');
+  assert.ok(!JSON.stringify(b.households).includes('陳先生'));
+  // 執行前快照與目前資料的差異＝這次排程的調價
+  assert.deepEqual(b.diff.households.map(r => r.id), ['A1', 'A3']);
+  assert.deepEqual(b.diff.parkings.map(r => r.id), ['B1']);
+
+  const a = await snapshotRows(db, job.snapshotAfterId);
+  assert.equal(rowOf(a.households, 'A1').price_list_house_only, 1030);
+  assert.equal(rowOf(a.households, 'A1').price_list_house_total, 1040);
+  assert.equal(a.parkings.find(p => p.spotId === 'B1').price_list, 260);
+  assert.equal(a.diff.households.length + a.diff.parkings.length, 0);
+
+  // 排程明細帶出快照 id
+  const detail = await api.handleDetail({ db, projectId: PROJECT, access, data: { jobId: id } });
+  assert.equal(detail.job.snapshotBeforeId, job.snapshotBeforeId);
+  assert.equal(detail.job.snapshotAfterId, job.snapshotAfterId);
+});
+
+test('快照：重試時不重建執行前快照（已有快照、或已有寫入紀錄）', async () => {
+  const db = seed();
+  const id = await createPriceJob(db, { statuses: [''], house: { mode: 'perUnit', list: 20 } });
+  const now = afterRun(db, id);
+  db.failOnly = 'salesHouseholds/';
+  db.failCommits = 1;
+  assert.equal(await api.processJob(db, jobRef(db, id), now), 'retry');
+  const firstBefore = jobDoc(db, id).snapshotBeforeId;
+  assert.ok(firstBefore);
+  assert.equal(jobDoc(db, id).snapshotAfterId, undefined);
+  assert.equal(await api.processJob(db, jobRef(db, id), now), 'done');
+  assert.equal(jobDoc(db, id).snapshotBeforeId, firstBefore);
+  const sources = snapshotDocs(db).filter(s => s.jobId === id).map(s => s.source).sort();
+  assert.deepEqual(sources, ['afterJob', 'beforeJob']);
+
+  // 沒有執行前快照、但已有寫入紀錄（上次寫到一半）→ 不補建執行前快照
+  const id2 = await createPriceJob(db, { statuses: [''], house: { mode: 'perUnit', list: 5 } });
+  db.store.set(`scheduledUpdates/${id2}/changes/h_${PROJECT}_A1`, {
+    kind: 'household', id: 'A1', docId: `${PROJECT}_A1`,
+    fields: { price_list_house_only: { from: 1000, to: 1005 } },
+  });
+  assert.equal(await api.processJob(db, jobRef(db, id2), afterRun(db, id2)), 'done');
+  assert.equal(jobDoc(db, id2).snapshotBeforeId, undefined);
+  assert.deepEqual(snapshotDocs(db).filter(s => s.jobId === id2).map(s => s.source), ['afterJob']);
+});
+
+test('快照：建立失敗不影響排程完成，排程文件記下錯誤', async () => {
+  const db = seed();
+  const id = await createPriceJob(db);
+  db.failOnly = 'priceSnapshots/';
+  db.failCommits = 2; // 執行前、執行後快照都失敗
+  assert.equal(await api.processJob(db, jobRef(db, id), afterRun(db, id)), 'done');
+  const job = jobDoc(db, id);
+  assert.equal(job.status, 'done');
+  assert.equal(unitDoc(db, 'A1').price_list_house_only, 1030);
+  assert.equal(job.snapshotBeforeId, undefined);
+  assert.equal(job.snapshotAfterId, undefined);
+  assert.equal(job.snapshotBeforeError, '模擬寫入失敗');
+  assert.equal(job.snapshotAfterError, '模擬寫入失敗');
+  assert.equal(snapshotDocs(db).length, 0);
+
+  // Excel 排程也一樣會建立執行前／執行後快照
+  const res = await api.handleCreateExcel({
+    db, projectId: PROJECT, access,
+    data: { rows: [{ unitId: 'A3', price_list_house_only: 1111 }], runAt: runAtSoon(), statuses: [''], recipients: [] },
+  });
+  assert.equal(await api.processJob(db, jobRef(db, res.jobId), afterRun(db, res.jobId)), 'done');
+  const excelJob = jobDoc(db, res.jobId);
+  assert.ok(excelJob.snapshotBeforeId && excelJob.snapshotAfterId);
+  assert.equal(db.doc(`priceSnapshots/${excelJob.snapshotBeforeId}`).jobType, 'excel');
+  const b = await snapshotRows(db, excelJob.snapshotBeforeId);
+  assert.equal(rowOf(b.households, 'A3').price_list_house_only, 1030); // 上一個調價排程已 +30
+  const a = await snapshotRows(db, excelJob.snapshotAfterId);
+  assert.equal(rowOf(a.households, 'A3').price_list_house_only, 1111);
+});
+
+test('快照：手動建立、列表、明細、刪除（自動快照不可刪）', async () => {
+  const db = seed();
+  const created = await store.handleSnapshotCreate({ db, projectId: PROJECT, access, data: { note: '  調價前備份  ' } });
+  assert.deepEqual({ u: created.unitCount, p: created.parkingCount }, { u: 3, p: 2 });
+  const head = db.doc(`priceSnapshots/${created.snapshotId}`);
+  assert.equal(head.source, 'manual');
+  assert.equal(head.auto, false);
+  assert.equal(head.note, '調價前備份');
+  assert.deepEqual(head.createdBy, access);
+  assert.equal(head.chunkCount, 2);
+  assert.equal(snapshotChunkPaths(db, created.snapshotId).length, 2);
+
+  const id = await createPriceJob(db);
+  await api.processJob(db, jobRef(db, id), afterRun(db, id));
+  // 其他建案的快照不會出現在清單
+  await store.createPriceSnapshot(db, { projectId: 'other', source: 'manual', createdBy: access });
+
+  const { snapshots } = await store.handleSnapshotList({ db, projectId: PROJECT });
+  assert.equal(snapshots.length, 3);
+  assert.ok(snapshots.every(s => typeof s.createdAt === 'number'));
+  assert.ok(snapshots[0].createdAt >= snapshots[2].createdAt);
+  const manual = snapshots.find(s => s.id === created.snapshotId);
+  assert.equal(manual.deletable, true);
+  assert.equal(snapshots.find(s => s.source === 'beforeJob').deletable, false);
+
+  const detail = await store.handleSnapshotDetail({ db, projectId: PROJECT, access, data: { snapshotId: created.snapshotId } });
+  assert.equal(detail.snapshot.note, '調價前備份');
+  assert.equal(detail.households.length, 3);
+  assert.equal(detail.parkings.length, 2);
+  assert.deepEqual(detail.diff.households.map(r => r.id), ['A1', 'A3']);
+  assert.deepEqual(detail.defaults, { unitIds: ['A1', 'A3'], spotIds: ['B1'] });
+  await assert.rejects(
+    store.handleSnapshotDetail({ db, projectId: 'other', access, data: { snapshotId: created.snapshotId } }),
+    /找不到快照/,
+  );
+
+  await assert.rejects(
+    store.handleSnapshotDelete({ db, projectId: PROJECT, access, data: { snapshotId: jobDoc(db, id).snapshotBeforeId } }),
+    /自動快照不可刪除/,
+  );
+  await store.handleSnapshotDelete({ db, projectId: PROJECT, access, data: { snapshotId: created.snapshotId } });
+  assert.equal(db.doc(`priceSnapshots/${created.snapshotId}`), undefined);
+  assert.equal(snapshotChunkPaths(db, created.snapshotId).length, 0);
+  assert.equal((await store.handleSnapshotList({ db, projectId: PROJECT })).snapshots.length, 2);
+});
+
+test('還原到快照：只改勾選項目的表價底價、總價重算；快照後成交標示；先存還原前快照並記錄', async () => {
+  const db = seed();
+  db.store.set(`salesHouseholds/${PROJECT}_A4`, {
+    projectId: PROJECT, unitId: 'A4', building: 'A', salesStatus_backend: '', area_house_ping: 30,
+    price_list_house_only: 1000, price_list_terrace: 0, price_list_house_total: 1000,
+    price_floor_house_only: 900, price_floor_terrace: 0, price_floor_house_total: 900,
+  });
+  const { snapshotId } = await store.handleSnapshotCreate({ db, projectId: PROJECT, access, data: { note: '' } });
+
+  // 快照後：A1 調價＋有成交價、A3 成交且調價、A4 刪除、新增 A9、B1 車位調價
+  db.patch(`salesHouseholds/${PROJECT}_A1`, [{
+    price_list_house_only: 1050, price_list_house_total: 1060,
+    price_floor_terrace: 12, price_floor_house_total: 912, price_transaction_house: 980,
+  }]);
+  db.patch(`salesHouseholds/${PROJECT}_A3`, [{
+    salesStatus_backend: '簽約', status: '簽約', price_list_house_only: 1200, price_list_house_total: 1210,
+  }]);
+  db.store.delete(`salesHouseholds/${PROJECT}_A4`);
+  db.store.set(`salesHouseholds/${PROJECT}_A9`, { projectId: PROJECT, unitId: 'A9', building: 'A', price_list_house_only: 500 });
+  db.patch(`salesParkings/${PROJECT}_B1`, [{ price_list: 300 }]);
+
+  const detail = await store.handleSnapshotDetail({ db, projectId: PROJECT, access, data: { snapshotId } });
+  const byId = Object.fromEntries(detail.diff.households.map(r => [r.id, r]));
+  assert.equal(byId.A1.change, 'changed');
+  assert.equal(byId.A1.newlyDealt, false);
+  assert.equal(byId.A3.newlyDealt, true);
+  assert.equal(byId.A4.change, 'removed');
+  assert.equal(byId.A9.change, 'added');
+  assert.deepEqual(detail.defaults, { unitIds: ['A1'], spotIds: ['B1'] });
+
+  await assert.rejects(
+    store.handleSnapshotRestore({ db, projectId: PROJECT, access, data: { snapshotId, unitIds: [], spotIds: [] } }),
+    /請勾選/,
+  );
+
+  // 勾選 A1、A4（已刪除）、B1；A3 沒勾 → 不動
+  const res = await store.handleSnapshotRestore({
+    db, projectId: PROJECT, access, data: { snapshotId, unitIds: ['A1', 'A4'], spotIds: ['B1'] },
+  });
+  assert.deepEqual({ u: res.unitsRestored, p: res.parkingsRestored, s: res.skippedCount }, { u: 1, p: 1, s: 1 });
+  assert.deepEqual(res.skipped, [{ kind: 'household', id: 'A4', reason: '目前已不存在' }]);
+  const a1 = unitDoc(db, 'A1');
+  assert.equal(a1.price_list_house_only, 1000);
+  assert.equal(a1.price_list_house_total, 1010);
+  assert.equal(a1.price_floor_terrace, 8);
+  assert.equal(a1.price_floor_house_total, 908);
+  assert.equal(a1.price_transaction_house, 980); // 成交價不還原
+  assert.equal(unitDoc(db, 'A3').price_list_house_only, 1200);
+  assert.equal(unitDoc(db, 'A3').salesStatus_backend, '簽約');
+  assert.equal(db.doc(`salesParkings/${PROJECT}_B1`).price_list, 250);
+
+  // 還原前快照：保存還原前的資料，標記還原哪個快照
+  const pre = db.doc(`priceSnapshots/${res.preSnapshotId}`);
+  assert.equal(pre.source, 'beforeRestore');
+  assert.equal(pre.restoreOf, snapshotId);
+  assert.deepEqual(pre.createdBy, access);
+  const preRows = await snapshotRows(db, res.preSnapshotId);
+  assert.equal(rowOf(preRows.households, 'A1').price_list_house_only, 1050);
+  assert.equal(preRows.snapshot.restoreOfAt, db.doc(`priceSnapshots/${snapshotId}`).createdAt.toMillis());
+
+  // 還原紀錄記在快照上
+  const restores = db.doc(`priceSnapshots/${snapshotId}`).restores;
+  assert.equal(restores.length, 1);
+  assert.deepEqual(
+    { by: restores[0].by, u: restores[0].unitsRestored, p: restores[0].parkingsRestored, pre: restores[0].preSnapshotId, s: restores[0].skippedCount },
+    { by: access, u: 1, p: 1, pre: res.preSnapshotId, s: 1 },
+  );
+  const listed = (await store.handleSnapshotList({ db, projectId: PROJECT })).snapshots.find(s => s.id === snapshotId);
+  assert.equal(typeof listed.restores[0].at, 'number');
+
+  // 快照後成交的戶別仍可自行勾選還原
+  const res2 = await store.handleSnapshotRestore({ db, projectId: PROJECT, access, data: { snapshotId, unitIds: ['A3'] } });
+  assert.equal(res2.unitsRestored, 1);
+  assert.equal(unitDoc(db, 'A3').price_list_house_only, 1000);
+  assert.equal(unitDoc(db, 'A3').salesStatus_backend, '簽約');
+  assert.equal(db.doc(`priceSnapshots/${snapshotId}`).restores[1].newlyDealtCount, 1);
+
+  // 已和快照相同：不寫入、不建立還原前快照
+  const count = snapshotDocs(db).length;
+  const res3 = await store.handleSnapshotRestore({ db, projectId: PROJECT, access, data: { snapshotId, unitIds: ['A1'] } });
+  assert.deepEqual({ u: res3.unitsRestored, pre: res3.preSnapshotId }, { u: 0, pre: null });
+  assert.equal(res3.skipped[0].reason, '表價底價與快照相同');
+  assert.equal(snapshotDocs(db).length, count);
+  assert.equal(db.doc(`priceSnapshots/${snapshotId}`).restores.length, 2);
+
+  // 排程的「還原」（撤銷調價）維持原樣，與快照還原並存
+  const jobId = await createPriceJob(db);
+  await api.processJob(db, jobRef(db, jobId), afterRun(db, jobId));
+  const rv = await api.handleRevert({ db, projectId: PROJECT, access, data: { jobId } });
+  assert.equal(jobDoc(db, jobId).status, 'reverted');
+  assert.ok(rv.unitsRestored >= 1);
 });

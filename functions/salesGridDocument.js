@@ -9,8 +9,10 @@
  *   layout: { paperW, paperH, margin, headerH, legendH, legendRowH,
  *             floorHeaderW, buildingHeaderH, cellW, cellH, gapX, gapY,
  *             gridLeft, gridTop, scale,
- *             fonts: { title, meta, header, unitName, total, sub, sold, legend } },
+ *             fonts: { title, meta, header, unitName, total, sub, sold, legend },
+ *             summary: { x, y, w, labelW, valueW, rowH, font } },  // 總銷統計表位置（可省略）
  *   legend: [ { statusName, colorCode } ],
+ *   summary: [ { key, label, value, highlight } ],   // 總銷統計表列（銷控模式勾選時才帶，可省略；每頁網格右側都畫）
  *   pages: [ { pageNo, totalPages, buildings:[], floors:[],
  *              cells: [ { empty:true } |
  *                       { unitId, bgColor, soldOnly, hasTerrace,
@@ -42,6 +44,8 @@ const TEXT_GRAY = "#555555";
 const TAG_MORE_BG = "#eceff1";
 const TAG_MORE_TEXT = "#455a64";
 const TAG_DEFAULT_BG = "#607D8B";
+const SUMMARY_STROKE = "#9e9e9e";
+const SUMMARY_HIGHLIGHT_BG = "#FFEB3B";
 
 // 文字標籤帶尺寸（畫面 px 基準，乘 scale；與前端 SalesGridDownloadDialog.vue 同值）
 const TAG_STRIP_TOP = 2;
@@ -51,6 +55,13 @@ const TAG_PAD_X = 4;
 const TAG_GAP = 2;
 const TAG_TOP_INSET = 16;
 const TAG_MAX_SHOWN = 2;
+
+// 格內文字（畫面 px 基準，乘 scale；與前端 src/utils/salesGridLayout.js 同值）
+const CELL_PAD = 3;
+const CELL_LINE_H = 1.25;
+const TAG_MIN_CELL_W = 40;
+// 基線位置：行框頂端往下 0.99 × 字級（＝瀏覽器以系統字型、行高 1.25 排版的位置，預覽與 PDF 才會對齊）
+const BASELINE_RATIO = 0.99;
 
 /** 色碼防呆：非合法 hex 一律回退 */
 function safeColor(color, fallback) {
@@ -86,10 +97,49 @@ function groupLegendRows(legend, contentW, fontSize) {
   return rows;
 }
 
-/** 單行置中文字（不換行） */
-function centeredText(pdf, text, x, y, w, fontSize, font, color) {
+/**
+ * 單行置中文字（不換行）：文字放在高 lineH 的行框內，基線位置比照瀏覽器排版。
+ * pdfkit 的 y 是「字型行框頂端」（Noto Sans TC 行框高 1.448 × 字級），直接用會比畫面低。
+ */
+function lineText(pdf, text, x, top, w, lineH, fontSize, font, color) {
   pdf.font(font).fontSize(fontSize).fillColor(color);
+  const ascent = (pdf._font && pdf._font.ascender ? pdf._font.ascender / 1000 : 1.16) * fontSize;
+  const y = top + (lineH - fontSize * CELL_LINE_H) / 2 + fontSize * BASELINE_RATIO - ascent;
   pdf.text(String(text), x, y, { width: w, align: "center", lineBreak: false });
+}
+
+/** 格內文字行（順序、字級與前端 salesGridLayout.js cellLines 一致） */
+function cellLines(cell, F) {
+  const lines = [{ text: cell.unitId, size: F.unit, font: "TC-Bold", color: TEXT_DARK }];
+  if (cell.soldOnly) {
+    lines.push({ text: "已售", size: F.sold, font: "TC-Bold", color: SOLD_RED });
+  } else if (cell.lines) {
+    if (cell.lines.total) lines.push({ text: cell.lines.total, size: F.total, font: "TC-Bold", color: TOTAL_RED });
+    if (cell.lines.breakdown) lines.push({ text: cell.lines.breakdown, size: F.sub, font: "TC", color: TEXT_GRAY });
+    if (cell.lines.area) lines.push({ text: cell.lines.area, size: F.sub, font: "TC", color: TEXT_GRAY });
+    if (cell.lines.unit) lines.push({ text: cell.lines.unit, size: F.sub, font: "TC", color: TEXT_GRAY });
+  }
+  return lines.map(l => ({ ...l, text: String(l.text ?? "") }));
+}
+
+/**
+ * 格內文字縮放（與前端 fitCellLines 同公式）：
+ * 行數太多（露台拆分＋文字標籤）時全部行同比例縮；單行太寬時只縮那一行（行高不變）。
+ * 寬度用實際字寬量，保證不超出格子。
+ */
+function fitCellLines(pdf, cell, cellW, cellH, scale, topInset, F) {
+  const pad = CELL_PAD * scale;
+  const lines = cellLines(cell, F);
+  const blockH = lines.reduce((s, l) => s + l.size * CELL_LINE_H, 0);
+  const availH = cellH - topInset - pad * 2;
+  const fitV = blockH > availH && blockH > 0 ? Math.max(0, availH) / blockH : 1;
+  const maxW = Math.max(1, cellW - pad * 2);
+  return lines.map((l) => {
+    const base = l.size * fitV;
+    if (!(base > 0)) return { ...l, size: 0, lineH: 0 };
+    const w = pdf.font(l.font).fontSize(base).widthOfString(l.text);
+    return { ...l, size: w > maxW ? base * maxW / w : base, lineH: base * CELL_LINE_H };
+  });
 }
 
 /** 文字超過 maxW 時截斷加「…」（需先設定 font/fontSize） */
@@ -144,6 +194,47 @@ function drawTagStrip(pdf, cell, x, y, cellW, scale, fTag) {
   }
 }
 
+/**
+ * 總銷統計表：每列兩格（標題、數值），細框線，文字水平垂直置中。
+ * 一般列白底深色字（標題粗體）；重點列黃底＋紅色粗體。座標與欄寬照 layout.summary 畫不重算。
+ */
+function drawSummaryTable(pdf, rows, S) {
+  const x = num(S.x);
+  const y = num(S.y);
+  const labelW = num(S.labelW);
+  const valueW = num(S.valueW);
+  const rowH = num(S.rowH, 17);
+  const font = num(S.font, 9);
+  if (!(labelW > 0) || !(valueW > 0) || !(rowH > 0) || !(font > 0)) return;
+
+  const drawCell = (text, cx, cy, w, fontName, color) => {
+    let size = font;
+    pdf.font(fontName).fontSize(size);
+    const maxW = w - 2;
+    const textW = pdf.widthOfString(text);
+    if (textW > maxW) { // 防呆：估寬不足時縮字級，不截斷
+      size = Math.max(4, size * maxW / textW);
+      pdf.fontSize(size);
+    }
+    const ty = cy + (rowH - pdf.currentLineHeight()) / 2;
+    pdf.fillColor(color).text(text, cx, ty, { width: w, align: "center", lineBreak: false });
+  };
+
+  rows.forEach((row, r) => {
+    const ry = y + r * rowH;
+    const highlight = !!(row && row.highlight);
+    const bg = highlight ? SUMMARY_HIGHLIGHT_BG : "#ffffff";
+    pdf.save();
+    pdf.lineWidth(0.6);
+    pdf.rect(x, ry, labelW, rowH).fillAndStroke(bg, SUMMARY_STROKE);
+    pdf.rect(x + labelW, ry, valueW, rowH).fillAndStroke(bg, SUMMARY_STROKE);
+    pdf.restore();
+    const color = highlight ? TOTAL_RED : TEXT_DARK;
+    drawCell(String(row?.label ?? ""), x, ry, labelW, "TC-Bold", color);
+    drawCell(String(row?.value ?? ""), x + labelW, ry, valueW, highlight ? "TC-Bold" : "TC", color);
+  });
+}
+
 function drawPage(pdf, docData, page) {
   const L = docData.layout;
   const margin = num(L.margin, 28);
@@ -190,22 +281,30 @@ function drawPage(pdf, docData, page) {
     width: contentW * 0.4, align: "right", lineBreak: false,
   });
 
+  // 表頭字級：太寬（棟別名稱長、格子窄）就縮到格內
+  const fitHeader = (text, w) => {
+    const tw = pdf.font("TC-Bold").fontSize(fHeader).widthOfString(String(text));
+    const maxW = Math.max(1, w - 2);
+    return tw > maxW ? fHeader * maxW / tw : fHeader;
+  };
+
   /* ---------- 棟別表頭列 ---------- */
   page.buildings.forEach((building, j) => {
     const x = colX(j);
     pdf.rect(x, gridTop, cellW, buildingHeaderH).fill(HEADER_BG);
-    centeredText(pdf, building, x, gridTop + (buildingHeaderH - fHeader) / 2, cellW, fHeader, "TC-Bold", TEXT_DARK);
+    lineText(pdf, building, x, gridTop, cellW, buildingHeaderH, fitHeader(building, cellW), "TC-Bold", TEXT_DARK);
   });
 
   /* ---------- 樓層表頭欄 ---------- */
   page.floors.forEach((floor, i) => {
     const y = rowY(i);
     pdf.rect(gridLeft, y, floorHeaderW, cellH).fill(HEADER_BG);
-    centeredText(pdf, `${floor}F`, gridLeft, y + (cellH - fHeader) / 2, floorHeaderW, fHeader, "TC-Bold", TEXT_DARK);
+    lineText(pdf, `${floor}F`, gridLeft, y, floorHeaderW, cellH, fitHeader(`${floor}F`, floorHeaderW), "TC-Bold", TEXT_DARK);
   });
 
   /* ---------- 格子 ---------- */
   const radius = Math.min(4 * scale, cellW / 4, cellH / 4);
+  const cellFonts = { unit: fUnit, total: fTotal, sub: fSub, sold: fSold };
   page.cells.forEach((cell, idx) => {
     const i = Math.floor(idx / page.buildings.length);
     const j = idx % page.buildings.length;
@@ -231,33 +330,32 @@ function drawPage(pdf, docData, page) {
     }
 
     // 露台標示：右上角小綠點（格子過小則省略）
-    if (cell.hasTerrace && cellW >= 40) {
+    if (cell.hasTerrace && cellW >= TAG_MIN_CELL_W) {
       pdf.circle(x + cellW - 5 * scale, y + 5 * scale, 2.5 * scale).fill(TERRACE_GREEN);
     }
 
     // 文字標籤帶：右上角（格子過小則省略）；有標籤時內容區上緣內縮，與畫面一致不重疊戶別編號
-    const hasTags = Array.isArray(cell.tags) && cell.tags.length > 0 && cellW >= 40;
+    const hasTags = Array.isArray(cell.tags) && cell.tags.length > 0 && cellW >= TAG_MIN_CELL_W;
     if (hasTags) drawTagStrip(pdf, cell, x, y, cellW, scale, fTag);
     const topInset = hasTags ? TAG_TOP_INSET * scale : 0;
 
-    // 內容行：戶別編號（必顯）＋ 依勾選的價格行；垂直置中
-    const lines = [{ text: cell.unitId, size: fUnit, font: "TC-Bold", color: TEXT_DARK }];
-    if (cell.soldOnly) {
-      lines.push({ text: "已售", size: fSold, font: "TC-Bold", color: SOLD_RED });
-    } else if (cell.lines) {
-      if (cell.lines.total) lines.push({ text: cell.lines.total, size: fTotal, font: "TC-Bold", color: TOTAL_RED });
-      if (cell.lines.breakdown) lines.push({ text: cell.lines.breakdown, size: fSub, font: "TC", color: TEXT_GRAY });
-      if (cell.lines.area) lines.push({ text: cell.lines.area, size: fSub, font: "TC", color: TEXT_GRAY });
-      if (cell.lines.unit) lines.push({ text: cell.lines.unit, size: fSub, font: "TC", color: TEXT_GRAY });
-    }
-
-    const blockH = lines.reduce((s, l) => s + l.size * 1.25, 0);
+    // 內容行：戶別編號（必顯）＋ 依勾選的價格行；垂直置中，放不下時縮字（不超出格子）
+    const lines = fitCellLines(pdf, cell, cellW, cellH, scale, topInset, cellFonts);
+    const blockH = lines.reduce((s, l) => s + l.lineH, 0);
     let ty = y + topInset + Math.max(0, (cellH - topInset - blockH) / 2);
+    pdf.save();
+    pdf.rect(x, y, cellW, cellH).clip(); // 保險：任何情況文字都不畫到格子外
     for (const line of lines) {
-      centeredText(pdf, line.text ?? "", x, ty, cellW, line.size, line.font, line.color);
-      ty += line.size * 1.25;
+      if (line.size > 0) lineText(pdf, line.text, x, ty, cellW, line.lineH, line.size, line.font, line.color);
+      ty += line.lineH;
     }
+    pdf.restore();
   });
+
+  /* ---------- 總銷統計（網格右側） ---------- */
+  if (Array.isArray(docData.summary) && docData.summary.length > 0 && L.summary) {
+    drawSummaryTable(pdf, docData.summary, L.summary);
+  }
 
   /* ---------- 頁尾圖例 ---------- */
   const legend = Array.isArray(docData.legend) ? docData.legend : [];

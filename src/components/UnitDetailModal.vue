@@ -1208,6 +1208,7 @@
                 :unit-id="unitData?.unitId || ''"
                 @count="unitCancelledCount = $event"
                 @restored="onUnitCancelledRestored"
+                @price-updated="emit('data-updated')"
               />
             </div>
           </v-window-item>
@@ -1342,6 +1343,7 @@
 
   <CancelPurchaseDialog :show="showCancelDialog" @update:show="showCancelDialog = $event" title="確認辦理退戶"
     :message="cancelDialogMessage" confirm-text="確認退戶" confirm-color="error" :loading="isSaving"
+    :project-id="projectId" :unit-id="unitData?.unitId || ''"
     @confirm="handleConfirmCancelPurchase" @cancel="showCancelDialog = false" />
 
   <RealPriceReportExportDialog
@@ -1477,7 +1479,7 @@ import UnitImageGallery from './salesImages/UnitImageGallery.vue';
 import { ref, reactive, watch, computed, defineProps, defineEmits, onUnmounted, onMounted, nextTick, defineAsyncComponent } from 'vue';
 import { useDisplay } from 'vuetify';
 import { useUserStore } from '@/store/user';
-import { IMAGE_PROXY_BASE_URL, updateSalesData, cancelPurchase, updateParkingLot, paymentProofApi, unitDocumentApi, getCancelledPurchasesCached } from '@/api';
+import { IMAGE_PROXY_BASE_URL, updateSalesData, cancelPurchase, updateParkingLot, paymentProofApi, unitDocumentApi, getCancelledPurchasesCached, scheduledUpdateApi } from '@/api';
 import SalesInfoForm from './SalesInfoForm.vue';
 import { normalizeSalespersons, formatSalespersons } from '@/utils/salespersonUtils';
 import { getUnitTags, collectTagSuggestions, getContrastTextColor } from '@/utils/unitTags';
@@ -1938,6 +1940,21 @@ async function handleConfirmCancelPurchase(data) {
     );
     if (result.status !== 'success') {
       throw new Error(result.message);
+    }
+
+    // 補上成交期間錯過的調價（退戶已完成；補調價失敗不影響退戶，可到退戶記錄再補）
+    if (data?.catchUp?.steps?.length && result.cancellationId) {
+      savingText.value = '正在補上調價';
+      const caught = await scheduledUpdateApi({
+        action: 'catchUpApply',
+        projectId: props.projectId,
+        userKey: userStore.user?.key || '',
+        cancelledDocId: result.cancellationId,
+        steps: data.catchUp.steps,
+        expect: data.catchUp.expect,
+      });
+      if (caught?.status === 'success') toast.success('已補上調價');
+      else toast.error(`補調價未完成：${caught?.message || '請到退戶記錄再補'}`);
     }
 
     // 退戶成功 → 若有候選通知人員，開啟通知對話框

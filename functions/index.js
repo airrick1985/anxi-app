@@ -20468,6 +20468,35 @@ exports.generateSalesGridPdf = onCall({
   memory: "512MiB"
 }, async (request) => {
   const { projectId, doc } = request.data || {};
+
+  // 「價格表」版型：前端算好整張表格模型，後端照畫（functions/salesPriceSheetDocument.js）
+  if (projectId && doc && doc.template === 'priceSheet') {
+    const { buildPriceSheetPdf, validatePriceSheetDoc } = require('./salesPriceSheetDocument');
+    try {
+      validatePriceSheetDoc(doc);
+    } catch (error) {
+      throw new HttpsError("invalid-argument", `價格表資料不正確：${error.message}`);
+    }
+    try {
+      const buffer = await buildPriceSheetPdf(doc);
+      if (buffer.length > 7 * 1024 * 1024) {
+        throw new HttpsError("resource-exhausted", "PDF 檔案過大。");
+      }
+      const today = formatInTimeZone(new Date(), 'Asia/Taipei', 'yyyyMMdd');
+      const label = String(doc.priceLabel || '價格').replace(/[\\/:*?"<>|]/g, '');
+      return {
+        status: 'success',
+        fileName: `${today}-${doc.projectName || ''}-${label}表.pdf`,
+        mimeType: 'application/pdf',
+        base64: buffer.toString('base64')
+      };
+    } catch (error) {
+      if (error instanceof HttpsError) throw error;
+      console.error('[generateSalesGridPdf] 價格表產製失敗:', error);
+      throw new HttpsError("internal", `價格表產製失敗: ${error.message}`);
+    }
+  }
+
   if (!projectId || !doc || !doc.layout || !Array.isArray(doc.pages) || doc.pages.length === 0) {
     throw new HttpsError("invalid-argument", "缺少 projectId、doc.layout 或 doc.pages 參數。");
   }

@@ -209,6 +209,7 @@
                       @patched="onDetailPatched"
                       @removed="onDetailRemoved"
                       @restored="onDetailRestored"
+                      @price-updated="emit('data-updated')"
                     />
                   </v-card>
                 </td>

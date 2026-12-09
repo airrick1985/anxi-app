@@ -2,8 +2,9 @@
   <v-dialog
     :model-value="show"
     @update:model-value="$emit('update:show', $event)"
-    max-width="600px"
+    max-width="640px"
     persistent
+    scrollable
   >
     <v-card>
       <v-card-title class="text-h5 error-title">
@@ -23,6 +24,18 @@
             variant="outlined"
             density="compact"
           ></v-text-field>
+        </div>
+
+        <!-- 補調價：成交期間錯過的調價，退戶完成後一併補上 -->
+        <div v-if="catchUp.preview" class="mb-5">
+          <p class="font-weight-bold mb-2">補調價</p>
+          <PriceCatchUpPanel
+            v-model="catchUp.selection"
+            :unit="catchUp.preview.unit"
+            :spots="catchUp.preview.spots"
+            :steps="catchUp.preview.steps"
+            :no-sale-date="!catchUp.preview.saleStart"
+          />
         </div>
 
         <div v-if="showReasonSelection" class="mt-4">
@@ -77,8 +90,11 @@
 </template>
 
 <script setup>
-import { defineProps, defineEmits, ref, watch, computed } from 'vue';
+import { defineProps, defineEmits, ref, reactive, watch, computed } from 'vue';
+import { scheduledUpdateApi } from '@/api';
+import { useUserStore } from '@/store/user';
 import CancelReasonSelector from './CancelReasonSelector.vue';
+import PriceCatchUpPanel from './priceCatchUp/PriceCatchUpPanel.vue';
 
 const props = defineProps({
   show: { type: Boolean, required: true },
@@ -87,7 +103,10 @@ const props = defineProps({
   confirmText: { type: String, default: '確認退戶' },
   confirmColor: { type: String, default: 'error' },
   loading: { type: Boolean, default: false },
-  showReasonSelection: { type: Boolean, default: true }
+  showReasonSelection: { type: Boolean, default: true },
+  // 有給建案與戶別時，列出成交期間錯過的調價供勾選（沒有銷控權限或讀取失敗就不顯示）
+  projectId: { type: String, default: '' },
+  unitId: { type: String, default: '' }
 });
 
 const emit = defineEmits(['update:show', 'confirm', 'cancel']);
@@ -95,6 +114,21 @@ const emit = defineEmits(['update:show', 'confirm', 'cancel']);
 const selectedReasons = ref([]);
 const selectedDate = ref(getTodayDate());
 const showReasonError = ref(false);
+
+const userStore = useUserStore();
+const catchUp = reactive({ preview: null, selection: { steps: [], expect: {}, count: 0 } });
+let catchUpLoadSeq = 0;
+
+async function loadCatchUp() {
+  const seq = ++catchUpLoadSeq;
+  catchUp.preview = null;
+  catchUp.selection = { steps: [], expect: {}, count: 0 };
+  if (!props.projectId || !props.unitId) return;
+  const res = await scheduledUpdateApi({
+    action: 'catchUpPreview', projectId: props.projectId, userKey: userStore.user?.key || '', unitId: props.unitId,
+  });
+  if (seq === catchUpLoadSeq && res?.status === 'success') catchUp.preview = res;
+}
 
 // 計算是否應該禁用確認按鈕
 const isConfirmDisabled = computed(() => {
@@ -126,7 +160,13 @@ function handleConfirm() {
   }
 
   // 驗證通過，發送確認事件
-  emit('confirm', { reasons: selectedReasons.value, date: selectedDate.value });
+  // catchUp：退戶完成後要補上的調價（沒有勾選任何項目為 null）
+  const picked = catchUp.preview && catchUp.selection.count > 0 ? catchUp.selection : null;
+  emit('confirm', {
+    reasons: selectedReasons.value,
+    date: selectedDate.value,
+    catchUp: picked ? { steps: picked.steps, expect: picked.expect } : null,
+  });
 }
 
 // 重置選項和日期
@@ -135,6 +175,7 @@ watch(() => props.show, (newVal) => {
     selectedReasons.value = [];
     selectedDate.value = getTodayDate();
     showReasonError.value = false;
+    loadCatchUp();
   }
 });
 </script>

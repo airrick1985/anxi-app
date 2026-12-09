@@ -1348,12 +1348,11 @@
       :sales-parameters="salesParameters"
       :view-mode="currentViewMode"
       :price-display-mode="priceDisplayMode"
-      :price-display-label="priceDisplayLabel"
       :project-name="projectName"
       :project-id="projectId"
       :display-type="displayType"
-      :get-total-price="getDisplayTotalPrice"
-      :get-unit-price="calculateUnitPrice"
+      :households="salesHouseholds"
+      :parkings="salesParkings"
     />
 
     <CancelledPurchaseManager
@@ -2249,6 +2248,7 @@
       :parkings="salesParkings"
       :parameters="salesParameters"
       :parse-excel="parseHouseholdExcelFile"
+      @data-updated="handleRefreshData"
     />
 
     <!-- 房車比速覽面板（首次開啟才掛載，之後常駐） -->
