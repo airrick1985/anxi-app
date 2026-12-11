@@ -5655,28 +5655,30 @@ const handleRowClick = (event, { item }) => {
 // =====================================================
 
 // --- Methods ---
-const getDisplayTotalPrice = (itemData) => {
-  const formatPrice = (price) => Math.round(price || 0);
-
-  if (currentViewMode.value !== 'sales') {
-    return formatPrice(itemData.price_list_house_total);
-  }
+// 顯示用總價（未四捨五入）：單價以此計算，與列表單價同口徑
+const getDisplayTotalPriceRaw = (itemData) => {
+  const list = Number(itemData.price_list_house_total) || 0;
+  if (currentViewMode.value !== 'sales') return list;
   switch (priceDisplayMode.value) {
     case 'floor':
-      return formatPrice(itemData.price_floor_house_total || itemData.price_list_house_total);
-    case 'transaction':
+      return Number(itemData.price_floor_house_total) || list;
+    case 'transaction': {
       const canShow = ['小訂', '補足', '簽約'].includes(itemData.salesStatus_backend) && itemData.price_transaction_house;
-      return canShow ? formatPrice(itemData.price_transaction_house) : formatPrice(itemData.price_list_house_total);
+      return canShow ? (Number(itemData.price_transaction_house) || 0) : list;
+    }
     default: // list
-      return formatPrice(itemData.price_list_house_total);
+      return list;
   }
 };
 
+const getDisplayTotalPrice = (itemData) => Math.round(getDisplayTotalPriceRaw(itemData));
+
+// 單價（萬/坪）固定兩位小數
 const calculateUnitPrice = (itemData) => {
-  const totalPriceInWan = parseFloat(getDisplayTotalPrice(itemData));
+  const totalPriceInWan = getDisplayTotalPriceRaw(itemData);
   const area = parseFloat(itemData.area_house_ping);
   if (isNaN(totalPriceInWan) || isNaN(area) || area === 0) return '-';
-  return (totalPriceInWan / area).toFixed(1);
+  return (totalPriceInWan / area).toFixed(2);
 };
 
 // ✅ [新增] 網格「簽約日期」顯示：未簽約（無日期）顯示 '-'

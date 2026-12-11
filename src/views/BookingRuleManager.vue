@@ -2919,489 +2919,12 @@
           </v-form>
           <v-divider class="my-4"></v-divider>
 
-          <!-- 設定方式切換 -->
-          <div class="d-flex align-center flex-wrap ga-3 mb-3">
-            <div class="text-subtitle-1 font-weight-bold d-flex align-center">
-              <v-icon start color="deep-purple">mdi-swap-horizontal</v-icon>
-              設定方式
-            </div>
-            <v-btn-toggle v-model="batchEditMode" mandatory color="primary" density="compact" variant="outlined">
-              <v-btn value="byDate" size="small">
-                <v-icon start size="small">mdi-calendar-edit</v-icon>依日期設定
-              </v-btn>
-              <v-btn value="byMethod" size="small">
-                <v-icon start size="small">mdi-target</v-icon>依方式設定
-              </v-btn>
-            </v-btn-toggle>
-            <span class="text-caption text-grey-darken-1">
-              {{ batchEditMode === 'byDate'
-                ? '先選日期 → 設定時段與方式名額'
-                : '先選方式 → 批次套用到多個日期與時段' }}
-            </span>
+          <div class="text-subtitle-1 font-weight-bold d-flex align-center mb-3">
+            <v-icon start color="deep-purple">mdi-clock-outline</v-icon>
+            時段與名額
           </div>
-
-          <div v-if="!editedBatch.bookingStart || !editedBatch.bookingEnd">
-            <p class="text-center text-grey-darken-1 pa-4">請先設定可預約的起訖日期</p>
-          </div>
-
-          <!-- ═══════════ 模式一：依日期設定（原有介面） ═══════════ -->
-          <v-row v-else-if="batchEditMode === 'byDate'">
-            <!-- 左欄：日曆選擇器 -->
-            <v-col cols="12" md="4">
-              <v-date-picker v-model="selectedDaysForEditing" :min="editedBatch.bookingStart"
-                :max="editedBatch.bookingEnd" show-adjacent-months hide-header color="primary" class="w-100"
-                multiple></v-date-picker>
-            </v-col>
-
-            <!-- 中欄：新增時段 + 時段清單（可點擊） -->
-            <v-col cols="12" md="3">
-              <div v-if="selectedDaysForEditing.length === 0"
-                class="d-flex align-center justify-center h-100 text-grey">
-                <div><v-icon size="48">mdi-calendar-cursor</v-icon>
-                  <p>請從左側日曆選擇一天或多天來設定</p>
-                </div>
-              </div>
-              <div v-else>
-                <div class="mb-4">
-                  <!-- 單一日期顯示 -->
-                  <h3 v-if="selectedDaysForEditing.length === 1" class="text-h6 mb-2 d-flex align-center ga-2">
-                    <v-icon color="primary">mdi-calendar-check-outline</v-icon>
-                    {{ formatDateWithWeekday(selectedDaysForEditing[0]) }}
-                    <v-chip size="small"
-                      :color="isDayConfigured(selectedDaysForEditing[0]) ? 'green' : 'grey'" variant="tonal">
-                      {{ isDayConfigured(selectedDaysForEditing[0]) ? '已設定' : '未設定' }}
-                    </v-chip>
-                  </h3>
-                  <!-- 多個日期顯示 -->
-                  <div v-else>
-                    <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center ga-1">
-                      <v-icon color="primary" size="small">mdi-calendar-multiple-check</v-icon>
-                      正在設定 {{ selectedDaysForEditing.length }} 個日期
-                    </div>
-                    <div class="d-flex flex-wrap ga-2 pa-2 bg-primary-lighten-5 rounded">
-                      <v-chip
-                        v-for="(date, idx) in formatMultipleDatesAsChips(selectedDaysForEditing)"
-                        :key="idx"
-                        color="primary"
-                        text-color="white"
-                        size="small"
-                        label>
-                        {{ date }}
-                      </v-chip>
-                    </div>
-                  </div>
-                </div>
-                <!-- 快速新增時段面板 -->
-                <v-sheet border rounded class="pa-3 mb-3 bg-grey-lighten-5">
-                  <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center">
-                    <v-icon start size="small" color="primary">mdi-plus-circle-outline</v-icon>
-                    新增時段
-                  </div>
-                  <div class="d-flex flex-column ga-2 mb-2">
-                    <v-combobox v-model="pendingNewSlots" :items="timeSlotPresets" :rules="[timeArrayRule]"
-                      label="選擇或輸入任意時段" chips clearable multiple closable-chips hint="輸入後按 Enter 新增"
-                      persistent-hint density="compact"></v-combobox>
-                    <v-text-field v-model="pendingNewCapacity" type="number" label="預設名額" min="1"
-                      variant="outlined" density="compact" hide-details placeholder="名額"
-                      class="bg-white"></v-text-field>
-                  </div>
-                  <div class="mb-2">
-                    <div class="text-caption text-grey-darken-1 mb-1">可預約方式：</div>
-                    <div class="d-flex flex-wrap align-center">
-                      <v-checkbox v-for="method in availableBatchMethods" :key="method"
-                        v-model="pendingNewMethods" :value="method" :label="method"
-                        density="compact" hide-details size="small"></v-checkbox>
-                      <span v-if="availableBatchMethods.length === 0" class="text-caption text-grey">（請先儲存批次預約項目）</span>
-                    </div>
-                  </div>
-                  <v-btn color="primary" variant="tonal" size="small" prepend-icon="mdi-plus" block
-                    :disabled="!pendingNewSlots.length" @click="applyPendingSlots">新增</v-btn>
-                </v-sheet>
-                <v-divider class="my-3"></v-divider>
-                <!-- 時段清單（緊湊，可點擊） -->
-                <p class="text-subtitle-1 mb-2">已設定時段</p>
-                <div style="max-height: 500px; overflow-y: auto;">
-                  <div v-if="sortedCurrentDaySlots.length === 0" class="text-center text-grey pa-4 text-body-2">
-                    尚無時段
-                  </div>
-                  <v-list v-else density="compact" nav class="pa-0">
-                    <v-list-item
-                      v-for="slot in sortedCurrentDaySlots"
-                      :key="slot"
-                      :value="slot"
-                      :active="selectedSlotForDetail === slot"
-                      active-color="primary"
-                      @click="selectedSlotForDetail = slot"
-                      rounded="lg"
-                      class="mb-1"
-                    >
-                      <template v-slot:prepend>
-                        <v-icon size="small">mdi-clock-outline</v-icon>
-                      </template>
-                      <v-list-item-title class="font-weight-bold">{{ slot }}</v-list-item-title>
-                      <v-list-item-subtitle>名額 {{ getCapacityForSlot(slot) }}</v-list-item-subtitle>
-                      <template v-slot:append>
-                        <v-btn icon="mdi-delete-outline" size="x-small" color="error" variant="text"
-                          density="compact" @click.stop="removeSlot(slot)"></v-btn>
-                      </template>
-                    </v-list-item>
-                  </v-list>
-                </div>
-              </div>
-            </v-col>
-
-            <!-- 右欄：詳細設定側面板（點擊時段後顯示） -->
-            <v-col cols="12" md="5">
-              <v-scroll-x-transition>
-                <div v-if="selectedSlotForDetail !== null">
-                  <!-- 正在編輯標題 -->
-                  <div class="text-subtitle-1 font-weight-bold mb-4 d-flex align-center pa-3 bg-primary-lighten-5 rounded-lg">
-                    <v-icon start color="primary">mdi-pencil-outline</v-icon>
-                    正在設定：{{ selectedSlotForDetail }}
-                    <v-spacer></v-spacer>
-                    <v-btn icon="mdi-close" size="small" variant="text" @click="selectedSlotForDetail = null"></v-btn>
-                  </div>
-
-                  <!-- 時段總名額設定 -->
-                  <div class="mb-4">
-                    <div class="text-caption font-weight-bold text-primary mb-2">時段總名額</div>
-                    <v-text-field
-                      :model-value="getCapacityForSlot(selectedSlotForDetail)"
-                      @update:model-value="setCapacityForSlot(selectedSlotForDetail, $event)"
-                      type="number" min="1" label="名額" class="bg-white"
-                      variant="outlined" density="compact" hide-details placeholder="1">
-                    </v-text-field>
-                    <div class="text-caption text-grey mt-1">（所有預約方式共用此名額）</div>
-                  </div>
-
-                  <!-- 可預約方式 -->
-                  <div class="mb-4">
-                    <div class="text-caption font-weight-bold text-primary mb-2">可預約方式</div>
-                    <div class="d-flex flex-wrap align-center ga-2">
-                      <v-checkbox :model-value="getSelectAllState(selectedSlotForDetail).checked"
-                        :indeterminate="getSelectAllState(selectedSlotForDetail).indeterminate" label="全選" density="compact"
-                        hide-details class="font-weight-bold"
-                        @update:model-value="handleSelectAll($event, selectedSlotForDetail)"></v-checkbox>
-                      <v-divider vertical class="mx-2" style="height: 24px;"></v-divider>
-                      <template v-if="availableBatchMethods.length > 0">
-                        <v-checkbox v-for="method in availableBatchMethods" :key="method"
-                          :model-value="isMethodSelectedForSlot(selectedSlotForDetail, method)"
-                          @update:model-value="updateMethodsForSlot(selectedSlotForDetail, method, $event)" :label="method"
-                          density="compact" hide-details></v-checkbox>
-                      </template>
-                    </div>
-                  </div>
-
-                  <!-- 各方式獨立名額設定 -->
-                  <div v-if="availableBatchMethods.length > 0 && getSelectedMethodsForSlot(selectedSlotForDetail).length > 0" class="mt-4 pt-3 border-t-sm">
-                    <div class="d-flex align-center flex-wrap ga-2 mb-3">
-                      <div class="text-caption text-secondary font-weight-bold">各方式獨立名額</div>
-                      <v-spacer></v-spacer>
-                      <v-chip v-if="getMaxCapacityForSlot(selectedSlotForDetail) !== ''"
-                        :color="isSlotOverMaxCapacity(selectedSlotForDetail) ? 'error' : 'success'"
-                        variant="tonal" size="small" label>
-                        <v-icon v-if="isSlotOverMaxCapacity(selectedSlotForDetail)" start size="small">mdi-alert</v-icon>
-                        <v-icon v-else start size="small">mdi-account-group</v-icon>
-                        {{ getAssignedCapacityForSlot(selectedSlotForDetail) }} / {{ getMaxCapacityForSlot(selectedSlotForDetail) }}
-                      </v-chip>
-                    </div>
-                    <!-- 超出警告 -->
-                    <v-alert v-if="isSlotOverMaxCapacity(selectedSlotForDetail)" type="error" variant="tonal" density="compact" class="mb-3">
-                      各方式名額合計已超出時段總名額上限，請調整。
-                    </v-alert>
-                    <!-- 名額語義說明 -->
-                    <div class="text-caption text-grey mb-2">
-                      勾選「不限」或留空 = 不限（共用時段總名額）；輸入 0 = 不開放此選項
-                    </div>
-                    <!-- 清單式佈局 -->
-                    <div>
-                      <template v-for="method in getSelectedMethodsForSlot(selectedSlotForDetail)" :key="method">
-                        <!-- 無子選項方式 -->
-                        <div v-if="!batchMethodSubOptionsMap[method] || batchMethodSubOptionsMap[method].length === 0" class="mb-3">
-                          <div class="d-flex align-center pa-2 bg-grey-lighten-4 rounded" style="gap: 8px;">
-                            <v-icon size="small" color="primary" style="flex: 0 0 auto;">mdi-circle-small</v-icon>
-                            <span class="text-subtitle-2 font-weight-bold" style="flex: 0 0 auto;">{{ method }}</span>
-                            <v-text-field
-                              :model-value="getMethodLimitForSlot(selectedSlotForDetail, method)"
-                              @update:model-value="setMethodLimitForSlot(selectedSlotForDetail, method, $event)"
-                              :disabled="getMethodLimitForSlot(selectedSlotForDetail, method) === ''"
-                              type="number" min="0" class="bg-white"
-                              variant="outlined" density="compact" hide-details placeholder="不限"
-                              style="width: 100px; flex: 0 0 auto;">
-                            </v-text-field>
-                            <v-checkbox
-                              :model-value="getMethodLimitForSlot(selectedSlotForDetail, method) === ''"
-                              @update:model-value="(v) => setMethodLimitForSlot(selectedSlotForDetail, method, v ? '' : '1')"
-                              label="不限" density="compact" hide-details
-                              style="flex: 0 0 auto;"></v-checkbox>
-                          </div>
-                        </div>
-
-                        <!-- 有子選項方式 -->
-                        <div v-else class="mb-3">
-                          <!-- 方式標題 -->
-                          <div class="pa-2 bg-primary-lighten-5 rounded-t font-weight-bold d-flex align-center ga-1">
-                            <v-icon size="small" color="primary">mdi-folder-outline</v-icon>
-                            {{ method }}
-                          </div>
-                          <!-- 子選項清單 -->
-                          <div class="border-s-md" style="border-color: rgb(var(--v-theme-primary)); padding-left: 16px; padding-top: 12px; padding-bottom: 12px;">
-                            <div v-for="(subOpt, index) in batchMethodSubOptionsMap[method]" :key="subOpt" class="d-flex align-center mb-2" style="gap: 8px;">
-                              <v-icon size="x-small" color="grey" style="flex: 0 0 auto;">mdi-circle-small</v-icon>
-                              <span class="text-body-2 text-grey-darken-1" style="flex: 0 0 auto;">{{ subOpt }}</span>
-                              <v-text-field
-                                :model-value="getSubOptionCapacityForSlot(selectedSlotForDetail, subOpt)"
-                                @update:model-value="setSubOptionCapacityForSlot(selectedSlotForDetail, subOpt, $event)"
-                                :disabled="getSubOptionCapacityForSlot(selectedSlotForDetail, subOpt) === ''"
-                                type="number" min="0" class="bg-white"
-                                variant="outlined" density="compact" hide-details placeholder="不限"
-                                style="width: 100px; flex: 0 0 auto;">
-                              </v-text-field>
-                              <v-checkbox
-                                :model-value="getSubOptionCapacityForSlot(selectedSlotForDetail, subOpt) === ''"
-                                @update:model-value="(v) => setSubOptionCapacityForSlot(selectedSlotForDetail, subOpt, v ? '' : '1')"
-                                label="不限" density="compact" hide-details
-                                style="flex: 0 0 auto;"></v-checkbox>
-                            </div>
-                          </div>
-                        </div>
-                      </template>
-                    </div>
-                  </div>
-                </div>
-                <div v-else class="d-flex align-center justify-center h-100 text-grey" style="min-height: 300px;">
-                  <div class="text-center">
-                    <v-icon size="48" class="mb-2">mdi-square-edit-outline</v-icon>
-                    <p>請從左側清單選擇時段來編輯設定</p>
-                  </div>
-                </div>
-              </v-scroll-x-transition>
-            </v-col>
-          </v-row>
-
-          <!-- ═══════════ 模式二：依方式設定 ═══════════ -->
-          <v-row v-else-if="batchEditMode === 'byMethod'">
-            <!-- 左欄：方式 / 子項目選擇器（複選） -->
-            <v-col cols="12" md="3">
-              <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center">
-                <v-icon start size="small" color="deep-purple">mdi-target</v-icon>
-                選擇方式 / 子項目
-                <v-chip size="x-small" color="deep-purple" variant="tonal" class="ml-2">
-                  已選 {{ methodModeTargetKeys.length }}
-                </v-chip>
-              </div>
-              <div v-if="methodModeTargets.length === 0" class="text-caption text-grey pa-3 text-center">
-                （請先儲存批次預約項目）
-              </div>
-              <template v-else>
-                <div class="d-flex align-center ga-1 mb-1">
-                  <v-btn size="x-small" variant="text" color="deep-purple"
-                    prepend-icon="mdi-checkbox-multiple-marked-outline" @click="methodModeSelectAll">全選</v-btn>
-                  <v-btn size="x-small" variant="text" color="grey"
-                    prepend-icon="mdi-checkbox-multiple-blank-outline" @click="methodModeClearSelection">清空</v-btn>
-                </div>
-                <v-sheet border rounded class="pa-2" style="max-height: 520px; overflow-y: auto;">
-                  <template v-for="method in availableBatchMethods" :key="method">
-                    <!-- 方式無子項目：直接列出 -->
-                    <template v-if="!batchMethodSubOptionsMap[method] || batchMethodSubOptionsMap[method].length === 0">
-                      <v-checkbox v-model="methodModeTargetKeys" :value="`m:${method}`"
-                        density="compact" hide-details class="mt-0">
-                        <template v-slot:label>
-                          <div class="d-flex align-center ga-1">
-                            <v-icon size="small" color="primary">mdi-circle-small</v-icon>
-                            <span class="font-weight-bold">{{ method }}</span>
-                          </div>
-                        </template>
-                      </v-checkbox>
-                    </template>
-                    <!-- 方式有子項目：列出所有子項目（複選子項目；父方式不直接選） -->
-                    <template v-else>
-                      <div class="text-caption text-grey-darken-1 mt-2 mb-1 d-flex align-center ga-1">
-                        <v-icon size="small" color="primary">mdi-folder-outline</v-icon>
-                        {{ method }}
-                      </div>
-                      <div class="pl-4">
-                        <v-checkbox v-for="subOpt in batchMethodSubOptionsMap[method]" :key="subOpt"
-                          v-model="methodModeTargetKeys" :value="`s:${method}:${subOpt}`"
-                          density="compact" hide-details class="mt-0">
-                          <template v-slot:label>
-                            <div class="d-flex align-center ga-1">
-                              <v-icon size="x-small" color="grey">mdi-circle-small</v-icon>
-                              <span class="text-body-2">{{ subOpt }}</span>
-                            </div>
-                          </template>
-                        </v-checkbox>
-                      </div>
-                    </template>
-                  </template>
-                </v-sheet>
-              </template>
-            </v-col>
-
-            <!-- 中欄：批次輸入 -->
-            <v-col cols="12" md="4">
-              <div v-if="!methodModeSelectedTargets.length" class="d-flex align-center justify-center h-100 text-grey" style="min-height: 300px;">
-                <div class="text-center">
-                  <v-icon size="48">mdi-target</v-icon>
-                  <p>請從左側選擇至少一個方式或子項目</p>
-                </div>
-              </div>
-              <div v-else>
-                <!-- 目前選中顯示（可多項） -->
-                <div class="mb-3 pa-3 bg-deep-purple-lighten-5 rounded">
-                  <div class="text-subtitle-2 font-weight-bold d-flex align-center ga-1 mb-2">
-                    <v-icon start color="deep-purple">mdi-pencil-outline</v-icon>
-                    <span>已選 {{ methodModeSelectedTargets.length }} 項，將同步套用相同名額</span>
-                  </div>
-                  <div class="d-flex flex-wrap ga-1">
-                    <v-chip v-for="t in methodModeSelectedTargets" :key="t.key"
-                      color="deep-purple" variant="tonal" size="small" label closable
-                      @click:close="toggleMethodModeTarget(t.key)">
-                      <template v-if="t.type === 'subOption'">
-                        <span class="text-caption">{{ t.parent }}</span>
-                        <v-icon size="x-small" class="mx-1">mdi-chevron-right</v-icon>
-                        <span class="font-weight-bold">{{ t.subOption }}</span>
-                      </template>
-                      <template v-else>
-                        <span class="font-weight-bold">{{ t.method }}</span>
-                      </template>
-                    </v-chip>
-                  </div>
-                </div>
-
-                <!-- 日期多選 -->
-                <div class="text-caption font-weight-bold text-primary mb-1">1️⃣ 選擇日期（可多選）</div>
-                <v-date-picker v-model="methodModeDates" :min="editedBatch.bookingStart"
-                  :max="editedBatch.bookingEnd" show-adjacent-months hide-header color="deep-purple"
-                  class="w-100 mb-2" multiple></v-date-picker>
-                <div v-if="methodModeDates.length > 0" class="d-flex flex-wrap ga-1 mb-3 pa-2 bg-deep-purple-lighten-5 rounded">
-                  <v-chip v-for="(d, idx) in formatMultipleDatesAsChips(methodModeDates)" :key="idx"
-                    color="deep-purple" size="x-small" label>{{ d }}</v-chip>
-                </div>
-
-                <!-- 時段輸入 -->
-                <div class="text-caption font-weight-bold text-primary mb-1">2️⃣ 選擇或輸入任意時段（可多個）</div>
-                <v-combobox v-model="methodModeSlots" :items="timeSlotPresets" :rules="[timeArrayRule]"
-                  label="時段" chips clearable multiple closable-chips hint="輸入後按 Enter 新增"
-                  persistent-hint density="compact" class="mb-2"></v-combobox>
-
-                <!-- 名額輸入 -->
-                <div class="text-caption font-weight-bold text-primary mb-1">3️⃣ 設定名額</div>
-                <v-row dense>
-                  <v-col cols="12" sm="6">
-                    <v-text-field v-model="methodModeCapacity" type="number" min="1"
-                      :label="methodModeUnlimited ? '每時段該方式名額（無限制）' : '每時段該方式名額（必填）'"
-                      variant="outlined" density="compact" hide-details
-                      :placeholder="methodModeUnlimited ? '共用時段總名額' : '請輸入 1 以上'"
-                      :disabled="methodModeUnlimited"></v-text-field>
-                  </v-col>
-                  <v-col cols="12" sm="6">
-                    <v-text-field v-model="methodModeSlotTotalCapacity" type="number" min="0"
-                      label="時段總名額（選填，僅新建時段生效）" variant="outlined" density="compact"
-                      hide-details placeholder="留空採用方式名額"></v-text-field>
-                  </v-col>
-                </v-row>
-                <v-checkbox v-model="methodModeUnlimited" density="compact" hide-details class="mt-1">
-                  <template v-slot:label>
-                    <div class="text-caption">
-                      
-                      設為<strong class="text-warning">「無限制」</strong>（共用時段總名額，不設獨立上限）
-                    </div>
-                  </template>
-                </v-checkbox>
-                <v-alert type="info" variant="tonal" density="compact" class="mt-2 mb-3">
-                  <div class="text-caption">
-                    套用時：<br>
-                    • 一般名額：必填且需 &gt; 0；無限制則不寫入獨立上限，客戶預約時共用該時段總名額<br>
-                    • 日期+時段已存在 → 合併該方式名額，<strong>不覆蓋</strong>原有時段總名額<br>
-                    • 日期+時段不存在 → 以上方「時段總名額」建立新時段（未填則取方式名額或預設 1）
-                  </div>
-                </v-alert>
-
-                <v-btn color="deep-purple" variant="flat" prepend-icon="mdi-check" block @click="applyByMethod"
-                  :disabled="!methodModeSelectedTargets.length || !methodModeDates.length || !methodModeSlots.length || (!methodModeUnlimited && !(Number(methodModeCapacity) > 0))">
-                  套用至所選日期 × 時段（{{ methodModeSelectedTargets.length }} 項）
-                </v-btn>
-              </div>
-            </v-col>
-
-            <!-- 右欄：覆蓋範圍預覽（合併所選項目） -->
-            <v-col cols="12" md="5">
-              <div v-if="!methodModeSelectedTargets.length" class="d-flex align-center justify-center h-100 text-grey" style="min-height: 300px;">
-                <div class="text-center">
-                  <v-icon size="48">mdi-view-list-outline</v-icon>
-                  <p>選擇方式後，此處顯示您的設定</p>
-                </div>
-              </div>
-              <div v-else>
-                <div class="text-subtitle-2 font-weight-bold mb-2 d-flex align-center">
-                  <v-icon start size="small" color="deep-purple">mdi-view-list-outline</v-icon>
-                  目前設定
-                  <v-chip size="x-small" color="deep-purple" variant="tonal" class="ml-2">
-                    {{ methodModeCoverage.length }} 筆
-                  </v-chip>
-                  <v-spacer></v-spacer>
-                  <v-btn v-if="methodModeCoverage.length > 0" size="x-small" color="error" variant="tonal"
-                    prepend-icon="mdi-delete-sweep-outline" @click="clearAllMethodCoverage"
-                    title="將目前清單中所有方式/子項目從對應時段移除">
-                    全部刪除
-                  </v-btn>
-                </div>
-                <div v-if="methodModeCoverage.length === 0" class="text-center text-grey pa-4 text-body-2">
-                  所選項目尚未設定任何時段名額
-                </div>
-                <v-sheet v-else border rounded>
-                  <v-list density="compact" class="pa-0">
-                    <template v-for="(row, idx) in methodModeCoverage" :key="`${row.target.key}|${row.dateKey}|${row.slot}`">
-                      <v-list-item>
-                        <template v-slot:prepend>
-                          <v-icon size="small" color="deep-purple">mdi-calendar-clock</v-icon>
-                        </template>
-                        <v-list-item-title class="font-weight-bold text-body-2 d-flex align-center flex-wrap ga-1">
-                          <v-chip size="x-small" color="deep-purple" variant="outlined" label class="me-1">
-                            <template v-if="row.target.type === 'subOption'">
-                              {{ row.target.parent }} / {{ row.target.subOption }}
-                            </template>
-                            <template v-else>{{ row.target.method }}</template>
-                          </v-chip>
-                          <span :class="{ 'weekend-highlight': isWeekend(row.dateKey) }">
-                            {{ formatDateWithWeekday(row.dateKey) }}
-                          </span>
-                          <span class="text-grey-darken-1 mx-1">·</span>
-                          <span>{{ row.slot }}</span>
-                          <v-chip v-if="!row.parentEnabled" size="x-small" color="orange-darken-2" variant="tonal" label
-                            title="此 slot 尚未勾選父方式，子項目設定目前不會生效">
-                            <v-icon start size="x-small">mdi-alert-outline</v-icon>
-                            父方式未啟用
-                          </v-chip>
-                        </v-list-item-title>
-                        <v-list-item-subtitle class="text-caption">
-                          <span>{{ row.target.label }}每時段名額：</span>
-                          <strong v-if="row.unlimited" class="text-warning">無限制</strong>
-                          <strong v-else>{{ row.capacity }}</strong>
-                          <span class="mx-1">|</span>
-                          <span>時段總名額：{{ row.slotCapacity }}</span>
-                        </v-list-item-subtitle>
-                        <div v-if="row.target.type === 'subOption'" class="mt-1 mb-1">
-                          <v-chip size="small" color="deep-purple" variant="tonal" label
-                            title="本批次設定的跨日期總上限；共用範圍內其他批次的限制仍同時適用。">
-                            跨日期總上限：{{ row.totalCapacity === '' ? '不限' : `${row.totalCapacity} 名` }}
-                            <span v-if="row.totalCapacity === 0" class="ml-1">（不開放）</span>
-                          </v-chip>
-                        </div>
-                        <template v-slot:append>
-                          <v-btn icon="mdi-close-circle-outline" size="x-small" color="error" variant="text"
-                            density="compact" @click="removeMethodFromSlotCoverage(row.dateKey, row.slot, row.target)"
-                            title="從此時段移除"></v-btn>
-                        </template>
-                      </v-list-item>
-                      <v-divider v-if="idx < methodModeCoverage.length - 1"></v-divider>
-                    </template>
-                  </v-list>
-                </v-sheet>
-              </div>
-            </v-col>
-          </v-row>
+          <BatchQuotaTable ref="quotaTableRef" v-model="editedBatch.dailyRules" :methods="quotaTableMethods"
+            :start="editedBatch.bookingStart || ''" :end="editedBatch.bookingEnd || ''" :reset-key="quotaTableKey" />
         </v-card-text>
         <v-card-actions>
           <v-spacer></v-spacer>
@@ -3480,33 +3003,27 @@
 
             <v-divider class="my-3"></v-divider>
 
-            <!-- Section 4: 日曆與時段設定 -->
+            <!-- Section 4: 時段與名額 -->
             <v-list-subheader class="text-subtitle-2 font-weight-bold mt-4 mb-2">
-              <v-icon start size="small" color="primary">mdi-calendar-plus</v-icon>
-              日曆與時段設定
+              <v-icon start size="small" color="primary">mdi-clock-outline</v-icon>
+              時段與名額
             </v-list-subheader>
             <v-list-item density="comfortable">
               <div class="text-body-2">
-                <div class="font-weight-bold mb-1">📅 日期選擇</div>
-                <div class="text-grey-darken-1">點選一天或多天。多選時，後續新增的時段會同時套用到所有選中的日期。</div>
+                <div class="font-weight-bold mb-1">日期</div>
+                <div class="text-grey-darken-1">一組日期共用一張時段表。點日期標籤勾選要套用的日子；某幾天不一樣，按「另一組日期」另外設定。</div>
               </div>
             </v-list-item>
             <v-list-item density="comfortable">
               <div class="text-body-2">
-                <div class="font-weight-bold mb-1">⏰ 新增時段</div>
-                <div class="text-grey-darken-1">輸入時段（如 09:00、14:00），選擇可預約方式，點「新增至已選日期」。時段支持多筆（例如：09:00、10:00、14:00）。</div>
+                <div class="font-weight-bold mb-1">時段名額</div>
+                <div class="text-grey-darken-1">這個時段總共可以約幾組。所有方式都設了限額時，自動顯示合計。</div>
               </div>
             </v-list-item>
             <v-list-item density="comfortable">
               <div class="text-body-2">
-                <div class="font-weight-bold mb-1">🎯 各方式獨立名額</div>
-                <div class="text-grey-darken-1">為每個預約方式設定名額上限，並可設定「時段總名額上限」。有填名額的方式為獨立計算，名額空白或0的方式共用剩餘名額。各方式合計不能超過時段總名額上限。</div>
-              </div>
-            </v-list-item>
-            <v-list-item density="comfortable">
-              <div class="text-body-2">
-                <div class="font-weight-bold mb-1">📊 總計名額</div>
-                <div class="text-grey-darken-1">自動加總所有方式 / 子選項的名額，無法手動編輯。後端配額檢查會以此為準。</div>
+                <div class="font-weight-bold mb-1">方式</div>
+                <div class="text-grey-darken-1">不限＝和其他方式一起用時段名額；限額＝這個方式最多幾組；不開放＝這個時段不提供。</div>
               </div>
             </v-list-item>
 
@@ -3519,8 +3036,7 @@
             </v-list-subheader>
             <v-list-item density="comfortable">
               <div class="text-body-2">
-                <div class="font-weight-bold mb-1">點「儲存」完成設定</div>
-                <div class="text-grey-darken-1">所有已選日期的時段設定會一次寫入。修改後可隨時重新編輯。</div>
+                <div class="text-grey-darken-1">表上所有日期一次儲存。和其他批次共用同一份設定的日期，改了只影響本批次。</div>
               </div>
             </v-list-item>
           </v-list>
@@ -3560,122 +3076,6 @@
         <v-card-actions class="bg-grey-lighten-5">
           <v-spacer></v-spacer>
           <v-btn variant="text" @click="noMethodDialog.show = false">稍後再說</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
-    <v-dialog v-model="isConflictDialogVisible" max-width="800px" persistent>
-      <v-card>
-        <v-card-title class="text-h6 d-flex align-center primary-bg">
-          <v-icon start>mdi-source-fork</v-icon>
-          日期規則設定
-        </v-card-title>
-        <v-card-text style="max-height: 70vh; overflow-y: auto;">
-          <div v-if="conflictData.conflictingDates.length > 0">
-            <h3 class="text-subtitle-1 font-weight-bold mb-2 text-error d-flex align-center">
-              <v-icon start>mdi-alert-circle-outline</v-icon>
-              已有設定的日期
-            </h3>
-            <p class="text-body-2 mb-4">
-              以下 {{ conflictData.conflictingDates.length }} 天已有設定日期，請選擇
-              <strong>沿用</strong>、<strong>獨立</strong>或<strong>覆蓋</strong> ：
-            </p>
-            <v-sheet border rounded class="pa-4">
-              <div v-for="(dateInfo, index) in conflictData.conflictingDates" :key="dateInfo.date">
-                <p class="font-weight-bold">
-                  <span :class="{ 'weekend-highlight': isWeekend(dateInfo.date) }">
-                    {{ formatDateWithWeekday(dateInfo.date) }}
-                  </span>
-                </p>
-
-                <p class="text-caption text-grey-darken-1 mb-2">
-                  <span class="font-weight-bold">舊有時段名額：</span>
-                  <v-chip v-for="(slotData, time) in dateInfo.existingRule.rule" :key="time" size="x-small" label
-                    class="mr-1">
-                    {{ extractBookingType(dateInfo.existingRule.sharedBy) }} {{ time }} ({{ slotData.capacity }}名)
-                  </v-chip>
-                </p>
-
-                <p class="text-caption text-error mb-3">
-                  <span class="font-weight-bold">本次時段名額：</span>
-                  <span
-                    v-if="!editedBatch.dailyRules[dateInfo.date] || Object.keys(editedBatch.dailyRules[dateInfo.date].slots).length === 0"
-                    class="font-italic">
-                    (清除所有時段)
-                  </span>
-                  <template v-else>
-                    <v-chip v-for="(slotData, time) in editedBatch.dailyRules[dateInfo.date].slots" :key="time"
-                      size="x-small" label class="mr-1" variant="tonal" color="error">
-                      {{ editedBatch.bookingType === '其他' ? customBookingType : editedBatch.bookingType }} {{ time }}
-                      ({{ slotData.capacity }}名)
-                    </v-chip>
-                  </template>
-                </p>
-
-                <v-radio-group v-model="dateResolutions[dateInfo.date].mode">
-                  <v-radio value="link" class="mb-4">
-                    <template v-slot:label>
-                      <div>
-                        <div class="font-weight-bold">沿用</div>
-                        <div class="text-caption">本批次沿用其他舊有批次的時段名額。</div>
-                      </div>
-                    </template>
-                  </v-radio>
-
-
-                  <v-radio value="create_independent" class="mb-4">
-                    <template v-slot:label>
-                      <div>
-                        <div class="font-weight-bold">獨立 (不影響其他預約)</div>
-                        <div class="text-caption">不覆蓋原本也不沿用共用名額。<br />此預約項目的名額獨立存在，與其他預約項目互不影響。</div>
-                      </div>
-                    </template>
-                  </v-radio>
-
-                  <v-radio value="update_shared" class="text-error ">
-                    <template v-slot:label>
-                      <div>
-                        <div class="font-weight-bold">覆蓋</div>
-                        <div class="text-caption">本批次覆蓋其他舊有批次的時段名額。</div>
-                      </div>
-                    </template>
-                  </v-radio>
-                </v-radio-group>
-
-                <v-divider v-if="index < conflictData.conflictingDates.length - 1" class="my-4"></v-divider>
-              </div>
-            </v-sheet>
-          </div>
-          <div v-if="conflictData.nonConflictingDates.length > 0" class="mt-6">
-            <h3 class="text-subtitle-1 font-weight-bold mb-2">尚無設定的日期</h3>
-            <p class="text-body-2">
-              以下 {{ conflictData.nonConflictingDates.length }} 天將直接套用您本次設定的規則：
-            </p>
-
-            <div class="mb-3">
-              <v-chip v-for="date in conflictData.nonConflictingDates" :key="date" label class="mr-2 mb-2">
-                {{ formatDateWithWeekday(date) }}
-              </v-chip>
-            </div>
-
-            <div v-if="conflictData.nonConflictingDates.length > 0">
-              <p class="text-caption text-primary">
-                <span class="font-weight-bold">本次時段名額：</span>
-                <template v-if="editedBatch.dailyRules[conflictData.nonConflictingDates[0]]">
-                  <v-chip v-for="(slotData, time) in editedBatch.dailyRules[conflictData.nonConflictingDates[0]].slots"
-                    :key="time" size="x-small" label class="mr-1" variant="tonal" color="primary">
-                    {{ editedBatch.bookingType === '其他' ? customBookingType : editedBatch.bookingType }} {{ time }} ({{
-                      slotData.capacity }}名)
-                  </v-chip>
-                </template>
-              </p>
-            </div>
-          </div>
-        </v-card-text>
-        <v-card-actions class="bg-grey-lighten-5 pa-3">
-          <v-spacer></v-spacer>
-          <v-btn color="grey-darken-1" variant="text" @click="isConflictDialogVisible = false">取消</v-btn>
-          <v-btn color="success" variant="flat" :loading="isSaving" @click="executeSave">確認並儲存</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -3770,6 +3170,8 @@ import QrCodeGenerator from '@/components/QrCodeGenerator.vue'; // QR Code 產�
 import BookingGuideButton from '@/components/BookingGuideButton.vue';
 import BookingQuotaTestDialog from '@/components/BookingQuotaTestDialog.vue';
 import BatchQuotaAlertDialog from '@/components/BatchQuotaAlertDialog.vue';
+import BatchQuotaTable from '@/components/booking/BatchQuotaTable.vue';
+import { planSave } from '@/utils/batchQuotaTable';
 import { batchIssues, checkBatchQuota, countAssignedUnits } from '@/utils/batchQuotaHealth';
 import InspProjectSettings from '@/views/admin/InspProjectSettings.vue';
 import inspCategoriesItems from '@/views/admin/inspCategoriesItems.vue';
@@ -4319,11 +3721,7 @@ let editedBatchSavedRules = {}; // 開啟編輯視窗時讀到的規則
 function editedBatchQuotaIssues() {
   const bookingType = currentBatchTypeRaw.value;
   if (!bookingType) return [];
-  const rules = { ...editedBatchSavedRules };
-  selectedDaysForEditing.value.forEach(day => {
-    const dateKey = formatDate(day);
-    if (editedBatch.value.dailyRules[dateKey]) rules[dateKey] = editedBatch.value.dailyRules[dateKey];
-  });
+  const rules = { ...(editedBatch.value.dailyRules || {}) };
   const batch = { ...editedBatch.value, bookingType, projectId: projectId.value };
   const batches = [...bookingBatches.value.filter(b => b.id !== batch.id), batch];
   return computeBatchIssues(batch, rules, { batches, checkUnits: false });
@@ -4671,22 +4069,6 @@ const removeCapacityGroup = (index) => {
   }
 };
 
-// [New] Computed: Available methods for the selected batch booking type
-const availableBatchMethods = computed(() => {
-  const selectedType = editedBatch.value.bookingType;
-  if (!selectedType || selectedType === '其他') return [];
-
-  if (projectSettings.value.bookingMenu && projectSettings.value.bookingMenu.length > 0) {
-    const item = projectSettings.value.bookingMenu.find(i => i.title === selectedType && !i.deleted);
-    if (item && item.methods) {
-      return item.methods.filter(m => !m.deleted).map(m => m.title);
-    }
-  }
-
-  // Fallback
-  return projectSettings.value.bookingMethodOptions || [];
-});
-
 // 計算各方式是否有子選項（用於 UI 判斷是否顯示方式名額輸入）
 const batchMethodSubOptionsMap = computed(() => {
   const selectedType = editedBatch.value.bookingType;
@@ -4901,7 +4283,6 @@ const searchQuery = ref('');
 // Dialog states
 const isDeleteDialogVisible = ref(false);
 const isPreviewDialogVisible = ref(false);
-const isConflictDialogVisible = ref(false);
 
 // 診斷工具状態
 const isDiagnosticsLoading = ref(false);
@@ -5832,9 +5213,21 @@ const saveMethod = async () => {
   const parentItem = projectSettings.value.bookingMenu[realParentIndex];
   if (!parentItem.methods) parentItem.methods = [];
 
-  // 收集本次「新增」的 method / subOption，用於同步至所有 batch 標記為「未開放」
+  // 收集本次「新增」的子選項，用於同步至所有 batch 標記為「未開放」
+  // 新增的方式不用標記：時段沒勾的方式本來就約不到，補 0 反而會關掉其他項目的同名方式
   const added = { methods: [], subOptions: [] };
   const newSubOptions = Array.isArray(editedMethodSubOptions.value) ? editedMethodSubOptions.value : [];
+  // 子選項名額以名稱為鍵：其他方式已在使用的同名子選項不能標記，否則會一起被關掉
+  const editedMethodRef = editedMethodIndex.value === -1 ? null
+    : parentItem.methods[getRealMethodIndex(realParentIndex, editedMethodIndex.value)] || null;
+  const subOptionsInUse = new Set();
+  for (const item of projectSettings.value.bookingMenu || []) {
+    if (item?.deleted) continue;
+    for (const m of item.methods || []) {
+      if (m?.deleted || m === editedMethodRef) continue;
+      for (const sub of Array.isArray(m.subOptions) ? m.subOptions : []) subOptionsInUse.add(sub);
+    }
+  }
 
   if (editedMethodIndex.value === -1) {
     // Add new — 整個 method 及其子選項都是新的
@@ -5869,14 +5262,15 @@ const saveMethod = async () => {
   isMethodDialogVisible.value = false;
   await saveSettings();
 
-  // 同步：對所有現有 batch 的 dateRule 補入「未開放」標記（寫 0），避免被 fallback 為無限制
-  if (added.methods.length > 0 || added.subOptions.length > 0) {
+  // 同步：對所有現有 batch 的 dateRule 補入子選項「未開放」標記（寫 0），避免被 fallback 為無限制
+  added.subOptions = added.subOptions.filter(sub => !subOptionsInUse.has(sub));
+  if (added.subOptions.length > 0) {
     try {
       isSavingSettings.value = true;
       const res = await markNewBookingItemsUnopened(projectId.value, added);
       if (res.status === 'success') {
         if (res.updatedRules > 0) {
-          showSnackbar(`已將新項目同步至 ${res.updatedRules} 筆日規則並標記為「未開放」，請至批次設定中開放並設定名額`, 'info');
+          showSnackbar(`新子選項在現有 ${res.updatedRules} 天先設為「不開放」，請到批次設定名額`, 'info');
         }
       } else {
         showSnackbar(`同步至現有批次失敗：${res.message || '未知錯誤'}`, 'warning');
@@ -6194,7 +5588,6 @@ const deleteCustomerMessageConfig = async (index) => {
 
 
 // Conflict resolution state
-const conflictData = ref({ conflictingDates: [], nonConflictingDates: [] });
 const dateResolutions = reactive({});
 
 // Delete dialog state
@@ -6246,17 +5639,11 @@ function setSubOptionTotalLimit(method, subOption, value) {
   editedBatch.value.subOptionTotalLimits = limits;
 }
 
-const selectedDaysForEditing = ref([]);
-const isLoadingBatchData = ref(false); // 防止編輯載入時 watcher 清空已選日期
-// 快速新增時段面板的暫存狀態
-const pendingNewSlots = ref([]);
-const pendingNewCapacity = ref(1);
-const pendingNewMethods = ref([]);
-// ✓ 時段詳細設定側面板：追蹤目前選中的時段（null = 未選中）
-const selectedSlotForDetail = ref(null);
-
-// ── 預約批次 Dialog：設定方式切換（依日期 / 依方式）──
-const batchEditMode = ref('byDate'); // 'byDate' | 'byMethod'
+const isLoadingBatchData = ref(false); // 載入批次資料期間不觸發「項目沒有預約方式」提醒
+// 時段表（BatchQuotaTable）：resetKey 改變時依 editedBatch.dailyRules 重新整理
+const quotaTableRef = ref(null);
+const quotaTableKey = ref(0);
+const quotaTableMethods = computed(() => quotaMenuMethods(currentBatchTypeRaw.value));
 
 // ── 表格內聯編輯：直接於批次清單修改日期區間 ──
 // field 為 'applicationStart' | 'applicationEnd' | 'bookingStart' | 'bookingEnd'
@@ -6270,16 +5657,6 @@ const inlineEditState = reactive({
   isSaving: false,
 });
 const inlineSavingDialogField = ref(null); // 編輯 Dialog 內單欄位儲存中的欄位名稱
-
-// 依方式設定：目前選中的方式/子項目 target keys（複選；格式：'m:方式' 或 's:方式:子項目'）
-const methodModeTargetKeys = ref([]);
-// 依方式設定：批次輸入狀態
-const methodModeDates = ref([]);            // Array<Date>
-const methodModeSlots = ref([]);            // Array<string> e.g. ['09:00', '10:00']
-const methodModeCapacity = ref('');         // 該方式於每個時段的名額
-const methodModeUnlimited = ref(false);     // 是否為「無限制」（共用時段總名額）
-const methodModeSlotTotalCapacity = ref(''); // （選填）僅用於全新時段：時段總名額
-
 
 
 const batchHeaders = [
@@ -6331,18 +5708,7 @@ const tempBookingEndDate = computed({
   set: (val) => { if (val) editedBatch.value.bookingEnd = formatDate(val); }
 });
 
-const capacityPresets = Array.from({ length: 9 }, (_, i) => i + 1);
-const timeSlotPresets = Array.from({ length: 24 }, (_, i) => {
-  const hour = i.toString().padStart(2, '0');
-  return [`${hour}:00`, `${hour}:30`];
-}).flat().slice(18, 35);
-
 // --- Validation Rules ---
-const timeArrayRule = (values) => {
-  const pattern = /^([01]\d|2[0-3]):([0-5]\d)$/;
-  return values.every(v => pattern.test(v)) || '格式錯誤，請移除不符合 HH:MM 格式的項目';
-};
-
 const batchUniquenessRule = (value) => {
   const currentCode = value;
   const currentType = editedBatch.value.bookingType === '其他'
@@ -6377,15 +5743,6 @@ function formatDateWithWeekday(dateInput) {
   const date = new Date(dateInput);
   const weekday = new Intl.DateTimeFormat('zh-TW', { weekday: 'short' }).format(date);
   return `${formatDate(date)} (${weekday})`;
-}
-
-// ✓ 格式化多個選中日期，顯示具體日期列表
-function formatMultipleDatesAsChips(dates) {
-  if (!dates || dates.length === 0) return [];
-  return dates.map(d => {
-    const date = new Date(d);
-    return `${date.getMonth() + 1}/${date.getDate()}`;
-  });
 }
 
 // 在 script setup 區塊中找到這個函式並替換
@@ -6870,7 +6227,7 @@ async function loadDataForProject() {
 
 // --- Dialog Open/Close Functions ---
 async function openBatchDialog(item = null) {
-  isLoadingBatchData.value = true; // 防止 bookingStart/End watcher 清空 selectedDaysForEditing
+  isLoadingBatchData.value = true;
   customBookingType.value = '';
   if (item) {
     // ✓ START: 處理從後端讀取的時間物件
@@ -6938,16 +6295,7 @@ async function openBatchDialog(item = null) {
         : [];
   }
 
-  // 預設不自動選取任何日期，讓使用者主動挑選要編輯 / 新增設定的日期
-  // （日曆下方的「已設定時段」區塊仍可供使用者參考哪些日期已有設定）
-  selectedDaysForEditing.value = [];
-  pendingNewSlots.value = [];
-  pendingNewMethods.value = [];
-  pendingNewCapacity.value = 1;
-  // 重置依方式設定模式狀態
-  batchEditMode.value = 'byDate';
-  methodModeTargetKeys.value = [];
-  resetMethodModeInputs();
+  quotaTableKey.value += 1;
   // 新增批次：先停在第一步（選預約項目、填批次代號）；編輯既有批次直接進入設定
   batchSetupStep.value = item ? 2 : 1;
   batchTypeBeforeBack.value = null;
@@ -6986,11 +6334,7 @@ function goBatchSetupStep2() {
     if (Object.keys(editedBatch.value.dailyRules || {}).length > 0
       && !confirm('變更預約項目會清除已設定的日期與時段，確定嗎？')) return;
     editedBatch.value.dailyRules = {};
-    selectedDaysForEditing.value = [];
-    selectedSlotForDetail.value = null;
-    pendingNewMethods.value = [];
-    methodModeTargetKeys.value = [];
-    resetMethodModeInputs();
+    quotaTableKey.value += 1;
     sharedWithSelection.value = sharedWithSelection.value.filter(t => t !== newType);
   }
   batchTypeBeforeBack.value = null;
@@ -7315,6 +6659,12 @@ async function initiateSaveProcess() {
   const { valid } = await batchForm.value.validate();
   if (!valid) return;
 
+  const tableError = quotaTableRef.value?.validate();
+  if (tableError) {
+    showSnackbar(tableError, 'error');
+    return;
+  }
+
   // 驗證名額配置
   if (!validateSlotCapacities()) {
     return;
@@ -7332,13 +6682,11 @@ async function initiateSaveProcess() {
     }
   }
 
-  // 有方式／子選項沒有名額時先確認（還沒選日期時交給下面的日期檢查）
-  if (selectedDaysForEditing.value.length > 0) {
-    const issues = editedBatchQuotaIssues();
-    if (issues.length) {
-      const label = `${currentBatchTypeLabel.value}（${editedBatch.value.batchCode ?? ''}）`;
-      if (!(await confirmQuotaAlert('save', label, issues))) return;
-    }
+  // 有方式／子選項沒有名額時先確認
+  const issues = editedBatchQuotaIssues();
+  if (issues.length) {
+    const label = `${currentBatchTypeLabel.value}（${editedBatch.value.batchCode ?? ''}）`;
+    if (!(await confirmQuotaAlert('save', label, issues))) return;
   }
 
   isSaving.value = true;
@@ -7346,97 +6694,30 @@ async function initiateSaveProcess() {
   isSaving.value = false;
 }
 
-//  在 BookingRuleManager.vue 中，用這個新版本取代舊的函式
+// 只處理內容有變的日期。與其他批次共用同一份時段設定的日期，改到就拆成本批次自己的一份，
+// 不動其他批次；內容沒變的日期維持原狀（規則見 utils/batchQuotaTable.js planSave）
+let savePlanSplit = [];
 async function checkConflictsAndShowDialog() {
-  //  [關鍵修改] 直接使用 datepicker 中選定的日期作為要處理的列表
-  const datesToCheck = selectedDaysForEditing.value.map(d => formatDate(d));
-
-  if (datesToCheck.length === 0) {
-    showSnackbar('您尚未在日曆中選擇任何要設定的日期', 'warning');
-    isSaving.value = false;
-    return;
-  }
-
-  const currentBatchId = editedBatch.value.id || null;
-  const conflictResult = await checkDateConflicts(projectId.value, datesToCheck, currentBatchId);
-
-  //  [修正] 將排序程式碼加回來
-  conflictResult.conflictingDates.sort((a, b) => a.date.localeCompare(b.date));
-
-
-  conflictData.value = conflictResult;
+  const current = editedBatch.value.dailyRules || {};
+  const changedDates = Object.keys(planSave({ saved: editedBatchSavedRules, current }).resolutions);
+  const conflictResult = changedDates.length
+    ? await checkDateConflicts(projectId.value, changedDates, editedBatch.value.id || null)
+    : { conflictingDates: [] };
+  const plan = planSave({ saved: editedBatchSavedRules, current, conflicts: conflictResult.conflictingDates });
   Object.keys(dateResolutions).forEach(key => delete dateResolutions[key]);
-
-  conflictResult.conflictingDates.forEach(d => {
-    dateResolutions[d.date] = {
-      mode: 'link',
-      targetRuleId: d.existingRule.ruleId
-    };
-  });
-
-  // 對於無衝突的日期，需要檢查是否屬於當前批次
-  // 如果已屬於當前批次 → update_shared（更新現有規則）
-  // 如果是新日期 → create_shared（創建新規則）
-
-  // 只有在編輯現有批次時才進行檢查
-  if (!editedBatch.value.id) {
-    // 新增批次，所有非衝突日期都是新規則
-    conflictResult.nonConflictingDates.forEach(date => {
-      dateResolutions[date] = {
-        mode: 'create_shared'
-      };
-    });
-  } else {
-    // 編輯現有批次，需要檢查哪些日期已屬於該批次
-    // editedBatch.value.dailyRules 包含已加載的規則，其中有 ruleId
-    const currentBatchRules = editedBatch.value.dailyRules || {};
-
-    for (const date of conflictResult.nonConflictingDates) {
-      const existingRule = currentBatchRules[date];
-      if (existingRule && existingRule.ruleId) {
-        // 日期已屬於當前批次，應更新現有規則
-        dateResolutions[date] = {
-          mode: 'update_shared',
-          targetRuleId: existingRule.ruleId
-        };
-      } else {
-        // 日期是新的，創建新規則
-        dateResolutions[date] = {
-          mode: 'create_shared'
-        };
-      }
-    }
-  }
-
-  if (conflictData.value.conflictingDates.length > 0) {
-    isConflictDialogVisible.value = true;
-  } else {
-    await executeSave();
-  }
+  Object.assign(dateResolutions, plan.resolutions);
+  savePlanSplit = plan.split;
+  await executeSave();
 }
 
-//  在 BookingRuleManager.vue 中，用這個新版本取代舊的函式
 async function executeSave() {
   isSaving.value = true;
 
-  //  [關鍵修改] 再次根據 selectedDaysForEditing 過濾，確保只提交勾選日期的資料
-  const selectedDateKeys = selectedDaysForEditing.value.map(d => formatDate(d));
-
+  // 只送出內容有變的日期；被取消的日期送空時段，由 saveBatchWithRules 解除連結
   const filteredDailyRules = {};
-  const filteredResolutions = {};
-
-  selectedDateKeys.forEach(dateKey => {
-    // ✓【修復】不論 dailyRules 是否存在，都要包含在內（即使為空也要發送給後端處理）
-    // 後端會根據 resolutions 決定如何處理
-    if (editedBatch.value.dailyRules[dateKey]) {
-      filteredDailyRules[dateKey] = editedBatch.value.dailyRules[dateKey];
-    } else if (dateResolutions[dateKey]) {
-      // ✓【新增】即使 dailyRules 不存在，也要為有 resolution 的日期創建空規則
-      filteredDailyRules[dateKey] = { slots: {} };
-    }
-    if (dateResolutions[dateKey]) {
-      filteredResolutions[dateKey] = dateResolutions[dateKey];
-    }
+  const filteredResolutions = { ...dateResolutions };
+  Object.keys(filteredResolutions).forEach(dateKey => {
+    filteredDailyRules[dateKey] = editedBatch.value.dailyRules[dateKey] || { slots: {} };
   });
 
   // ✓【防呆第二層】保存前清理：移除所有名額為 0 的方式勾選
@@ -7507,8 +6788,12 @@ async function executeSave() {
       }
     }
 
-    showSnackbar('儲存成功！');
-    isConflictDialogVisible.value = false;
+    if (savePlanSplit.length) {
+      const names = [...new Set(savePlanSplit.flatMap(item => item.sharedBy))].join('、');
+      showSnackbar(`儲存成功。${savePlanSplit.length} 天已與 ${names || '其他批次'} 分開設定`);
+    } else {
+      showSnackbar('儲存成功！');
+    }
     isBatchDialogVisible.value = false;
     const savedBookingType = currentBatchTypeRaw.value;
 
@@ -7539,628 +6824,6 @@ async function handleConfirmDelete() {
   } finally {
     isDeleting.value = false;
   }
-}
-
-// --- Daily Rule Editor Functions ---
-const currentDaySlots = computed({
-  get() {
-    if (selectedDaysForEditing.value.length === 0) return [];
-    const firstDateKey = formatDate(selectedDaysForEditing.value[0]);
-    const slots = editedBatch.value.dailyRules[firstDateKey]?.slots || {};
-    return Object.keys(slots);
-  },
-  set(newSlots) {
-    if (selectedDaysForEditing.value.length === 0) return;
-
-    selectedDaysForEditing.value.forEach(day => {
-      const dateKey = formatDate(day);
-      if (!editedBatch.value.dailyRules[dateKey]) {
-        editedBatch.value.dailyRules[dateKey] = { slots: {} };
-      }
-
-      const oldSlotsData = editedBatch.value.dailyRules[dateKey].slots;
-      const newSlotsData = {};
-
-      newSlots.forEach(slot => {
-        newSlotsData[slot] = oldSlotsData[slot] || { capacity: 1, methods: [] };
-      });
-      editedBatch.value.dailyRules[dateKey].slots = newSlotsData;
-    });
-  }
-});
-
-const sortedCurrentDaySlots = computed(() => [...currentDaySlots.value].sort());
-
-function getCapacityForSlot(slot) {
-  if (selectedDaysForEditing.value.length === 0) return 0;
-  const firstDateKey = formatDate(selectedDaysForEditing.value[0]);
-  return editedBatch.value.dailyRules[firstDateKey]?.slots?.[slot]?.capacity || 0;
-}
-
-function setCapacityForSlot(slot, capacity) {
-  const cap = Number(capacity) || 0;
-
-  // ✓【驗證】時段總名額不能小於所有方式名額的總和
-  const assignedCapacity = getAssignedCapacityForSlot(slot);
-  if (cap > 0 && cap < assignedCapacity) {
-    showSnackbar(
-      `時段總名額(${cap})不能小於所有方式名額的總和(${assignedCapacity})，請調整。`,
-      'error'
-    );
-    return;
-  }
-
-  selectedDaysForEditing.value.forEach(day => {
-    const slots = editedBatch.value.dailyRules[formatDate(day)]?.slots;
-    if (slots && slots[slot]) slots[slot].capacity = cap;
-  });
-}
-
-// 新增：自動計算並更新時段總名額（依據各方式/子選項名額加總）
-function recalcCapacityForSlot(dateKey, slotTime) {
-  const daySlot = editedBatch.value.dailyRules[dateKey]?.slots?.[slotTime];
-  if (!daySlot) return;
-
-  let total = 0;
-  let hasAnyLimit = false;  // 追蹤是否至少有一個限額被填寫
-  const methods = daySlot.methods || [];
-
-  methods.forEach(method => {
-    const subOpts = batchMethodSubOptionsMap.value[method] || [];
-    if (subOpts.length > 0) {
-      // 有子選項的方式：加總所有子選項名額
-      subOpts.forEach(sub => {
-        const subVal = Number(daySlot.subOptionLimits?.[sub]) || 0;
-        if (subVal > 0) hasAnyLimit = true;
-        total += subVal;
-      });
-    } else {
-      // 無子選項的方式：直接加上方式名額
-      const methodVal = Number(daySlot.methodLimits?.[method]) || 0;
-      if (methodVal > 0) hasAnyLimit = true;
-      total += methodVal;
-    }
-  });
-
-  // 只有當至少有一個方式/子選項有填寫限額時，才更新總名額
-  // 否則保持原有的全局 capacity，讓使用者手動設定
-  if (hasAnyLimit) {
-    daySlot.capacity = total;
-  }
-}
-
-// 讀取時段總名額上限
-function getMaxCapacityForSlot(slot) {
-  if (selectedDaysForEditing.value.length === 0) return '';
-  const firstDateKey = formatDate(selectedDaysForEditing.value[0]);
-  const val = editedBatch.value.dailyRules[firstDateKey]?.slots?.[slot]?.maxCapacity;
-  return (val === null || val === undefined) ? '' : val;
-}
-
-// 設定時段總名額上限
-function setMaxCapacityForSlot(slot, value) {
-  const valStr = String(value).trim();
-  selectedDaysForEditing.value.forEach(day => {
-    const dateKey = formatDate(day);
-    const daySlot = editedBatch.value.dailyRules[dateKey]?.slots?.[slot];
-    if (daySlot) {
-      daySlot.maxCapacity = (valStr === '') ? null : (Number(valStr) || 0);
-    }
-  });
-}
-
-// 計算有填寫名額（非空白非0）的方式合計（不含共用的方式）
-function getAssignedCapacityForSlot(slot) {
-  if (selectedDaysForEditing.value.length === 0) return 0;
-  const firstDateKey = formatDate(selectedDaysForEditing.value[0]);
-  const daySlot = editedBatch.value.dailyRules[firstDateKey]?.slots?.[slot];
-  if (!daySlot) return 0;
-  let total = 0;
-  const methods = daySlot.methods || [];
-  methods.forEach(method => {
-    const subOpts = batchMethodSubOptionsMap.value[method] || [];
-    if (subOpts.length > 0) {
-      subOpts.forEach(sub => {
-        const v = Number(daySlot.subOptionLimits?.[sub]) || 0;
-        total += v;
-      });
-    } else {
-      const v = Number(daySlot.methodLimits?.[method]) || 0;
-      total += v;
-    }
-  });
-  return total;
-}
-
-// 是否超出總名額上限
-function isSlotOverMaxCapacity(slot) {
-  const max = getMaxCapacityForSlot(slot);
-  if (max === '' || max === null) return false;
-  return getAssignedCapacityForSlot(slot) > Number(max);
-}
-
-// 讀取特定時段特定方式的名額
-function getMethodLimitForSlot(slot, method) {
-  if (selectedDaysForEditing.value.length === 0) return '';
-  const firstDateKey = formatDate(selectedDaysForEditing.value[0]);
-  return editedBatch.value.dailyRules[firstDateKey]?.slots?.[slot]?.methodLimits?.[method] ?? '';
-}
-
-// 設定特定時段特定方式的名額
-function setMethodLimitForSlot(slot, method, value) {
-  const valStr = String(value).trim();
-  const numValue = Number(valStr) || 0;
-
-  selectedDaysForEditing.value.forEach(day => {
-    const dateKey = formatDate(day);
-    const daySlot = editedBatch.value.dailyRules[dateKey]?.slots?.[slot];
-    if (daySlot) {
-      if (!daySlot.methodLimits) daySlot.methodLimits = {};
-      if (valStr === '') {
-        delete daySlot.methodLimits[method];
-      } else {
-        daySlot.methodLimits[method] = numValue;
-      }
-
-      // ✓【防呆】如果該方式名額設為 0，自動取消勾選
-      if (numValue === 0 && daySlot.methods?.includes(method)) {
-        daySlot.methods = daySlot.methods.filter(m => m !== method);
-        showSnackbar(`已自動取消「${method}」的勾選（名額為 0）`, 'info');
-      }
-
-      // 修改後自動重算該時段的總名額
-      recalcCapacityForSlot(dateKey, slot);
-    }
-  });
-}
-
-// 新增：讀取特定時段的子選項名額
-function getSubOptionCapacityForSlot(slot, subOption) {
-  if (selectedDaysForEditing.value.length === 0) return '';
-  const firstDateKey = formatDate(selectedDaysForEditing.value[0]);
-  return editedBatch.value.dailyRules[firstDateKey]?.slots?.[slot]?.subOptionLimits?.[subOption] ?? '';
-}
-
-// 新增：設定特定時段的子選項名額
-function setSubOptionCapacityForSlot(slot, subOption, capacity) {
-  const capStr = String(capacity).trim();
-  selectedDaysForEditing.value.forEach(day => {
-    const dateKey = formatDate(day);
-    const daySlot = editedBatch.value.dailyRules[dateKey]?.slots?.[slot];
-    if (daySlot) {
-      if (!daySlot.subOptionLimits) {
-        daySlot.subOptionLimits = {};
-      }
-      if (capStr === '') {
-        delete daySlot.subOptionLimits[subOption];
-      } else {
-        daySlot.subOptionLimits[subOption] = Number(capStr) || 0;
-      }
-      // 修改後自動重算該時段的總名額
-      recalcCapacityForSlot(dateKey, slot);
-    }
-  });
-}
-
-// 快速新增時段：將 pendingNewSlots 套用到所有已選日期
-// 說明：新增時段時不預設各方式的名額，讓使用者自行決定是否使用【各方式獨立名額】
-// - 如果不輸入各方式名額 → 多個方式共用時段總名額
-// - 如果輸入某些方式的名額 → 該時段的名額自動計算為各方式名額之和
-function applyPendingSlots() {
-  if (!pendingNewSlots.value.length || !selectedDaysForEditing.value.length) return;
-
-  // 使用預設名額，如果未輸入則預設為 1
-  const initialCapacity = Number(pendingNewCapacity.value) || 1;
-
-  selectedDaysForEditing.value.forEach(day => {
-    const dateKey = formatDate(day);
-    if (!editedBatch.value.dailyRules[dateKey]) {
-      editedBatch.value.dailyRules[dateKey] = { slots: {} };
-    }
-    const daySlots = { ...editedBatch.value.dailyRules[dateKey].slots };
-    pendingNewSlots.value.forEach(slot => {
-      if (!daySlots[slot]) {
-        // 新增時段時，methodLimits 保持為空對象
-        // 使用者可以選擇填寫各方式名額，或保持空白表示共用時段總名額
-        daySlots[slot] = {
-          capacity: initialCapacity,  // ✅ 使用預設名額，使用者在上方欄位輸入
-          methods: [...pendingNewMethods.value],
-          methodLimits: {}  // 空對象，表示尚未設定各方式獨立名額
-        };
-      }
-    });
-    editedBatch.value.dailyRules[dateKey].slots = daySlots;
-  });
-  editedBatch.value.dailyRules = { ...editedBatch.value.dailyRules };
-  pendingNewSlots.value = [];
-  pendingNewCapacity.value = '';  // ✅ 清空預設名額欄位
-}
-
-// 刪除單一時段（從所有已選日期中移除）
-function removeSlot(slot) {
-  selectedDaysForEditing.value.forEach(day => {
-    const dateKey = formatDate(day);
-    const dayRule = editedBatch.value.dailyRules[dateKey];
-    if (dayRule?.slots?.[slot] !== undefined) {
-      const newSlots = { ...dayRule.slots };
-      delete newSlots[slot];
-      dayRule.slots = newSlots;
-    }
-  });
-  editedBatch.value.dailyRules = { ...editedBatch.value.dailyRules };
-}
-
-// ───────────────────── 依方式設定模式 ─────────────────────
-
-// 方式/子項目扁平清單（用於 Radio 選擇）
-const methodModeTargets = computed(() => {
-  const methods = availableBatchMethods.value || [];
-  const subMap = batchMethodSubOptionsMap.value || {};
-  const targets = [];
-  methods.forEach(method => {
-    const subs = subMap[method] || [];
-    if (subs.length === 0) {
-      targets.push({
-        type: 'method',
-        method,
-        subOption: null,
-        label: method,
-        key: `m:${method}`
-      });
-    } else {
-      subs.forEach(sub => {
-        targets.push({
-          type: 'subOption',
-          method,
-          subOption: sub,
-          label: sub,
-          parent: method,
-          key: `s:${method}:${sub}`
-        });
-      });
-    }
-  });
-  return targets;
-});
-
-// 目前選中的 target 物件清單（依使用者勾選順序回傳，過濾掉不存在的 key）
-const methodModeSelectedTargets = computed(() => {
-  const map = new Map(methodModeTargets.value.map(t => [t.key, t]));
-  return (methodModeTargetKeys.value || [])
-    .map(k => map.get(k))
-    .filter(Boolean);
-});
-
-function methodModeSelectAll() {
-  methodModeTargetKeys.value = methodModeTargets.value.map(t => t.key);
-}
-function methodModeClearSelection() {
-  methodModeTargetKeys.value = [];
-}
-function toggleMethodModeTarget(key) {
-  const idx = methodModeTargetKeys.value.indexOf(key);
-  if (idx === -1) methodModeTargetKeys.value = [...methodModeTargetKeys.value, key];
-  else methodModeTargetKeys.value = methodModeTargetKeys.value.filter(k => k !== key);
-}
-
-// 所選方式/子項目目前已覆蓋的日期×時段清單（合併多個 target 的結果，每筆以 target 標示）
-const methodModeCoverage = computed(() => {
-  const targets = methodModeSelectedTargets.value;
-  if (!targets.length) return [];
-  const rows = [];
-  const dailyRules = editedBatch.value.dailyRules || {};
-
-  // 名額顯示規則（與預覽口徑一致）：
-  // - undefined / null / '' → 無限制（共用時段總名額），仍列出
-  // - 數值 > 0 → 顯示數字
-  // - 數值 === 0 → 明確未設定，不列出
-  const classifyCap = (raw) => {
-    if (raw === undefined || raw === null || raw === '') {
-      return { show: true, display: '無限制', unlimited: true };
-    }
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n <= 0) return { show: false };
-    return { show: true, display: n, unlimited: false };
-  };
-
-  const dateKeys = Object.keys(dailyRules).sort();
-  dateKeys.forEach(dateKey => {
-    const slots = dailyRules[dateKey]?.slots || {};
-    const slotKeys = Object.keys(slots).sort();
-    slotKeys.forEach(slot => {
-      const daySlot = slots[slot];
-      if (!daySlot) return;
-      targets.forEach(target => {
-        const parentEnabled = Array.isArray(daySlot.methods) && daySlot.methods.includes(target.method);
-        if (target.type === 'subOption') {
-          const info = classifyCap(daySlot.subOptionLimits?.[target.subOption]);
-          if (!info.show) return;
-          rows.push({
-            target,
-            dateKey,
-            slot,
-            capacity: info.display,
-            unlimited: info.unlimited,
-            totalCapacity: getSubOptionTotalLimit(target.method, target.subOption),
-            slotCapacity: daySlot.capacity || 0,
-            parentEnabled
-          });
-        } else {
-          if (!parentEnabled) return;
-          const info = classifyCap(daySlot.methodLimits?.[target.method]);
-          if (!info.show) return;
-          rows.push({
-            target,
-            dateKey,
-            slot,
-            capacity: info.display,
-            unlimited: info.unlimited,
-            slotCapacity: daySlot.capacity || 0,
-            parentEnabled: true
-          });
-        }
-      });
-    });
-  });
-  return rows;
-});
-
-// 套用：將所有選中的方式/子項目以相同名額寫入指定日期×時段（合併；不覆蓋既有 slot 的總名額）
-function applyByMethod() {
-  const targets = methodModeSelectedTargets.value;
-  if (!targets.length) {
-    showSnackbar('請先選擇至少一個方式或子項目', 'warning');
-    return;
-  }
-  const dates = methodModeDates.value || [];
-  const slots = (methodModeSlots.value || []).filter(s => /^([01]\d|2[0-3]):([0-5]\d)$/.test(s));
-  if (dates.length === 0) {
-    showSnackbar('請選擇至少一個日期', 'warning');
-    return;
-  }
-  if (slots.length === 0) {
-    showSnackbar('請輸入至少一個時段（格式 HH:MM）', 'warning');
-    return;
-  }
-
-  const isUnlimited = methodModeUnlimited.value === true;
-  const methodCapStr = String(methodModeCapacity.value).trim();
-  const methodCap = methodCapStr === '' ? 0 : (Number(methodCapStr) || 0);
-  if (!isUnlimited && methodCap <= 0) {
-    showSnackbar('請輸入有效名額（需大於 0），或勾選「無限制」', 'warning');
-    return;
-  }
-  const slotTotalStr = String(methodModeSlotTotalCapacity.value).trim();
-  const slotTotalCap = slotTotalStr === '' ? null : (Number(slotTotalStr) || 0);
-
-  // 依父方式分組：以便一次把「未被任何選中項目覆蓋的兄弟子項目」補 0
-  // selectedSubsByParent[method] = Set<subOption>（此次套用涵蓋的子項目名稱）
-  const selectedSubsByParent = {};
-  // parentsWithoutSubSelection = 直接選中父方式（無子項目分支）的方式名稱
-  const parentsWithoutSubSelection = new Set();
-  targets.forEach(t => {
-    if (t.type === 'subOption') {
-      if (!selectedSubsByParent[t.method]) selectedSubsByParent[t.method] = new Set();
-      selectedSubsByParent[t.method].add(t.subOption);
-    } else {
-      parentsWithoutSubSelection.add(t.method);
-    }
-  });
-
-  let createdSlotCount = 0;
-  let mergedSlotCount = 0;
-
-  dates.forEach(d => {
-    const dateKey = formatDate(d);
-    if (!editedBatch.value.dailyRules[dateKey]) {
-      editedBatch.value.dailyRules[dateKey] = { slots: {} };
-    }
-    const daySlots = editedBatch.value.dailyRules[dateKey].slots;
-
-    slots.forEach(slot => {
-      const isNew = !daySlots[slot];
-      if (isNew) {
-        const initialCap = (slotTotalCap !== null && slotTotalCap > 0)
-          ? slotTotalCap
-          : (methodCap > 0 ? methodCap : 1);
-        daySlots[slot] = {
-          capacity: initialCap,
-          methods: [],
-          methodLimits: {},
-          subOptionLimits: {}
-        };
-        createdSlotCount++;
-      } else {
-        mergedSlotCount++;
-      }
-
-      const daySlot = daySlots[slot];
-      if (!daySlot.methods) daySlot.methods = [];
-      if (!daySlot.methodLimits) daySlot.methodLimits = {};
-      if (!daySlot.subOptionLimits) daySlot.subOptionLimits = {};
-
-      targets.forEach(target => {
-        if (!daySlot.methods.includes(target.method)) {
-          daySlot.methods.push(target.method);
-        }
-        if (target.type === 'subOption') {
-          if (isUnlimited) {
-            delete daySlot.subOptionLimits[target.subOption];
-          } else {
-            daySlot.subOptionLimits[target.subOption] = methodCap;
-          }
-        } else {
-          if (isUnlimited) {
-            delete daySlot.methodLimits[target.method];
-          } else {
-            daySlot.methodLimits[target.method] = methodCap;
-          }
-        }
-      });
-
-      // ✓【修復】同父方式下，未被勾選的兄弟子項目若尚未設定，補上明確的 0
-      // 否則下游會把 undefined 解讀為「共用 / 無限」，導致使用者沒設定的子項目被誤當成可預約
-      Object.entries(selectedSubsByParent).forEach(([parentMethod, selectedSet]) => {
-        const siblingSubs = batchMethodSubOptionsMap.value[parentMethod] || [];
-        siblingSubs.forEach(sib => {
-          if (!selectedSet.has(sib) && daySlot.subOptionLimits[sib] === undefined) {
-            daySlot.subOptionLimits[sib] = 0;
-          }
-        });
-      });
-
-      recalcCapacityForSlot(dateKey, slot);
-    });
-  });
-
-  editedBatch.value.dailyRules = { ...editedBatch.value.dailyRules };
-
-  // ✓【修復】將新套用的日期併入 selectedDaysForEditing，executeSave 會根據此陣列過濾 dailyRules
-  const existingKeys = new Set(selectedDaysForEditing.value.map(d => formatDate(d)));
-  const mergedDays = [...selectedDaysForEditing.value];
-  dates.forEach(d => {
-    const k = formatDate(d);
-    if (!existingKeys.has(k)) {
-      mergedDays.push(d);
-      existingKeys.add(k);
-    }
-  });
-  if (mergedDays.length !== selectedDaysForEditing.value.length) {
-    selectedDaysForEditing.value = mergedDays;
-  }
-
-  showSnackbar(
-    `已套用 ${targets.length} 個項目至 ${dates.length} 個日期 × ${slots.length} 個時段（新增 ${createdSlotCount}，合併 ${mergedSlotCount}）`,
-    'success'
-  );
-
-  // 保留 targets 與日期選擇，僅清空時段與名額，方便連續設定
-  methodModeSlots.value = [];
-  methodModeCapacity.value = '';
-  methodModeUnlimited.value = false;
-  methodModeSlotTotalCapacity.value = '';
-}
-
-// 從單一日期×時段移除指定的方式/子項目（target 由呼叫端傳入，對應覆蓋列表中的該筆）
-function removeMethodFromSlotCoverage(dateKey, slot, target) {
-  if (!target) return;
-  const daySlot = editedBatch.value.dailyRules[dateKey]?.slots?.[slot];
-  if (!daySlot) return;
-
-  if (target.type === 'subOption') {
-    // ✓【修復】不能 delete — 原本就是 undefined（無限制）時 delete 是 no-op
-    //   要明確寫入 0，表示「此子項目於該時段不可用」，classifyCap 才會把它過濾掉
-    if (!daySlot.subOptionLimits) daySlot.subOptionLimits = {};
-    daySlot.subOptionLimits[target.subOption] = 0;
-  } else {
-    if (Array.isArray(daySlot.methods)) {
-      daySlot.methods = daySlot.methods.filter(m => m !== target.method);
-    }
-    if (daySlot.methodLimits) {
-      delete daySlot.methodLimits[target.method];
-    }
-  }
-
-  recalcCapacityForSlot(dateKey, slot);
-  editedBatch.value.dailyRules = { ...editedBatch.value.dailyRules };
-
-  // ✓【修復】將該日期併入 selectedDaysForEditing，否則儲存時會被過濾掉導致變更未寫入
-  const existingKeys = new Set(selectedDaysForEditing.value.map(d => formatDate(d)));
-  if (!existingKeys.has(dateKey)) {
-    selectedDaysForEditing.value = [...selectedDaysForEditing.value, parseISO(dateKey)];
-  }
-}
-
-// 將「目前設定」清單中所有筆從對應 slot 移除（依方式設定模式專用）
-function clearAllMethodCoverage() {
-  const rows = methodModeCoverage.value || [];
-  if (rows.length === 0) return;
-
-  const targetLabels = methodModeSelectedTargets.value
-    .map(t => (t.type === 'subOption' ? `${t.parent} / ${t.subOption}` : t.method))
-    .join('、');
-  if (!confirm(`確定要清除目前已設定的 ${rows.length} 筆「${targetLabels}」覆蓋嗎？此動作將把這些方式/子項目從對應時段移除，僅在儲存批次後才生效。`)) return;
-
-  // 取 snapshot，避免遍歷過程因 reactive 變動導致漏刪
-  const snapshot = rows.map(r => ({ dateKey: r.dateKey, slot: r.slot, target: r.target }));
-  snapshot.forEach(({ dateKey, slot, target }) => {
-    removeMethodFromSlotCoverage(dateKey, slot, target);
-  });
-  showSnackbar(`已清除 ${snapshot.length} 筆覆蓋設定（仍需點選下方「儲存」才會寫入）`, 'info');
-}
-
-// 切換至依方式模式時，重置批次輸入狀態（保留 targetKey 以利連續操作）
-function resetMethodModeInputs() {
-  methodModeDates.value = [];
-  methodModeSlots.value = [];
-  methodModeCapacity.value = '';
-  methodModeUnlimited.value = false;
-  methodModeSlotTotalCapacity.value = '';
-}
-
-function isMethodSelectedForSlot(slot, method) {
-  if (selectedDaysForEditing.value.length === 0) return false;
-  const firstDateKey = formatDate(selectedDaysForEditing.value[0]);
-  return editedBatch.value.dailyRules[firstDateKey]?.slots?.[slot]?.methods.includes(method) || false;
-}
-
-function getSelectedMethodsForSlot(slot) {
-  if (selectedDaysForEditing.value.length === 0) return [];
-  const firstDateKey = formatDate(selectedDaysForEditing.value[0]);
-  return editedBatch.value.dailyRules[firstDateKey]?.slots?.[slot]?.methods || [];
-}
-
-function updateMethodsForSlot(slot, method, isSelected) {
-  selectedDaysForEditing.value.forEach(day => {
-    const dateKey = formatDate(day);
-    const daySlot = editedBatch.value.dailyRules[dateKey]?.slots?.[slot];
-    if (!daySlot || !daySlot.methods) return;
-
-    const methods = daySlot.methods;
-    const index = methods.indexOf(method);
-
-    if (isSelected && index === -1) methods.push(method);
-    else if (!isSelected && index > -1) methods.splice(index, 1);
-
-    // 修改方式列表後自動重算該時段的總名額
-    recalcCapacityForSlot(dateKey, slot);
-  });
-  editedBatch.value.dailyRules = { ...editedBatch.value.dailyRules };
-}
-
-const isDayConfigured = (day) => {
-  const slots = editedBatch.value.dailyRules[formatDate(day)]?.slots;
-  return slots && Object.keys(slots).length > 0;
-}
-
-function handleSelectAll(isChecked, slot) {
-  selectedDaysForEditing.value.forEach(day => {
-    const dateKey = formatDate(day);
-    const daySlot = editedBatch.value.dailyRules[dateKey]?.slots?.[slot];
-    //  將 allMethodOptions 改為 availableBatchMethods
-    if (daySlot) {
-      daySlot.methods = isChecked ? [...availableBatchMethods.value] : [];
-      // 修改方式列表後自動重算該時段的總名額
-      recalcCapacityForSlot(dateKey, slot);
-    }
-  });
-  editedBatch.value.dailyRules = { ...editedBatch.value.dailyRules };
-}
-
-function getSelectAllState(slot) {
-  if (selectedDaysForEditing.value.length === 0) return { checked: false, indeterminate: false };
-  const firstDateKey = formatDate(selectedDaysForEditing.value[0]);
-  const methodsArray = editedBatch.value.dailyRules[firstDateKey]?.slots?.[slot]?.methods;
-  if (!methodsArray) return { checked: false, indeterminate: false };
-
-  const selectedCount = methodsArray.length;
-  //  將 allMethodOptions 改為 availableBatchMethods
-  const totalCount = availableBatchMethods.value.length;
-
-  return {
-    checked: selectedCount === totalCount && totalCount > 0,
-    indeterminate: selectedCount > 0 && selectedCount < totalCount,
-  };
 }
 
 // --- DateTime Picker Functions ---
@@ -8210,20 +6873,6 @@ function getBatchStatus(item) {
   return { text: '開放中', color: 'green' };
 }
 
-//  [新增] 從 sharedBy 陣列中提取預約項目的函式
-function extractBookingType(sharedByArray) {
-  if (!sharedByArray || sharedByArray.length === 0) {
-    return '';
-  }
-  // 假設格式為 "預約項目(批次代號)"，例如 "初驗(1)"
-  const firstItem = sharedByArray[0];
-  // 找到第一個 '(' 符號並取其前面的部分
-  const separatorIndex = firstItem.indexOf('(');
-  if (separatorIndex !== -1) {
-    return firstItem.substring(0, separatorIndex);
-  }
-  return firstItem; // 如果沒有 '('，則返回整個字串
-}
 
 
 
@@ -8591,13 +7240,6 @@ watch(activeTab, (newTab) => {
   }
 });
 
-watch(() => [editedBatch.value.bookingStart, editedBatch.value.bookingEnd], () => {
-  // 只在用戶手動更動日期時才清空，載入資料期間跳過
-  if (!isLoadingBatchData.value) {
-    selectedDaysForEditing.value = [];
-  }
-});
-
 watch(() => editedBatch.value.bookingType, (type) => {
   if (batchForm.value) batchForm.value.validate();
   // 新增批次時選到沒有預約方式的項目，立即提醒
@@ -8609,62 +7251,6 @@ watch(() => editedBatch.value.bookingType, (type) => {
 watch(customBookingType, () => {
   if (batchForm.value) batchForm.value.validate();
 });
-
-// ✓ 當選中日期變更時，清空詳細設定面板（防止顯示舊時段）
-// ✓ 監視選中日期變化，自動複製已設定日期的時段到新日期
-watch(selectedDaysForEditing, (newDates, oldDates) => {
-  selectedSlotForDetail.value = null;
-
-  // 檢測是否有新日期被添加
-  if (newDates.length > (oldDates?.length || 0)) {
-    // 找出哪些日期是新添加的
-    const oldDateSet = new Set((oldDates || []).map(d => formatDate(d)));
-    const newAddedDates = newDates.filter(d => !oldDateSet.has(formatDate(d)));
-
-    if (newAddedDates.length > 0) {
-      // ✓【自動複製】找到已有時段的日期，複製其配置到新日期
-      const templateDate = newDates.find(d => {
-        const dateKey = formatDate(d);
-        return editedBatch.value.dailyRules[dateKey] &&
-               Object.keys(editedBatch.value.dailyRules[dateKey].slots || {}).length > 0;
-      });
-
-      if (templateDate) {
-        const templateDateKey = formatDate(templateDate);
-        const templateSlots = editedBatch.value.dailyRules[templateDateKey]?.slots || {};
-
-        if (Object.keys(templateSlots).length > 0) {
-          // 為新日期複製時段配置
-          // ✓【保護】若該日期已有自身 slots（例如依方式設定模式剛寫入），跳過複製避免覆蓋使用者資料
-          const copiedDateKeys = [];
-          newAddedDates.forEach(newDate => {
-            const newDateKey = formatDate(newDate);
-            const existing = editedBatch.value.dailyRules[newDateKey];
-            if (existing && Object.keys(existing.slots || {}).length > 0) {
-              return;
-            }
-            if (!existing) {
-              editedBatch.value.dailyRules[newDateKey] = { slots: {} };
-            }
-            // 深複製時段配置
-            editedBatch.value.dailyRules[newDateKey].slots = JSON.parse(
-              JSON.stringify(templateSlots)
-            );
-            copiedDateKeys.push(newDateKey);
-          });
-          if (copiedDateKeys.length > 0) {
-            editedBatch.value.dailyRules = { ...editedBatch.value.dailyRules };
-            // ✓【提示用戶】顯示已自動複製時段
-            showSnackbar(
-              `✨ 已自動複製 ${templateDateKey} 的時段設定到 ${copiedDateKeys.join('、')}`,
-              'success'
-            );
-          }
-        }
-      }
-    }
-  }
-}, { deep: true });
 
 watch(menuAppStart, (isOpen) => {
   if (isOpen) {

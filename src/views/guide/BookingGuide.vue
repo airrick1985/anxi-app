@@ -164,7 +164,7 @@
             </table>
           </div>
 
-          <div class="g-warn"><b>新增方式或子選項後，</b>既有批次裡它是「未開放」（名額 0）。要到批次裡開名額，客戶才選得到。</div>
+          <div class="g-warn"><b>新增方式或子選項後，</b>既有批次的時段裡它是「不開放」。要到批次的時段表改成不限或限額，客戶才選得到。</div>
           <div class="g-tip"><b>刪錯了？</b>刪除的項目、方式會放在「已刪除的…」清單，可按「復原」。</div>
         </section>
 
@@ -218,12 +218,11 @@
                   <div class="mk-field"><label>可預約起始日</label><div>2026/09/15</div></div>
                   <div class="mk-field"><label>可預約結束日</label><div>2026/09/30</div></div>
                 </div>
-                <div class="mk-seg"><span class="on"><i class="mdi mdi-calendar-edit"></i>依日期設定</span><span><i class="mdi mdi-target"></i>依方式設定</span></div>
-                <div class="mk-grid3">
-                  <div class="mk-panel"><div class="mk-cap">① 選日期</div><div class="mk-cal"><span v-for="d in 14" :key="d" :class="{ on: [3, 4, 5, 10, 11].includes(d) }">{{ d + 14 }}</span></div></div>
-                  <div class="mk-panel"><div class="mk-cap">② 新增時段</div><div class="mk-field sm"><label>時段</label><div>09:00</div></div><div class="mk-field sm"><label>預設名額</label><div>4</div></div><span class="mk-btn sm">新增</span></div>
-                  <div class="mk-panel"><div class="mk-cap">③ 正在設定：09:00</div><div class="mk-li sm">時段總名額<span class="mk-grow"></span>4</div><div class="mk-li sm">屋主自驗<span class="mk-grow"></span>不限</div><div class="mk-li sm">委託代驗<span class="mk-grow"></span>2</div></div>
-                </div>
+                <div class="mk-label">時段與名額</div>
+                <div class="mk-row"><span class="mk-chip info"><i class="mdi mdi-calendar-month-outline"></i> 9/15–9/30 週一～五</span><span class="mk-chip grey">12 天</span></div>
+                <div class="mk-li sm"><b>09:00</b>名額 4<span class="mk-grow"></span>屋主自驗<span class="mk-chip ok">不限</span>委託代驗<span class="mk-chip info">限額 2</span></div>
+                <div class="mk-li sm"><b>14:00</b>名額 4<span class="mk-grow"></span>屋主自驗<span class="mk-chip ok">不限</span>委託代驗<span class="mk-chip grey">不開放</span></div>
+                <div class="mk-row"><span class="mk-btn sm">＋ 新增時段</span><span class="mk-btn sm">＋ 另一組日期</span></div>
               </div>
             </div>
           </GuideFigure>
@@ -239,38 +238,28 @@
           </div>
           <p>共用名額時，同項目的其他批次會自動共用。要跟<b>不同項目</b>共用（例：初驗＋複驗用同一組人力），在「此批次要與誰共用名額？」選「不同預約項目」並勾選項目；這個設定套用整個建案。</p>
 
-          <h3>兩種排法</h3>
-          <div class="g-cards2">
-            <div class="g-card">
-              <div class="g-card-title"><i class="mdi mdi-calendar-edit"></i>依日期設定</div>
-              <ol class="g-mini-steps">
-                <li>日曆點選日期（可多選）</li>
-                <li>「新增時段」：選時段、填預設名額、勾方式 → 新增</li>
-                <li>點已設定的時段，調整各方式名額</li>
-              </ol>
-            </div>
-            <div class="g-card">
-              <div class="g-card-title"><i class="mdi mdi-target"></i>依方式設定</div>
-              <ol class="g-mini-steps">
-                <li>勾選方式／子項目</li>
-                <li>選日期、選時段、填名額</li>
-                <li>按「套用至所選日期 × 時段」</li>
-              </ol>
-            </div>
+          <h3>時段與名額</h3>
+          <div class="g-card">
+            <ol class="g-mini-steps">
+              <li>點日期標籤，勾選要套用的日子；一組日期共用一張時段表</li>
+              <li>輸入時段（例 09:00）按「新增時段」，填時段名額</li>
+              <li>每個方式選一種：不限／限額／不開放</li>
+              <li>某幾天不一樣，按「另一組日期」另外設定</li>
+            </ol>
           </div>
-          <div class="g-tip"><b>各方式名額：</b>勾「不限」或留空＝不限；填 0＝這個方式不開放。各方式合計不能超過時段總名額。</div>
-
-          <h3>日期已被其他批次設定</h3>
-          <p>儲存時會跳出「日期規則設定」，每一天選一種：</p>
           <div class="g-table-wrap">
             <table class="g-table">
               <tbody>
-                <tr><td class="g-nowrap"><b>沿用</b></td><td>用舊批次的時段名額</td></tr>
-                <tr><td class="g-nowrap"><b>獨立</b></td><td>本項目名額獨立，不影響其他預約</td></tr>
-                <tr><td class="g-nowrap"><b>覆蓋</b></td><td>用本批次的設定蓋掉舊的</td></tr>
+                <tr><td class="g-nowrap"><b>不限</b></td><td>和其他方式一起用時段名額</td></tr>
+                <tr><td class="g-nowrap"><b>限額</b></td><td>這個方式最多幾組</td></tr>
+                <tr><td class="g-nowrap"><b>不開放</b></td><td>這個時段不提供這個方式</td></tr>
               </tbody>
             </table>
           </div>
+          <div class="g-tip"><b>時段名額：</b>這個時段總共可以約幾組。所有方式都設了限額時，自動顯示合計。</div>
+
+          <h3>和其他批次共用的日期</h3>
+          <p>同一天的時段設定和其他批次共用時，在這個批次修改只影響本批次；儲存後會提示哪幾天已分開設定。</p>
 
           <h3>批次列表</h3>
           <GuideFigure :src="shot('batch-list')" :width="560" caption="批次管理列表">
@@ -1005,7 +994,7 @@ import { useRoute, useRouter } from 'vue-router';
 import GuideFigure from './GuideFigure.vue';
 import { bookingGuideShotSrc as shot } from './bookingGuideShots';
 
-const UPDATED_AT = '2026-11-24';
+const UPDATED_AT = '2026-12-11';
 
 const sections = [
   { id: 'start', no: '', title: '開始之前' },
@@ -1034,7 +1023,7 @@ const setupFlow = [
 const faqs = [
   { q: '客戶說找不到自己的戶別？', a: '確認該戶「預約系統開關」已打開。' },
   { q: '客戶說「尚未開放」？', a: '依序檢查：系統開放狀態、預約項目客戶可見、批次開放中（依時間或手動開放）、戶別已填批次代號且與批次代號完全一樣。' },
-  { q: '某個方式選不到或沒有日期？', a: '批次裡這個方式的名額是 0 或沒有勾選。新增的方式預設未開放，要到批次開名額。' },
+  { q: '某個方式選不到或沒有日期？', a: '批次的時段表裡這個方式是「不開放」。新增的方式、子選項預設不開放，要到批次的時段表改成不限或限額。' },
   { q: '驗證碼一直錯誤？', a: '比對戶別資料總表「買方身分證(驗證碼)」，英文大小寫要一致；多位買方用「/」分隔。' },
   { q: '一戶有多位買方，身分證(驗證碼)怎麼填？', a: '在戶別資料總表「買方身分證(驗證碼)」填入每位買方的號碼，用「/」隔開，例如 A123456789/B223456789。任一位輸入自己的號碼都能通過，預約、上傳報告、客戶回傳都適用。也可以用空白或「、」分隔。' },
   { q: '還沒約滿怎麼就額滿？', a: '共用名額模式下，同時段其他批次（或共用群組裡其他項目）的預約也會占用名額。' },
@@ -1833,11 +1822,6 @@ onBeforeUnmount(() => {
 .mk-grid2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.mk-grid3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 .mk-panel {

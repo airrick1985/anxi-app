@@ -455,7 +455,7 @@ const getTotalPrice = (data) => Math.round(getHouseholdPrice(data, activePriceMo
 function getUnitPrice(data) {
   const area = parseFloat(data.area_house_ping);
   if (isNaN(area) || area === 0) return '-';
-  return (getTotalPrice(data) / area).toFixed(1);
+  return (getHouseholdPrice(data, activePriceMode.value).total / area).toFixed(2);
 }
 
 /**

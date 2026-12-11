@@ -4047,24 +4047,24 @@ export async function fetchActiveAppointmentsForPreview(projectId) {
 }
 
 /**
- * 將新增的預約方式/子選項在該建案所有有效 dateRule 的每個 slot 標記為「未開放」(寫入 0)。
- * 用途：避免新增方式/子選項時，舊有 slot 因 undefined 被後端 fallback 為「共用時段總名額」。
+ * 將新增的子選項在該建案所有有效 dateRule 的每個 slot 標記為「未開放」(寫入 0)。
+ * 用途：避免新增子選項時，舊有 slot 因 undefined 被後端 fallback 為「共用方式／時段名額」。
  * 僅補入「尚未存在」的 key，不覆寫使用者既有設定。
+ * 方式不必標記：時段沒勾的方式本來就約不到。方式名額以名稱為鍵、不分預約項目，
+ * 補 0 會把其他項目同名且「不限」的方式一起關掉（例：初驗、複驗都有「屋主自驗」）。
+ * 子選項也是以名稱為鍵，呼叫端要先排除其他方式已在使用的同名子選項。
  * @param {string} projectId
- * @param {{ methods?: string[], subOptions?: string[] }} added
+ * @param {{ subOptions?: string[] }} added
  * @returns {Promise<{status: 'success'|'error', updatedRules: number, message?: string}>}
  */
 export async function markNewBookingItemsUnopened(projectId, added) {
   if (!projectId) {
     return { status: 'error', message: 'projectId 必填', updatedRules: 0 };
   }
-  const newMethods = Array.isArray(added?.methods)
-    ? added.methods.filter(m => typeof m === 'string' && m.trim())
-    : [];
   const newSubOptions = Array.isArray(added?.subOptions)
     ? added.subOptions.filter(s => typeof s === 'string' && s.trim())
     : [];
-  if (newMethods.length === 0 && newSubOptions.length === 0) {
+  if (newSubOptions.length === 0) {
     return { status: 'success', updatedRules: 0 };
   }
 
@@ -4089,14 +4089,7 @@ export async function markNewBookingItemsUnopened(projectId, added) {
       Object.keys(newSlots).forEach(time => {
         const slot = newSlots[time];
         if (!slot || typeof slot !== 'object') return;
-        if (!slot.methodLimits || typeof slot.methodLimits !== 'object') slot.methodLimits = {};
         if (!slot.subOptionLimits || typeof slot.subOptionLimits !== 'object') slot.subOptionLimits = {};
-        newMethods.forEach(m => {
-          if (!(m in slot.methodLimits)) {
-            slot.methodLimits[m] = 0;
-            changed = true;
-          }
-        });
         newSubOptions.forEach(s => {
           if (!(s in slot.subOptionLimits)) {
             slot.subOptionLimits[s] = 0;
