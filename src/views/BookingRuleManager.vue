@@ -33,6 +33,16 @@
 
         <v-window v-model="activeTab" :touch="false">
           <v-window-item value="batches" class="pa-4">
+            <v-alert v-if="batchQuotaAlerts.length" type="warning" variant="tonal" density="compact"
+              icon="mdi-calendar-alert" class="mb-3">
+              <div class="d-flex flex-wrap align-center ga-2">
+                <span class="font-weight-bold">{{ batchQuotaAlerts.length }} 個批次名額需確認</span>
+                <v-chip v-for="alert in batchQuotaAlerts" :key="alert.batch.id" size="small" label variant="flat"
+                  :color="alert.issues[0].color" @click="openQuotaAlertInfo(alert.batch)">
+                  {{ batchDisplayLabel(alert.batch) }}・{{ alert.issues.map(i => i.label).join('、') }}
+                </v-chip>
+              </div>
+            </v-alert>
             <v-toolbar flat color="transparent">
               <v-text-field v-model="searchQuery" label="搜尋..." prepend-inner-icon="mdi-magnify" variant="solo-filled"
                 flat density="compact" hide-details clearable class="mr-4" style="max-width: 350px;"></v-text-field>
@@ -96,9 +106,18 @@
                   </v-chip>
                 </template>
                 <template v-slot:item.statusText="{ item }">
-                  <v-chip :color="getBatchStatus(item).color" size="small">
-                    {{ item.statusText }}
-                  </v-chip>
+                  <div class="py-1">
+                    <v-chip :color="getBatchStatus(item).color" size="small">
+                      {{ item.statusText }}
+                    </v-chip>
+                    <div v-if="batchIssueMap[item.id]" class="d-flex flex-wrap ga-1 mt-1">
+                      <v-chip v-for="issue in batchIssueMap[item.id]" :key="issue.key" :color="issue.color"
+                        size="small" label variant="flat" prepend-icon="mdi-alert-circle-outline"
+                        class="text-no-wrap" @click="openQuotaAlertInfo(item)">
+                        {{ issue.label }}
+                      </v-chip>
+                    </div>
+                  </div>
                 </template>
                 <template v-slot:item.openControl="{ item }">
                   <div class="py-2">
@@ -156,6 +175,13 @@
                   </v-card-title>
                   <v-divider></v-divider>
                   <v-card-text class="py-2">
+                    <div v-if="batchIssueMap[item.id]" class="d-flex flex-wrap ga-1 mb-2">
+                      <v-chip v-for="issue in batchIssueMap[item.id]" :key="issue.key" :color="issue.color"
+                        size="small" label variant="flat" prepend-icon="mdi-alert-circle-outline"
+                        @click="openQuotaAlertInfo(item)">
+                        {{ issue.label }}
+                      </v-chip>
+                    </div>
                     <div class="mb-2">
                       <div class="text-caption text-grey-darken-1">批次開放</div>
                       <v-btn-toggle
@@ -3718,6 +3744,10 @@
     <!-- QR Code 產生器 Dialog -->
     <QrCodeGenerator v-model="showQrDialog" :target-url="bookingPageUrl" />
 
+    <!-- 批次名額提醒 -->
+    <BatchQuotaAlertDialog v-model="quotaAlert.show" :mode="quotaAlert.mode" :batch-label="quotaAlert.label"
+      :issues="quotaAlert.issues" @confirm="resolveQuotaAlert(true)" @edit="editFromQuotaAlert" />
+
     <!-- 名額測試（超級管理員） -->
     <BookingQuotaTestDialog v-if="isSuperAdmin" v-model="isQuotaTestOpen" :batch="quotaTestBatch"
       :batches="bookingBatches" :project-id="projectId" :project-name="projectName" />
@@ -3732,13 +3762,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { ref, shallowRef, reactive, computed, onMounted, watch } from 'vue';
 import RichTextEditor from '@/components/RichTextEditor.vue';
 import DynamicFieldEditor from '@/components/DynamicFieldEditor.vue';
 import CustomerMessageConfigDialog from '@/components/CustomerMessageConfigDialog.vue';
 import QrCodeGenerator from '@/components/QrCodeGenerator.vue'; // QR Code 產生器
 import BookingGuideButton from '@/components/BookingGuideButton.vue';
 import BookingQuotaTestDialog from '@/components/BookingQuotaTestDialog.vue';
+import BatchQuotaAlertDialog from '@/components/BatchQuotaAlertDialog.vue';
+import { batchIssues, checkBatchQuota, countAssignedUnits } from '@/utils/batchQuotaHealth';
 import InspProjectSettings from '@/views/admin/InspProjectSettings.vue';
 import inspCategoriesItems from '@/views/admin/inspCategoriesItems.vue';
 import PdfTemplateSettings from '@/components/PdfTemplateSettings.vue';
@@ -3779,6 +3811,7 @@ import {
   syncAppointmentsToSheet,    // 同步預約
   markNewBookingItemsUnopened,
   fetchActiveAppointmentsForPreview, // 批次預覽：讀取有效預約以計算已約/剩餘名額
+  fetchAllHouseholds, // 批次名額提醒：統計指派到批次的戶數
   // 授權流程測試（驗屋授權書格式設定）
   fetchAllUnitsForBooking,
   initiateAuthSigningProcess,
@@ -4182,6 +4215,147 @@ const isBatchGuideVisible = ref(false);
 const batchForm = ref(null);
 const bookingBatches = ref([]);
 
+// --- 批次名額提醒：沒有名額、約滿、日期已過、未指派戶別（客戶前台會看到「無可預約日期」）---
+// 已截止的批次不檢查；規則／預約／戶別在載入批次後背景讀取
+const quotaSource = shallowRef(null); // { projectId, appointments, households, rulesByBatch }
+let quotaLoadToken = 0;
+const quotaAlert = reactive({ show: false, mode: 'info', label: '', issues: [], batch: null });
+let quotaAlertResolve = null;
+
+const batchDisplayLabel = (batch) => `${batch.bookingType || ''}（${batch.batchCode ?? ''}）`;
+const isBatchEnded = (batch) => getBatchStatus(batch).text.startsWith('已截止');
+const taipeiToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' });
+
+// 客戶在前台可選的方式／子選項（與 BookingPage 相同來源）
+const quotaMenuMethods = (bookingType) => {
+  const menu = projectSettings.value.bookingMenu || [];
+  if (!menu.length) {
+    return (projectSettings.value.bookingMethodOptions || []).map(method => ({ method, subOptions: [] }));
+  }
+  const item = menu.find(i => i.title === bookingType && !i.deleted);
+  return (item?.methods || []).filter(m => !m.deleted)
+    .map(m => ({ method: m.title, subOptions: Array.isArray(m.subOptions) ? m.subOptions : [] }));
+};
+
+const computeBatchIssues = (batch, rules, { batches = bookingBatches.value, checkUnits = true } = {}) => {
+  const source = quotaSource.value;
+  const check = checkBatchQuota({
+    batch,
+    batches,
+    groups: projectSettings.value.bookingCapacityGroups || [],
+    menuMethods: quotaMenuMethods(batch.bookingType),
+    rules,
+    appointments: source?.appointments || [],
+    today: taipeiToday(),
+  });
+  // 戶別讀不到（空清單）時不判斷指派，避免誤報
+  const households = source?.households || [];
+  const unitCount = checkUnits && households.length ? countAssignedUnits(households, batch) : null;
+  return batchIssues(check, { unitCount });
+};
+
+const batchIssueMap = computed(() => {
+  const map = {};
+  const source = quotaSource.value;
+  if (!source || source.projectId !== projectId.value) return map;
+  for (const batch of bookingBatches.value) {
+    const rules = source.rulesByBatch[batch.id];
+    if (!rules || isBatchEnded(batch)) continue;
+    const issues = computeBatchIssues(batch, rules);
+    if (issues.length) map[batch.id] = issues;
+  }
+  return map;
+});
+
+const batchQuotaAlerts = computed(() => bookingBatches.value
+  .filter(batch => batchIssueMap.value[batch.id])
+  .map(batch => ({ batch, issues: batchIssueMap.value[batch.id] })));
+
+async function loadBatchQuotaChecks() {
+  const token = ++quotaLoadToken;
+  const pid = projectId.value;
+  const targets = bookingBatches.value.filter(b => b.id && !isBatchEnded(b));
+  if (!pid || !targets.length) {
+    quotaSource.value = null;
+    return;
+  }
+  try {
+    const [appointments, households, ...rulesList] = await Promise.all([
+      fetchActiveAppointmentsForPreview(pid),
+      fetchAllHouseholds(pid),
+      ...targets.map(b => fetchRulesForBatch(b.id, { throwOnError: true })),
+    ]);
+    if (token !== quotaLoadToken) return;
+    const rulesByBatch = {};
+    targets.forEach((b, i) => { rulesByBatch[b.id] = rulesList[i]; });
+    quotaSource.value = { projectId: pid, appointments, households, rulesByBatch };
+  } catch (error) {
+    // 讀取失敗就不顯示提醒，不影響批次管理
+    console.warn('[批次名額提醒] 讀取失敗:', error);
+    if (token === quotaLoadToken) quotaSource.value = null;
+  }
+}
+
+// 手動開放前：重新讀這個批次的規則再檢查（已截止的批次平常不檢查）
+async function checkBatchIssuesNow(batch) {
+  const pid = projectId.value;
+  const cached = quotaSource.value?.projectId === pid ? quotaSource.value : null;
+  const [rules, appointments, households] = await Promise.all([
+    fetchRulesForBatch(batch.id, { throwOnError: true }),
+    cached ? cached.appointments : fetchActiveAppointmentsForPreview(pid),
+    cached ? cached.households : fetchAllHouseholds(pid),
+  ]);
+  if (projectId.value !== pid) return [];
+  quotaSource.value = {
+    projectId: pid, appointments, households,
+    rulesByBatch: { ...(cached?.rulesByBatch || {}), [batch.id]: rules },
+  };
+  return computeBatchIssues(batch, rules);
+}
+
+// 儲存前：以儲存後的結果檢查——只有勾選的日期會寫入，其餘日期維持原本的規則
+// （指派戶別是儲存後的事，不在這裡提醒）
+let editedBatchSavedRules = {}; // 開啟編輯視窗時讀到的規則
+function editedBatchQuotaIssues() {
+  const bookingType = currentBatchTypeRaw.value;
+  if (!bookingType) return [];
+  const rules = { ...editedBatchSavedRules };
+  selectedDaysForEditing.value.forEach(day => {
+    const dateKey = formatDate(day);
+    if (editedBatch.value.dailyRules[dateKey]) rules[dateKey] = editedBatch.value.dailyRules[dateKey];
+  });
+  const batch = { ...editedBatch.value, bookingType, projectId: projectId.value };
+  const batches = [...bookingBatches.value.filter(b => b.id !== batch.id), batch];
+  return computeBatchIssues(batch, rules, { batches, checkUnits: false });
+}
+
+function resolveQuotaAlert(result) {
+  const resolve = quotaAlertResolve;
+  quotaAlertResolve = null;
+  quotaAlert.show = false;
+  if (resolve) resolve(result);
+}
+watch(() => quotaAlert.show, (show) => { if (!show) resolveQuotaAlert(false); });
+
+function openQuotaAlertInfo(batch) {
+  const issues = batchIssueMap.value[batch.id];
+  if (!issues) return;
+  Object.assign(quotaAlert, { mode: 'info', label: batchDisplayLabel(batch), issues, batch, show: true });
+}
+
+// 確認視窗：回傳是否仍要繼續
+function confirmQuotaAlert(mode, label, issues) {
+  resolveQuotaAlert(false);
+  Object.assign(quotaAlert, { mode, label, issues, batch: null, show: true });
+  return new Promise(resolve => { quotaAlertResolve = resolve; });
+}
+
+function editFromQuotaAlert() {
+  const batch = bookingBatches.value.find(b => b.id === quotaAlert.batch?.id);
+  quotaAlert.show = false;
+  if (batch) openBatchDialog(batch);
+}
+
 // --- 預約項目未建立預約方式提醒 ---
 const openBookingMenuPanel = ref(null); // 「預約選單與人員」目前展開的項目（以 title 為值）
 const setOpenBookingMenuPanel = (v) => { openBookingMenuPanel.value = v; };
@@ -4330,6 +4504,23 @@ async function setBatchOpenMode(item, mode) {
   const label = `${item.bookingType}（${item.batchCode}）`;
   batchOpenSavingId.value = item.id;
   batchOpenSavingMode.value = mode;
+  // 手動開放前：沒有名額或沒有戶別時先確認（檢查失敗不擋開放）
+  if (mode === 'open') {
+    let issues = [];
+    try {
+      issues = await checkBatchIssuesNow(item);
+    } catch (error) {
+      console.warn('[批次名額提醒] 開放前檢查失敗:', error);
+    }
+    if (issues.length) {
+      batchOpenSavingId.value = '';
+      batchOpenSavingMode.value = '';
+      if (!(await confirmQuotaAlert('open', label, issues))) return;
+      if (batchOpenSavingId.value) return;
+      batchOpenSavingId.value = item.id;
+      batchOpenSavingMode.value = mode;
+    }
+  }
   try {
     const res = await saveBookingBatch({ id: item.id, openOverride });
     if (res.status !== 'success') throw new Error(res.message);
@@ -5695,6 +5886,7 @@ const saveMethod = async () => {
     } finally {
       isSavingSettings.value = false;
     }
+    loadBatchQuotaChecks();
   }
 };
 
@@ -6668,6 +6860,7 @@ async function loadDataForProject() {
     showSnackbar(`錯誤：找不到建案 ID ${projectId.value}`, 'error');
   }
   isLoading.value = false;
+  loadBatchQuotaChecks();
   noMethodListPrompted.value = false;
   promptNoMethodForBatchList();
 }
@@ -6703,6 +6896,7 @@ async function openBatchDialog(item = null) {
         }
       }
     }
+    editedBatchSavedRules = JSON.parse(JSON.stringify(dailyRules));
     // 3. 使用處理過後的 itemFromServer
     // 載入 quotaMode 並暫存原始值（用於偵測是否修改並顯示警告）
     // 共用範圍：優先用已存值；舊批次未存則依「該預約項目是否已在含 ≥2 項目的群組」推斷
@@ -6729,6 +6923,7 @@ async function openBatchDialog(item = null) {
       customBookingType.value = item.bookingType;
     }
   } else {
+    editedBatchSavedRules = {};
     editedBatch.value = { ...defaultBatch, dailyRules: {}, subOptionTotalLimits: [], quotaMode: 'shared' };
   }
 
@@ -7134,6 +7329,15 @@ async function initiateSaveProcess() {
         'error'
       );
       return;
+    }
+  }
+
+  // 有方式／子選項沒有名額時先確認（還沒選日期時交給下面的日期檢查）
+  if (selectedDaysForEditing.value.length > 0) {
+    const issues = editedBatchQuotaIssues();
+    if (issues.length) {
+      const label = `${currentBatchTypeLabel.value}（${editedBatch.value.batchCode ?? ''}）`;
+      if (!(await confirmQuotaAlert('save', label, issues))) return;
     }
   }
 

@@ -3936,9 +3936,10 @@ export async function saveBatchWithRules(payload) {
 /**
  * [V2 - 冷刪除版] 獲取指定批次的所有 *有效* 每日規則 (給編輯畫面使用)
  * @param {string} batchId - 批次的文件 ID
+ * @param {{ throwOnError?: boolean }} [options] - throwOnError：讀取失敗時拋出錯誤（預設回傳空物件）
  * @returns {Promise<object>} - 返回以日期為 key 的規則物件
  */
-export async function fetchRulesForBatch(batchId) {
+export async function fetchRulesForBatch(batchId, { throwOnError = false } = {}) {
   // ✓【修改】函數內部邏輯增加 isDeleted 過濾
   try {
     // 步驟 1: 透過 batchId 查找所有 *未被刪除* 的關聯 ruleId
@@ -4006,6 +4007,7 @@ export async function fetchRulesForBatch(batchId) {
     return rules;
   } catch (e) {
     console.error(`[api.js] fetchRulesForBatch: Error fetching rules for batch ${batchId}:`, e); // ✓ Log 錯誤
+    if (throwOnError) throw e; // 名額檢查：讀取失敗不可當成「沒有規則」
     return {}; // 發生錯誤時回傳空物件
   }
 }
@@ -4687,6 +4689,27 @@ export const uploadInspectionHouseholds = async (projectId, householdsData) => {
  */
 export const syncInspectionFromSales = async (payload) => {
   const fn = httpsCallable(functions, 'syncInspectionFromSales', { timeout: 300000 });
+  const result = await fn(payload);
+  return result.data;
+};
+
+/**
+ * 戶別資料總表欄位權限：可設定的人員名單＋目前設定（需「戶別資料總表管理」）。失敗時丟出錯誤。
+ * @param {{ userKey: string, projectId: string }} payload
+ * @returns {Promise<{ members: { userKey: string, name: string }[], access: Object<string, { readonly: string[], hidden: string[] }> }>}
+ */
+export const getHouseholdColumnAccess = async (payload) => {
+  const fn = httpsCallable(functions, 'getHouseholdColumnAccess');
+  const result = await fn(payload);
+  return result.data;
+};
+
+/**
+ * 戶別資料總表欄位權限：儲存。entries[].access 為 null＝清除（回到全部可編輯）。失敗時丟出錯誤。
+ * @param {{ userKey: string, projectId: string, entries: { targetUserKey: string, access: { readonly: string[], hidden: string[] } | null }[] }} payload
+ */
+export const saveHouseholdColumnAccess = async (payload) => {
+  const fn = httpsCallable(functions, 'saveHouseholdColumnAccess');
   const result = await fn(payload);
   return result.data;
 };

@@ -106,6 +106,7 @@ const {
   toTaipeiDateStr, taipeiMidnight, buildBookingChanges, resolveNotifyRecipients, escapeHtml,
 } = require('./bookingChangeNotify');
 const { getBatchOpenOverride, BATCH_MANUALLY_CLOSED_MESSAGE } = require('./utils/batchOpenOverride');
+const { slotRemaining } = require('./utils/slotRemaining');
 
 const { HttpsError, onRequest } = require("firebase-functions/v2/https");
 // 帳號停用守衛：onCall 執行前先擋下已停用的操作者（人員管理一鍵停用）
@@ -15985,93 +15986,15 @@ async function _handleGetAvailableSlots(data) {
         const slotInfo = rule.slots[timeSlot];
         if (slotInfo && Array.isArray(slotInfo.methods) && slotInfo.methods.includes(bookingMethod)) {
           const bookingKey = `${dateStr}_${timeSlot}`;
-          let remaining;
-
-          // 名額計算邏輯（根據新規則調整）
-          // 1. 若有子選項且該子選項在 subOptionLimits 中有定義（包括 0），使用該名額
-          // 2. 若子選項未在 subOptionLimits 中定義，共用時段總名額上限的剩餘部分
-          // 3. 若方式有設定名額，使用方式名額（與時段總名額上限搭配）
-          if (subOption && slotInfo.subOptionLimits && subOption in slotInfo.subOptionLimits) {
-            // 子選項在 subOptionLimits 中有定義（包括 0 或 null）：使用子選項名額
-            const subCap = slotInfo.subOptionLimits[subOption] ?? 0;
-
-            // ✓【防呆】如果子選項名額為 0，表示不提供此子選項，直接跳過（DEV 代填模式下不跳過）
-            if (subCap === 0 && !isDevBypass) {
-              console.log(`[${functionName}] SKIP: Time slot ${timeSlot} on ${dateStr} has sub-option cap 0 for ${subOption}.`);
-              continue;
-            }
-
-            const subCurrentBookings = subOptionBookingsCount[`${bookingKey}_${subOption}`] || 0;
-            remaining = Math.max(0, subCap - subCurrentBookings);
-          } else if (subOption && slotInfo.maxCapacity) {
-            // 子選項未設定名額，有時段總名額上限：共用剩餘部分
-            // 計算所有子選項的合計預約數
-            let totalSubOptionBookings = 0;
-            for (const sub in slotInfo.subOptionLimits || {}) {
-              totalSubOptionBookings += subOptionBookingsCount[`${bookingKey}_${sub}`] || 0;
-            }
-            remaining = Math.max(0, slotInfo.maxCapacity - totalSubOptionBookings);
-          } else if (slotInfo.methodLimits?.[bookingMethod] !== undefined || slotInfo.maxCapacity !== null && slotInfo.maxCapacity !== undefined) {
-            // 新邏輯：考慮方式獨立名額和時段總名額上限
-            const methodCap = slotInfo.methodLimits?.[bookingMethod] || 0;
-            const methodCurrentBookings = methodBookingsCount[`${bookingKey}_${bookingMethod}`] || 0;
-
-            // 計算所有有填寫名額的方式的合計預約數（用於驗證是否超過 maxCapacity）
-            let totalAssignedBookings = 0;
-            let totalAssignedCapacity = 0;
-            for (const method in slotInfo.methodLimits || {}) {
-              const cap = slotInfo.methodLimits[method] || 0;
-              if (cap > 0) {
-                totalAssignedCapacity += cap;
-                totalAssignedBookings += methodBookingsCount[`${bookingKey}_${method}`] || 0;
-              }
-            }
-
-            const maxCapacity = slotInfo.maxCapacity;
-
-            if (methodCap > 0) {
-              // 此方式有設定名額：使用方式自身的名額
-              remaining = Math.max(0, methodCap - methodCurrentBookings);
-
-              // 若有時段總名額上限，檢查是否超過
-              if (maxCapacity && totalAssignedCapacity > maxCapacity) {
-                // 超過總名額：該方式的可用名額被限制
-                const usedCapacity = totalAssignedBookings;
-                const remainingFromMax = Math.max(0, maxCapacity - usedCapacity);
-                remaining = Math.min(remaining, remainingFromMax);
-              }
-            } else if (methodCap === 0) {
-              // ✓【防呆】此方式名額設為 0，表示不提供此方式，直接跳過（DEV 代填模式下不跳過）
-              if (!isDevBypass) {
-                console.log(`[${functionName}] SKIP: Time slot ${timeSlot} on ${dateStr} has method cap 0 for ${bookingMethod}.`);
-                continue;
-              }
-              remaining = 0;
-            } else {
-              // 此方式未設定名額：共用時段總名額上限中的剩餘部分
-              if (maxCapacity) {
-                const usedCapacity = totalAssignedBookings;
-                const remainingFromMax = Math.max(0, maxCapacity - usedCapacity);
-                remaining = remainingFromMax;
-              } else {
-                // 無時段總名額上限，向下相容：使用全局 capacity
-                const cap = slotInfo.capacity || 0;
-                const currentBookings = bookingsCount[bookingKey] || 0;
-                remaining = Math.max(0, cap - currentBookings);
-              }
-            }
-          } else {
-            // 向下相容：舊有全局 capacity
-            const cap = slotInfo.capacity || 0;
-
-            // ✓【防呆】如果全局 capacity 為 0，表示不提供此時段，直接跳過（DEV 代填模式下不跳過）
-            if (cap === 0 && !isDevBypass) {
-              console.log(`[${functionName}] SKIP: Time slot ${timeSlot} on ${dateStr} has global capacity 0.`);
-              continue;
-            }
-
-            const currentBookings = bookingsCount[bookingKey] || 0;
-            remaining = Math.max(0, cap - currentBookings);
+          // 名額規則見 utils/slotRemaining.js：子選項名額 > 方式名額 > 時段名額；名額 0＝不提供，直接跳過
+          let remaining = slotRemaining(slotInfo, bookingMethod, subOption, {
+            total: bookingsCount[bookingKey] || 0,
+            ofMethod: method => methodBookingsCount[`${bookingKey}_${method}`] || 0,
+            ofSub: sub => subOptionBookingsCount[`${bookingKey}_${sub}`] || 0,
+          }, isDevBypass);
+          if (remaining === null) {
+            console.log(`[${functionName}] SKIP: Time slot ${timeSlot} on ${dateStr} has no quota for ${bookingMethod}${subOption ? ` / ${subOption}` : ''}.`);
+            continue;
           }
 
           remaining = Math.min(remaining, totalQuota.remaining);
@@ -32406,6 +32329,10 @@ exports.runScheduledUpdates = scheduledUpdates.runScheduledUpdates;
 
 // 驗屋預約戶別資料總表：手動同步銷控戶別資料（比對預覽後只寫入勾選的差異）。
 exports.syncInspectionFromSales = require('./inspectionSalesSync').syncInspectionFromSales;
+
+// 驗屋預約「戶別資料總表」欄位權限（具「戶別資料總表管理」者逐人設定可檢視／可編輯的欄位）
+exports.getHouseholdColumnAccess = require('./householdColumnAccess').getHouseholdColumnAccess;
+exports.saveHouseholdColumnAccess = require('./householdColumnAccess').saveHouseholdColumnAccess;
 
 // 賞屋預約加入行事曆：Apple 裝置回傳 .ics，其他裝置轉到 Google 日曆。
 exports.viewingReservationCalendar = require('./viewingReservationCalendar').viewingReservationCalendar;

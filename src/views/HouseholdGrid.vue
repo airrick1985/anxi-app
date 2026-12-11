@@ -34,16 +34,25 @@
   </div>
   <div class="hg-actions">
     <template v-if="activeSheet === 'grid'">
-      <button type="button" class="mac-icon-btn" title="自訂欄位" aria-label="自訂欄位" @click="openFieldDefinitionDialog">
+      <button type="button" class="mac-icon-btn" data-tip="還原上一步" aria-label="還原上一步" :disabled="!canUndo" @click="undoLastStep">
+        <v-icon size="20">mdi-undo</v-icon>
+      </button>
+      <button type="button" class="mac-icon-btn" data-tip="欄位" aria-label="欄位" :disabled="!gridApi" @click="openColumnPrefs">
+        <v-icon size="20">mdi-view-column-outline</v-icon>
+      </button>
+      <button v-if="canManageColumnAccess" type="button" class="mac-icon-btn" data-tip="欄位權限" aria-label="欄位權限" @click="openColumnAccess">
+        <v-icon size="20">mdi-table-lock</v-icon>
+      </button>
+      <button type="button" class="mac-icon-btn" data-tip="自訂欄位" aria-label="自訂欄位" @click="openFieldDefinitionDialog">
         <v-icon size="20">mdi-table-column-plus-after</v-icon>
       </button>
-      <button type="button" class="mac-icon-btn" title="同步銷控資料" aria-label="同步銷控資料" @click="openSalesSyncDialog()">
+      <button type="button" class="mac-icon-btn" data-tip="同步銷控資料" aria-label="同步銷控資料" @click="openSalesSyncDialog()">
         <v-icon size="20">mdi-database-sync-outline</v-icon>
       </button>
-      <button type="button" class="mac-icon-btn" title="下載戶別資料" aria-label="下載戶別資料" @click="exportDialog = true">
+      <button type="button" class="mac-icon-btn" data-tip="下載戶別資料" aria-label="下載戶別資料" @click="exportDialog = true">
         <v-icon size="20">mdi-download</v-icon>
       </button>
-      <button type="button" class="mac-icon-btn" title="上傳戶別資料" aria-label="上傳戶別資料" @click="uploadDialog = true">
+      <button type="button" class="mac-icon-btn" data-tip="上傳戶別資料" aria-label="上傳戶別資料" @click="uploadDialog = true">
         <v-icon size="20">mdi-upload</v-icon>
       </button>
     </template>
@@ -100,9 +109,10 @@
     v-if="hasInitialDataLoaded"
     class="ag-theme-alpine"
     style="width: 100%; height: 100%;"
-    :columnDefs="finalColDefs"
+    :columnDefs="gridColDefs"
     :rowData="rowData"
     :defaultColDef="defaultColDef"
+    :maintainColumnOrder="true"
     :sideBar="sideBarConfig"
     :localeText="AG_GRID_LOCALE_TW"
     :getRowId="getRowId"
@@ -112,6 +122,10 @@
     @cell-value-changed="onCellValueChanged"
     @model-updated="updateRowCounts"
     @filter-changed="updateRowCounts"
+    @column-moved="onColumnLayoutChanged"
+    @column-visible="onColumnLayoutChanged"
+    @column-pinned="onColumnLayoutChanged"
+    @new-columns-loaded="onNewColumnsLoaded"
   >
   </ag-grid-vue>
 </div>
@@ -208,6 +222,25 @@
    :reserved-names="reservedFieldInfo.names"
    :reserved-keys="reservedFieldInfo.keys"
    @notify="showCustomFieldNotice"
+ />
+
+ <!-- 個人欄位：順序／顯示／凍結，調整即套用並存到帳號（每個建案各一份） -->
+ <ColumnPrefsDialog
+   v-if="columnPrefsMounted"
+   v-model="isColumnPrefsOpen"
+   :items="columnPrefsItems"
+   @change="applyColumnPrefsItems"
+   @reset="resetColumnPrefs"
+ />
+
+ <!-- 欄位權限：具「戶別資料總表管理」者逐人設定 -->
+ <ColumnAccessDialog
+   v-if="columnAccessMounted"
+   v-model="isColumnAccessOpen"
+   :project-id="projectId"
+   :user-key="userStore.user?.key || ''"
+   :groups="columnAccessGroups"
+   @saved="onColumnAccessSaved"
  />
 
  <!-- 同步銷控資料（手動比對後寫入勾選的差異） -->
@@ -363,6 +396,34 @@
        <button type="button" class="mac-btn" :disabled="isMarkingDownloaded" @click="isConfirmingMarkDownloaded = false">取消</button>
        <button type="button" class="mac-btn mac-btn--primary" :disabled="isMarkingDownloaded" @click="executeMarkDownloaded">
          {{ isMarkingDownloaded ? '處理中…' : '確認標記' }}
+       </button>
+     </div>
+   </v-card>
+ </v-dialog>
+
+ <!-- 框選多格修改／表頭全選開關／還原上一步：寫入前確認 -->
+ <v-dialog :model-value="bulkConfirm.show" max-width="420" persistent content-class="mac-dialog-fit" @keydown.esc="cancelBulkConfirm">
+   <v-card class="mac-sheet">
+     <div class="mac-sheet-section hg-bulk-confirm">
+       <v-icon size="20" :color="bulkConfirm.mode === 'clear' ? '#d62d20' : '#0071e3'">{{ BULK_CONFIRM_ICON[bulkConfirm.mode] }}</v-icon>
+       <div class="hg-confirm-target hg-bulk-confirm-msg">{{ bulkConfirm.message }}</div>
+     </div>
+     <ul v-if="bulkConfirm.columns.length > 1" class="hg-confirm-list hg-bulk-confirm-cols">
+       <li v-for="col in bulkConfirm.columns" :key="col.colId || col.headerName">
+         <span class="hg-bulk-confirm-name">{{ col.headerName }}</span><span class="hg-bulk-confirm-count">{{ col.count }} 筆</span>
+       </li>
+     </ul>
+     <div class="mac-sheet-foot">
+       <span class="mac-spacer"></span>
+       <button type="button" class="mac-btn" :disabled="bulkConfirm.saving" @click="cancelBulkConfirm">取消</button>
+       <button
+         type="button"
+         class="mac-btn"
+         :class="bulkConfirm.mode === 'clear' ? 'mac-btn--danger-fill' : 'mac-btn--primary'"
+         :disabled="bulkConfirm.saving"
+         @click="acceptBulkConfirm"
+       >
+         {{ bulkConfirm.saving ? '處理中…' : BULK_CONFIRM_OK[bulkConfirm.mode] }}
        </button>
      </div>
    </v-card>
@@ -1032,7 +1093,7 @@
 
 
 <script setup>
-import { ref, onMounted, onUnmounted, computed, reactive, watch, defineAsyncComponent } from 'vue';
+import { ref, shallowRef, onMounted, onUnmounted, computed, reactive, watch, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useProjectStore } from '@/store/projectStore';
 import { useUserStore } from '@/store/user';
@@ -1068,11 +1129,23 @@ import RichTextEditor from '@/components/RichTextEditor.vue';
 import { functions, storage } from '@/firebase';
 import { httpsCallable } from 'firebase/functions';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { Timestamp } from 'firebase/firestore';
+import { Timestamp, deleteField } from 'firebase/firestore';
 import { AREA_FIELDS, isAreaNumberField, toNumber as toAreaNumber, fmtFixed, fmtMoney } from '@/utils/areaSettlement';
 import DynamicFormRenderer from '@/components/DynamicFormRenderer.vue';
 import CustomFieldManager from '@/components/household/CustomFieldManager.vue';
 import { buildCustomFieldColDef, customFieldKey, isNumericFieldType, excelNumberFormat, parseNumberInput, coerceCellForField } from '@/utils/customFields';
+import {
+  SYNCED_EDIT_SOURCE, HOUSEHOLD_DATE_FIELDS, dedupeCellChanges, summarizeCellChanges, summarizeUndoCells, buildConfirmMessage,
+  buildHouseholdUpdates, normalizeDateValue, writeInChunks, readStoredField, splitUndoCells, buildUndoUpdates, pushUndoStep,
+} from '@/utils/householdGridEdits';
+import { parseDateInput } from '@/utils/dateInput';
+import {
+  MANAGE_SYSTEM, columnKey, isAccessExempt, describeColumns, applyColumnAccess, prefsKey, parseColumnPrefs,
+  buildColumnState, extractColumnPrefs, sameColumnPrefs, sortByPinned, LOCKED_KEYS,
+} from '@/utils/householdColumnAccess';
+// 個人欄位／欄位權限：第一次開啟才載入
+const ColumnPrefsDialog = defineAsyncComponent(() => import('@/components/household/ColumnPrefsDialog.vue'));
+const ColumnAccessDialog = defineAsyncComponent(() => import('@/components/household/ColumnAccessDialog.vue'));
 // 交屋控管表：切換到該分頁才載入
 const HandoverControlBoard = defineAsyncComponent(() => import('@/components/household/HandoverControlBoard.vue'));
 // 面積找補：切換到該分頁才載入
@@ -1343,12 +1416,22 @@ const buildAppointmentMap = (appointmentsList) => {
 const projectName = computed(() => projectStore.idToNameMap[projectId.value] || '讀取中...');
 const pageTitle = computed(() => `${projectName.value} - 戶別資料總表`);
 const getRowId = (params) => params.data._docId;
-// 讓 Grid 內的元件（如表頭全選開關）能顯示頁面提示訊息
+// 讓 Grid 內的元件（如表頭全選開關）能顯示頁面提示訊息、共用多格修改的確認對話框與還原堆疊
 const gridContext = {
   notify: (text, color = 'success') => {
     snackbar.text = text;
     snackbar.color = color;
     snackbar.show = true;
+  },
+  /** @param {{ columns: {headerName: string, count: number}[], clearing?: boolean }} summary @returns {Promise<boolean>} */
+  confirmBulkChange: ({ columns, clearing = false }) => new Promise((resolve) => {
+    const mode = clearing ? 'clear' : 'edit';
+    enqueueBulkConfirm({ kind: 'ask', summary: { columns, mode, message: buildConfirmMessage(columns, clearing ? '清空' : '修改') }, resolve });
+  }),
+  /** 寫入並記成一步可還原；cells：{ docId, field, colId, headerName, unitId, before, after }[]；失敗丟錯 */
+  writeWithUndo: async (updates, cells) => {
+    await trackWrite(writeInChunks(updates, batchUpdateHouseholds));
+    recordUndoStep(cells);
   },
 };
 
@@ -2575,6 +2658,8 @@ const baseColDefs = computed(() => {
       headerName: '銷售人員', field: 'salesperson', editable: true, width: 140,
       // 存陣列、顯示以「、」串接；編輯時輸入空白/逗號/頓號分隔的多人姓名
       valueFormatter: (params) => formatSalespersons(params.value, '、', ''),
+      // 資料是陣列時 AG Grid 推斷為 object 型別，預設 parser 一律回 null（編輯／貼上會清空）；保留輸入文字，存檔時再解析
+      valueParser: (params) => params.newValue,
     },
     { headerName: '買方姓名', field: 'buyerName', editable: true },
      { headerName: '備註', field: 'remarks', editable: true, minWidth: 250 },
@@ -2583,7 +2668,16 @@ const baseColDefs = computed(() => {
     { headerName: '買方身分證(驗證碼)', field: 'buyerIdNumber', editable: true },
     { headerName: '車位', field: 'parkingLots', editable: true },
     { headerName: '門牌', field: 'address', editable: true, minWidth: 250 },
-    { headerName: '撥款日', field: 'appropriationDate', filter: 'agDateColumnFilter', valueFormatter: dateFormatter, editable: true, cellEditor: DateCellEditor },
+    {
+      headerName: '撥款日', field: 'appropriationDate', filter: 'agDateColumnFilter', valueFormatter: dateFormatter, editable: true, cellEditor: DateCellEditor,
+      // 自訂 parser 讓 AG Grid 不推斷成 date 型別：內建只認 yyyy-mm-dd，貼上複製出來的 2026/12/05 會變成清空
+      // 認不出的文字原樣保留，寫入前略過並還原
+      valueParser: (p) => {
+        if (p.newValue == null || p.newValue instanceof Date) return p.newValue;
+        const d = parseDateInput(p.newValue);
+        return d === undefined ? p.newValue : d;
+      },
+    },
     { headerName: '初驗批次', field: 'initialInspectionBatch', editable: true },
     { headerName: '複驗批次', field: 'reInspectionBatch', editable: true },
     { headerName: '初驗報告上傳開關', field: 'initialReportUploadSwitch', editable: true, width: 180, cellRenderer: SwitchRenderer, headerComponent: SwitchHeaderRenderer },
@@ -2676,14 +2770,10 @@ const dynamicColDefs = computed(() => {
         },
         valueSetter: params => {
           const newVal = params.newValue || '';
-          if (!params.data.customBatches) {
-            params.data.customBatches = {};
-          }
-          if (params.data.customBatches[type] !== newVal) {
-            params.data.customBatches[type] = newVal;
-            return true; // 告知 AG-Grid 資料有更新，這會觸發 onCellValueChanged
-          }
-          return false;
+          if (params.data.customBatches?.[type] === newVal) return false;
+          // 換新物件不就地改：customBatches 與 Firestore 監聽保留的那份共用參照，取消／失敗時要靠那份還原
+          params.data.customBatches = { ...(params.data.customBatches || {}), [type]: newVal };
+          return true; // 告知 AG-Grid 資料有更新，這會觸發 onCellValueChanged
         }
       });
     });
@@ -2833,6 +2923,134 @@ const exportColumnGroups = computed(() => {
   }
   return groups.filter(g => g.items.length > 0);
 });
+
+// ───────────── 欄位權限（管理者逐人設定）＋個人欄位偏好（順序／顯示／凍結） ─────────────
+// 權限只作用在這張表格：隱藏的欄位不建立、僅檢視的欄位不可編輯；下載／上傳／整合資訊／控管表不受影響
+// 系統管理員與具「戶別資料總表管理」者不受限制，並可設定其他人
+const canManageColumnAccess = computed(() => isAccessExempt({
+  roles: userStore.currentUserRoles,
+  systems: userStore.user?.permissions?.[projectId.value]?.systems || [],
+}));
+const myColumnAccess = computed(() => {
+  if (canManageColumnAccess.value) return null;
+  return projectConfig.value?.householdColumnAccess?.[userStore.user?.key] || null;
+});
+// 表格實際使用的欄位定義（finalColDefs 仍是完整欄位，供下載、上傳、權限設定使用）
+const gridColDefs = computed(() => applyColumnAccess(finalColDefs.value, myColumnAccess.value));
+
+const columnAccessMounted = ref(false);
+const isColumnAccessOpen = ref(false);
+const openColumnAccess = () => {
+  columnAccessMounted.value = true;
+  isColumnAccessOpen.value = true;
+};
+// 設定視窗的欄位清單：沿用下載視窗的分組，加上「本來可不可編輯／固定顯示」
+const columnAccessGroups = computed(() => {
+  const meta = new Map(describeColumns(finalColDefs.value).map(c => [c.key, c]));
+  return exportColumnGroups.value
+    .map(g => ({ key: g.key, label: g.label, items: g.items.map(i => meta.get(i.key)).filter(Boolean) }))
+    .filter(g => g.items.length > 0);
+});
+const onColumnAccessSaved = (access) => {
+  projectConfig.value = { ...(projectConfig.value || {}), householdColumnAccess: access };
+  notify('欄位權限已儲存');
+};
+
+// 個人欄位偏好：拖表頭、側邊欄位面板、「欄位」清單的調整都記到帳號（每個建案各一份），不記欄寬
+// 欄位定義更新時 AG Grid 會保留目前順序（maintainColumnOrder），新出現的欄位再依偏好排回預設位置
+const prefColumns = computed(() => gridColDefs.value
+  .filter(def => columnKey(def))
+  .map(def => ({ key: columnKey(def), label: def.headerName || columnKey(def), defaultPinned: def.initialPinned || null })));
+let columnPrefs = null; // 目前套用的偏好（null＝預設）
+let columnPrefsStorageKey = '';
+let columnPrefsReady = false;
+let columnPrefsSaveTimer = null;
+const COLUMN_PREFS_SAVE_DELAY_MS = 800;
+// 只有這些來源是使用者自己調整（拖表頭、側邊欄位面板、欄位選單）；程式套用、欄位定義更新、表格自動調整都不記
+const USER_LAYOUT_SOURCES = new Set(['uiColumnMoved', 'uiColumnDragged', 'toolPanelUi', 'toolPanelDragAndDrop', 'contextMenu', 'columnMenu']);
+// 畫面太窄時 AG Grid 會自動取消凍結（來源 viewportSizeFeature）：這些欄位的凍結以偏好為準，不能把「被取消」存進帳號
+const autoUnpinnedCols = new Set();
+
+const applyColumnPrefs = () => {
+  gridApi.value?.applyColumnState({ state: buildColumnState(prefColumns.value, columnPrefs), applyOrder: true });
+};
+const initColumnPrefs = () => {
+  columnPrefsStorageKey = prefsKey(projectId.value);
+  columnPrefs = parseColumnPrefs(userStore.currentUserPreferences[columnPrefsStorageKey]);
+  applyColumnPrefs();
+  columnPrefsReady = true;
+};
+const saveColumnPrefs = () => {
+  clearTimeout(columnPrefsSaveTimer);
+  columnPrefsSaveTimer = null;
+  if (columnPrefsStorageKey) userStore.updateUserPreferences({ [columnPrefsStorageKey]: columnPrefs });
+};
+const commitColumnPrefs = (next) => {
+  if (sameColumnPrefs(next, columnPrefs)) return;
+  columnPrefs = parseColumnPrefs(next);
+  clearTimeout(columnPrefsSaveTimer);
+  columnPrefsSaveTimer = setTimeout(saveColumnPrefs, COLUMN_PREFS_SAVE_DELAY_MS);
+};
+// 表格目前的欄位狀態；被自動取消凍結的欄位換回偏好（或預設）的凍結設定
+const readGridColumnState = () => {
+  const state = gridApi.value.getColumnState();
+  if (autoUnpinnedCols.size === 0) return state;
+  const intended = new Map(buildColumnState(prefColumns.value, columnPrefs).map(s => [s.colId, s.pinned]));
+  return state.map(s => (autoUnpinnedCols.has(s.colId) && !s.pinned ? { ...s, pinned: intended.get(s.colId) || null } : s));
+};
+const readColumnPrefsFromGrid = () => extractColumnPrefs(readGridColumnState(), prefColumns.value);
+
+const onColumnLayoutChanged = (event) => {
+  if (event.type === 'columnPinned') {
+    const ids = (event.columns || []).map(c => c.getColId());
+    if (event.source === 'viewportSizeFeature' && !event.pinned) ids.forEach(id => autoUnpinnedCols.add(id));
+    else ids.forEach(id => autoUnpinnedCols.delete(id));
+  }
+  if (!columnPrefsReady || !USER_LAYOUT_SOURCES.has(event.source)) return;
+  if (event.type === 'columnMoved' && event.finished === false) return; // 拖曳途中
+  commitColumnPrefs(readColumnPrefsFromGrid());
+  if (isColumnPrefsOpen.value) refreshColumnPrefsItems();
+};
+// 欄位定義更新（例：新增自訂欄位）後重新套用，新欄位才會排在預設位置而不是最後面
+const onNewColumnsLoaded = () => {
+  if (columnPrefsReady) applyColumnPrefs();
+};
+
+const columnPrefsMounted = ref(false);
+const isColumnPrefsOpen = ref(false);
+const columnPrefsItems = ref([]); // 「欄位」清單：[{ colId, label, hide, pinned, locked }]
+const refreshColumnPrefsItems = () => {
+  if (!gridApi.value) return;
+  const labels = new Map(prefColumns.value.map(c => [c.key, c.label]));
+  columnPrefsItems.value = sortByPinned(readGridColumnState().filter(s => labels.has(s.colId))).map(s => ({
+    colId: s.colId,
+    label: labels.get(s.colId),
+    hide: !!s.hide,
+    pinned: s.pinned === true ? 'left' : (s.pinned || null),
+    locked: LOCKED_KEYS.includes(s.colId),
+  }));
+};
+const openColumnPrefs = () => {
+  if (!gridApi.value) return;
+  refreshColumnPrefsItems();
+  columnPrefsMounted.value = true;
+  isColumnPrefsOpen.value = true;
+};
+const applyColumnPrefsItems = (items) => {
+  if (!gridApi.value) return;
+  const state = items.map(i => ({ colId: i.colId, hide: !!i.hide && !i.locked, pinned: i.pinned || null }));
+  gridApi.value.applyColumnState({ state, applyOrder: true });
+  // 以清單為準（不從表格讀回）：窄螢幕凍結不了的欄位，設定仍照使用者選的存
+  commitColumnPrefs(extractColumnPrefs(state, prefColumns.value));
+  refreshColumnPrefsItems();
+};
+const resetColumnPrefs = () => {
+  if (!gridApi.value) return;
+  columnPrefs = null;
+  applyColumnPrefs();
+  refreshColumnPrefsItems();
+  saveColumnPrefs();
+};
 
 /** @param {string[]} [selectedKeys] 要匯出的欄位（未傳＝全部）；文件ID 一律匯出 */
 const exportToExcel = (selectedKeys) => {
@@ -3225,6 +3443,7 @@ const onInvalidCustomNumber = (def) => {
 const onGridReady = (params) => {
   console.log("AG Grid 已就緒");
   gridApi.value = params.api;
+  initColumnPrefs();
   updateRowCounts();
 };
 
@@ -3305,81 +3524,30 @@ const clearAllFilters = () => {
 };
 
 
-// 旗標：是否正在進行批次動作
-const isBatchProcessing = ref(false);
+// ───────────── 儲存格修改：收齊同一次操作再寫入，2 格以上先確認 ─────────────
+// 貼上、Delete、剪下、Ctrl+Enter 由 AG Grid 同步連發多個 cellValueChanged（派送到這裡時同一批一起到），短暫等待即可收齊
+const CELL_CHANGE_SETTLE_MS = 30;
+let pendingCellChanges = [];
+let cellChangeTimer = null;
+// Firestore 監聽最後收到的戶別資料（docId → 資料）：還沒寫入的格子以它為原值，取消／失敗時用它還原畫面，也是還原上一步的比對基準
+let latestHouseholdMap = new Map();
 
+const bulkConfirm = reactive({ show: false, saving: false, message: '', columns: [], mode: 'edit' });
+const BULK_CONFIRM_ICON = { edit: 'mdi-pencil-outline', clear: 'mdi-eraser', undo: 'mdi-undo' };
+const BULK_CONFIRM_OK = { edit: '確定修改', clear: '確定清空', undo: '確定還原' };
+// 對話框開著時進來的下一批先排隊，目前這批結束再處理
+// 項目：{ kind: 'cells', changes } | { kind: 'ask', summary, resolve } | { kind: 'undo', summary, step }
+const bulkQueue = [];
+let activeBulk = null;
 
-// 處理批次貼上的防抖/收集機制
-let pasteTimer = null;
-function handleBatchPaste(api) {
-  if (pasteTimer) clearTimeout(pasteTimer);
-  isBatchProcessing.value = true;
-  
-  pasteTimer = setTimeout(async () => {
-    try {
-      console.log('開始收集並執行批次貼上更新...');
-      const updates = [];
-      
-      // 遍歷所有已變動的 nodes
-      // 注意：在貼上後，變動的資料已經在 rowData 中，但我們需要找出哪些變動了
-      // 這裡簡單的做法是收集所有處於「已修改」狀態的資料，或者直接利用 AG-Grid 的 cellValueChanged 累積的資料
-      // 但最精準的方法是監聽貼上事件起迄。
-      // 由於 AG-Grid node.data 已經是最新值，我們直接對所有 data 進行一次性同步（這取決於使用者選取的範圍）
-      
-      // 實際上最簡單且穩健的方式是：利用 AG-Grid 的 getRenderedNodes 或 API 找出變動列
-      // 在此範案中，我們針對所有變動的列進行檢查
-      api.forEachNode(node => {
-        // 如果資料存在且含有 _docId
-        if (node.data && node.data._docId) {
-          // 這裡我們無法輕易得知哪些欄位變了，除非我們紀錄 oldValue
-          // 優化策略：直接使用 AG-Grid 的回呼函式累積更新
-        }
-      });
-      
-      // 重新修正策略：因為貼上會觸發多次 onCellValueChanged
-      // 我們在第一次觸發時開啟 isBatchProcessing，並開始收集 updatePayload
-      // 等待貼上結束後一次送出。
-      
-      if (collectedUpdates.length > 0) {
-        // 合併相同 docId 的更新
-        const mergedUpdates = {};
-        collectedUpdates.forEach(u => {
-          if (!mergedUpdates[u.docId]) {
-            mergedUpdates[u.docId] = {};
-          }
-          Object.assign(mergedUpdates[u.docId], u.data);
-        });
-        
-        const finalUpdates = Object.entries(mergedUpdates).map(([docId, data]) => ({ docId, data }));
-        
-        await batchUpdateHouseholds(finalUpdates);
-        snackbar.text = `成功批次更新 ${finalUpdates.length} 筆戶別資料！`;
-        snackbar.color = 'success';
-        snackbar.show = true;
-      }
-    } catch (err) {
-      console.error("批次更新失敗:", err);
-      snackbar.text = `批次更新失敗: ${err.message}`;
-      snackbar.color = 'error';
-      snackbar.show = true;
-    } finally {
-      isBatchProcessing.value = false;
-      collectedUpdates = [];
-      pasteTimer = null;
-    }
-  }, 200); // 200ms 確保所有 paste 產生的 cellValueChanged 都已觸發
-}
-
-let collectedUpdates = [];
-
-// 修改後的 onCellValueChanged 輔助邏輯
-async function onCellValueChanged(event) {
-  const { data, colDef, newValue, oldValue, source } = event;
+function onCellValueChanged(event) {
+  const { data, colDef, column, newValue, oldValue, source } = event;
+  if (source === SYNCED_EDIT_SOURCE) return; // 表頭全選開關已寫入，這裡只是同步畫面
   if (oldValue === newValue) return;
 
   const field = colDef.field;
   const householdDocId = data?._docId;
-  if (!householdDocId) return;
+  if (!householdDocId || !field) return;
 
   // 銷售人員：輸入字串（空白/逗號/頓號分隔多人）→ 解析為陣列後儲存
   // 自訂數字／％ 欄：事件帶的是輸入原文（例 "5%"），存 valueSetter 解析後寫回 data 的數字
@@ -3388,37 +3556,218 @@ async function onCellValueChanged(event) {
     ? parseSalespersonsInput(newValue)
     : (isNumericCustom ? (data[field] ?? null) : newValue);
 
-  // 如果是貼上動作
-  if (source === 'paste') {
-    collectedUpdates.push({
-      docId: householdDocId,
-      data: { [field]: valueToSave }
-    });
-    handleBatchPaste(event.api);
+  pendingCellChanges.push({
+    docId: householdDocId,
+    colId: column?.getColId?.() || colDef.colId || field,
+    field,
+    headerName: colDef.headerName || field,
+    unitId: data.unitId,
+    oldValue,
+    newValue,
+    value: valueToSave,
+  });
+  clearTimeout(cellChangeTimer);
+  cellChangeTimer = setTimeout(flushCellChanges, CELL_CHANGE_SETTLE_MS);
+}
+
+function flushCellChanges() {
+  cellChangeTimer = null;
+  const changes = dedupeCellChanges(pendingCellChanges);
+  pendingCellChanges = [];
+  if (changes.length > 0) enqueueBulkConfirm({ kind: 'cells', changes });
+}
+
+function enqueueBulkConfirm(item) {
+  bulkQueue.push(item);
+  runBulkQueue();
+}
+
+function runBulkQueue() {
+  while (!activeBulk && bulkQueue.length > 0) {
+    const item = bulkQueue.shift();
+    if (item.kind === 'cells' && item.changes.length === 1) {
+      saveSingleCell(item.changes[0]);
+      continue;
+    }
+    activeBulk = item;
+    const summary = item.kind === 'cells' ? summarizeCellChanges(item.changes) : item.summary;
+    Object.assign(bulkConfirm, { show: true, saving: false, ...summary });
+  }
+}
+
+function finishBulkConfirm() {
+  activeBulk = null;
+  bulkConfirm.show = false;
+  bulkConfirm.saving = false;
+  runBulkQueue();
+}
+
+function cancelBulkConfirm() {
+  if (!activeBulk || bulkConfirm.saving) return;
+  if (activeBulk.kind === 'cells') restoreRows(activeBulk.changes);
+  else if (activeBulk.kind === 'ask') activeBulk.resolve(false);
+  // undo：這一步留在堆疊
+  finishBulkConfirm();
+}
+
+async function acceptBulkConfirm() {
+  if (!activeBulk || bulkConfirm.saving) return;
+  if (activeBulk.kind === 'ask') {
+    activeBulk.resolve(true);
+    finishBulkConfirm();
     return;
   }
-
-  // 一般手動修改動作
-  if (isBatchProcessing.value) return;
-
-  console.log('單一單元格更新:', householdDocId, field, valueToSave);
+  bulkConfirm.saving = true;
   try {
-    const res = await updateHouseholdData(householdDocId, { [field]: valueToSave });
-    if (res?.status === 'error') throw new Error(res.message || '寫入失敗');
-    snackbar.text = `戶別 [${data.unitId}] 的 [${colDef.headerName}] 已更新成功！`;
-    snackbar.color = 'success';
-    snackbar.show = true;
-  } catch (err) {
-    console.error("更新戶別資料時發生錯誤:", err);
-    snackbar.text = `更新失敗: ${err.message}`;
-    snackbar.color = 'error';
-    snackbar.show = true;
+    if (activeBulk.kind === 'undo') await applyUndo(activeBulk.step);
+    else await saveCellChanges(activeBulk.changes);
+  } finally {
+    finishBulkConfirm();
   }
+}
+
+async function saveSingleCell(change) {
+  let value = change.value;
+  if (HOUSEHOLD_DATE_FIELDS.includes(change.field)) {
+    // 先轉成 Date／null：updateHouseholdData 用 new Date() 猜，民國年等寫法會存錯
+    value = normalizeDateValue(value);
+    if (value === undefined) {
+      restoreRows([change]);
+      notify('略過 1 格無效日期', 'warning');
+      return;
+    }
+  }
+  const before = readStoredField(latestHouseholdMap.get(change.docId), change.field);
+  try {
+    const res = await trackWrite(updateHouseholdData(change.docId, { [change.field]: value }));
+    if (res?.status === 'error') throw new Error(res.message || '寫入失敗');
+    recordUndoStep([{ ...undoCellKey(change), before, after: value }]);
+    notify(`戶別 [${change.unitId}] 的 [${change.headerName}] 已更新成功！`);
+  } catch (err) {
+    console.error('更新戶別資料時發生錯誤:', err);
+    restoreRows([change]);
+    notify(`更新失敗: ${err.message}`, 'error');
+  }
+}
+
+// 依戶合併、分批寫入；無法辨識的日期不寫入，該格還原
+async function saveCellChanges(changes) {
+  const { updates, skipped, written } = buildHouseholdUpdates(changes, { toTimestamp: (d) => Timestamp.fromDate(d) });
+  const undoCells = written.map(c => ({ ...undoCellKey(c), before: readStoredField(latestHouseholdMap.get(c.docId), c.field), after: c.after }));
+  try {
+    await trackWrite(writeInChunks(updates, batchUpdateHouseholds));
+  } catch (err) {
+    console.error('批次更新戶別資料失敗:', err);
+    restoreRows(changes);
+    notify(`更新失敗：${err.message}`, 'error');
+    return;
+  }
+  recordUndoStep(undoCells);
+  if (skipped.length === 0) {
+    notify(`已更新 ${written.length} 筆資料`);
+    return;
+  }
+  restoreRows(skipped);
+  notify(written.length > 0 ? `已更新 ${written.length} 筆資料，略過 ${skipped.length} 格無效日期` : `略過 ${skipped.length} 格無效日期`, 'warning');
+}
+
+// 這些列換回監聽最後收到的資料（新物件）：AG Grid 依 getRowId 更新畫面，不會再觸發 cellValueChanged；其他列維持原物件不重繪
+function restoreRows(changes) {
+  const ids = new Set(changes.map(c => c.docId).filter(id => latestHouseholdMap.has(id)));
+  if (ids.size === 0) return;
+  rowData.value = rowData.value.map(row => {
+    if (!ids.has(row._docId)) return row;
+    const h = latestHouseholdMap.get(row._docId);
+    return { ...h, _bookingInfo: appointmentsByUnitAndType.value[h.unitId] || {} };
+  });
+}
+
+// ───────────── 還原上一步：本頁成功寫入的單格／多格修改／表頭全選，一次寫入算一步，只存在記憶體 ─────────────
+// 不用 AG Grid 的 undoRedoCellEditing：每次 Firestore 更新重設 rowData 時它的堆疊會被清掉，表頭全選也不是儲存格編輯
+const undoStack = shallowRef([]); // [{ cells: [{ docId, field, colId, headerName, unitId, before, after }] }]
+const undoBusy = ref(false);
+// 寫入中還沒記進堆疊，這時還原會跳過剛做的那一步，所以先停用
+const writesInFlight = ref(0);
+const canUndo = computed(() => undoStack.value.length > 0 && !undoBusy.value && writesInFlight.value === 0);
+
+const undoCellKey = (c) => ({ docId: c.docId, field: c.field, colId: c.colId, headerName: c.headerName, unitId: c.unitId });
+
+function recordUndoStep(cells) {
+  if (cells.length > 0) undoStack.value = pushUndoStep(undoStack.value, { cells });
+}
+
+function dropUndoStep(step) {
+  undoStack.value = undoStack.value.filter(s => s !== step);
+}
+
+async function trackWrite(promise) {
+  writesInFlight.value += 1;
+  try {
+    return await promise;
+  } finally {
+    writesInFlight.value -= 1;
+  }
+}
+
+function undoLastStep() {
+  if (!canUndo.value || activeBulk || bulkQueue.length > 0 || pendingCellChanges.length > 0) return;
+  const step = undoStack.value[undoStack.value.length - 1];
+  const { restorable } = splitUndoCells(step.cells, latestHouseholdMap);
+  if (restorable.length === 0) {
+    dropUndoStep(step);
+    notify('資料已被修改，無法還原', 'warning');
+    return;
+  }
+  if (restorable.length === 1) {
+    applyUndo(step);
+    return;
+  }
+  enqueueBulkConfirm({ kind: 'undo', step, summary: summarizeUndoCells(restorable) });
+}
+
+async function applyUndo(step) {
+  undoBusy.value = true;
+  try {
+    // 寫入前再比對一次：確認期間資料可能又被改
+    const { restorable, changed } = splitUndoCells(step.cells, latestHouseholdMap);
+    if (restorable.length === 0) {
+      dropUndoStep(step);
+      notify('資料已被修改，無法還原', 'warning');
+      return;
+    }
+    const updates = buildUndoUpdates(restorable, { toTimestamp: (d) => Timestamp.fromDate(d), deleteValue: deleteField() });
+    try {
+      await writeInChunks(updates, batchUpdateHouseholds);
+    } catch (err) {
+      console.error('還原失敗:', err);
+      notify(`還原失敗：${err.message}`, 'error');
+      return;
+    }
+    dropUndoStep(step);
+    if (changed.length > 0) notify(`已還原 ${restorable.length} 筆資料，略過 ${changed.length} 格已被修改`, 'warning');
+    else if (restorable.length === 1) notify(`已還原 戶別 [${restorable[0].unitId}] 的 [${restorable[0].headerName}]`);
+    else notify(`已還原 ${restorable.length} 筆資料`);
+  } finally {
+    undoBusy.value = false;
+  }
+}
+
+// Ctrl／Cmd+Z：只在總表分頁、沒有對話框、焦點不在輸入框時處理（編輯儲存格或篩選框打字保留瀏覽器原生的文字復原）
+const isAnyDialogOpen = () => bulkConfirm.show || isHouseholdDetailVisible.value || !!document.querySelector('.v-dialog.v-overlay--active');
+function onUndoKeydown(e) {
+  if (e.isComposing || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey) || (e.key || '').toLowerCase() !== 'z') return;
+  if (activeSheet.value !== 'grid' || !canUndo.value) return;
+  const t = e.target;
+  if (t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+  if (isAnyDialogOpen()) return;
+  e.preventDefault();
+  undoLastStep();
 }
 
 // 修改生命週期鉤子以載入兩種資料 ---
 onMounted(async () => {
   window.addEventListener('resize', _onHdmResize);
+  window.addEventListener('keydown', onUndoKeydown);
   if (projectId.value) {
     await projectStore.fetchProjects();
 
@@ -3434,6 +3783,7 @@ onMounted(async () => {
       projectId.value,
       (households) => {
         console.log('接收到 Firestore 戶別資料更新...');
+        latestHouseholdMap = new Map(households.map(h => [h._docId, h]));
         // 將已有的預約資訊合併到新的 households 資料
         rowData.value = households.map(household => ({
           ...household,
@@ -3499,7 +3849,9 @@ watch([rowData, hasFieldsLoaded], ([newRowData, newFieldsLoaded]) => {
 
 
 onUnmounted(() => {
+  if (columnPrefsSaveTimer) saveColumnPrefs(); // 還沒存的個人欄位調整，離開前先存
   window.removeEventListener('resize', _onHdmResize);
+  window.removeEventListener('keydown', onUndoKeydown);
   if (unsubscribeHouseholds) {
     console.log('停止監聽戶別總表');
     unsubscribeHouseholds();
@@ -3545,6 +3897,18 @@ onUnmounted(() => {
 .hg-seg .mac-form-seg-btn { height: 28px; padding: 0 14px; }
 .hg-actions { display: flex; align-items: center; gap: 2px; }
 .hg-actions .mac-icon-btn { width: 32px; height: 32px; color: #1d1d1f; }
+.hg-actions .mac-icon-btn:disabled { opacity: 0.35; background: transparent; cursor: default; }
+/* 圖示按鈕滑過顯示功能名稱（比原生 title 快出現）；觸控裝置不顯示 */
+.hg-actions [data-tip] { position: relative; }
+.hg-actions [data-tip]::after {
+  content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; z-index: 30;
+  transform: translateX(-50%); padding: 4px 8px; border-radius: 6px;
+  background: rgba(29, 29, 31, 0.92); color: #fff; font-size: 12px; font-weight: 500; line-height: 1.4;
+  white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden;
+  transition: opacity 0.12s, visibility 0.12s;
+}
+.hg-actions [data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: 0.2s; }
+@media (hover: none) { .hg-actions [data-tip]::after { display: none; } }
 /* 面積找補欄位：表頭淡藍底，和其他欄位區分 */
 :deep(.ag-header-cell.hg-area-head) { background: #eaf3ff; }
 
@@ -3854,6 +4218,12 @@ onUnmounted(() => {
 .hg-msg-date { margin-top: 2px; font-size: 12px; color: #6e6e73; }
 .hg-confirm-target { line-height: 1.6; overflow-wrap: anywhere; }
 .hg-confirm-list { margin: 8px 0 0 18px; color: #6e6e73; font-size: 12.5px; line-height: 1.7; }
+.hg-bulk-confirm { display: flex; align-items: flex-start; gap: 10px; padding-top: 16px; }
+.hg-bulk-confirm-msg { flex: 1 1 auto; min-width: 0; font-weight: 600; }
+.hg-bulk-confirm-cols { margin: 0 16px 14px 46px; padding: 0; max-height: 40vh; overflow-y: auto; }
+.hg-bulk-confirm-cols li { display: flex; gap: 12px; }
+.hg-bulk-confirm-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hg-bulk-confirm-count { flex: none; font-variant-numeric: tabular-nums; }
 .hg-text-danger { color: #d62d20; }
 
 /* Email 預覽框 */

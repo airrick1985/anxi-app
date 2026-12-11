@@ -1607,7 +1607,7 @@ const permissionCategories = [
     icon: 'mdi-clipboard-check',
     color: 'teal-darken-2',
     tone: '#0f8a7e',
-    keywords: ['驗屋', '客變']
+    keywords: ['驗屋', '客變', '戶別資料總表']
   },
   {
     id: 'customer',
