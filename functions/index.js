@@ -4985,15 +4985,17 @@ exports.getSpotLayouts = onCall({ memory: "512MiB" }, async (request) => {
     const floorPlanDoc = await db.collection("parkingFloorPlans").doc(floorPlanId).get();
     if (floorPlanDoc.exists) {
       const floorPlanData = floorPlanDoc.data();
-      if (floorPlanData.backgroundImageX !== undefined &&
-        floorPlanData.backgroundImageY !== undefined) {
+      if ((floorPlanData.backgroundImageX !== undefined &&
+        floorPlanData.backgroundImageY !== undefined) ||
+        floorPlanData.backgroundImageDisplayScale) {
         layouts.push({
           type: 'backgroundImage',
-          x: floorPlanData.backgroundImageX,
-          y: floorPlanData.backgroundImageY,
+          x: floorPlanData.backgroundImageX || 0,
+          y: floorPlanData.backgroundImageY || 0,
           scaleX: floorPlanData.backgroundImageScaleX || 1,
           scaleY: floorPlanData.backgroundImageScaleY || 1,
-          rotation: floorPlanData.backgroundImageRotation || 0
+          rotation: floorPlanData.backgroundImageRotation || 0,
+          displayScale: floorPlanData.backgroundImageDisplayScale || null
         });
       }
     }
@@ -5084,6 +5086,11 @@ exports.saveSpotLayouts = onCall(async (request) => {
         backgroundImageRotation: Number(backgroundImageData.rotation) || 0,
         updatedAt: now
       };
+      // 底圖顯示比例（車位自動對齊）：畫布大小＝底圖原始像素 × 這個比例
+      const displayScale = Number(backgroundImageData.displayScale);
+      if (Number.isFinite(displayScale) && displayScale > 0) {
+        backgroundData.backgroundImageDisplayScale = displayScale;
+      }
       const floorPlanRef = db.collection("parkingFloorPlans").doc(floorPlanId);
       batch.set(floorPlanRef, backgroundData, { merge: true });
     }

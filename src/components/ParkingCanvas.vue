@@ -118,16 +118,19 @@
         <div
           class="spot-content"
           :style="getSpotStyle(spot)"
-          :class="{ 'clickable-spot': previewMode && spot.parkingData, 'multi-selected': multiSelectedIds.length > 1 && multiSelectedIds.includes(spot.id), 'spot-held': isSpotHeld(spot.parkingData), 'spot-booked': isSpotBooked(spot.parkingData), 'spot-quoted': isQuotedSpot(spot) }"
+          :class="{ 'clickable-spot': previewMode && spot.parkingData, 'multi-selected': multiSelectedIds.length > 1 && multiSelectedIds.includes(spot.id), 'spot-held': isSpotHeld(spot.parkingData), 'spot-booked': isSpotBooked(spot.parkingData), 'spot-quoted': isQuotedSpot(spot), 'spot-unaligned': spot.unaligned }"
           @click.stop="handleSpotClick(spot)"
         >
-          <span 
-            v-for="field in getDisplayFields(displayMode, spot.parkingData)"
-            :key="field.key"
-            :style="getSpotTextStyle(field.key)"
-          >
-            {{ field.value }}
-          </span>
+          <!-- 文字超出方塊時，這一格的文字等比縮小到放得下 -->
+          <div class="spot-text" v-fit-text="spotFitKey(spot)">
+            <span
+              v-for="field in getDisplayFields(displayMode, spot.parkingData)"
+              :key="field.key"
+              :style="getSpotTextStyle(field.key)"
+            >
+              {{ field.value }}
+            </span>
+          </div>
           <!-- 暫時保留逾期角標（後台模式） -->
           <span
             v-if="isSpotHeld(spot.parkingData) && getSpotHold(spot.parkingData)?.overdue"
@@ -160,6 +163,18 @@
       <button v-if="allowImport" @click="openImportModal" class="btn btn-primary">
         <svg-icon type="mdi" :path="mdiDownload" class="icon"></svg-icon> 匯入車位資料
       </button>
+
+      <template v-if="allowImport && !previewMode">
+        <button @click="runAutoAlign" class="btn btn-primary" :disabled="aligning">
+          <svg-icon type="mdi" :path="mdiAutoFix" class="icon"></svg-icon> {{ aligning ? '對齊中…' : '自動對齊' }}
+        </button>
+        <button v-if="alignUndo" @click="undoAutoAlign" class="btn btn-secondary">
+          <svg-icon type="mdi" :path="mdiUndoVariant" class="icon"></svg-icon> 還原
+        </button>
+        <button v-if="unalignedSpots.length" @click="focusNextUnaligned" class="btn btn-warning">
+          未對位 {{ unalignedSpots.length }} 個
+        </button>
+      </template>
 
       <button v-if="allowAdjustAll" @click="openAdjustAllPanel" class="btn btn-secondary">
         <svg-icon type="mdi" :path="mdiArrowExpandAll" class="icon"></svg-icon> 調整所有車位
@@ -512,6 +527,8 @@ import {
   mdiCheckBold,
   mdiEyeOutline,
   mdiEyeOffOutline,
+  mdiAutoFix,
+  mdiUndoVariant,
 } from '@mdi/js';
 import { useToast } from 'vue-toastification';
 import { formatSalespersons } from '@/utils/salespersonUtils';
@@ -522,6 +539,42 @@ import ParkingSpotEditDialog from '@/components/ParkingSpotEditDialog.vue';
 import ParkingSpotHead from '@/components/ParkingSpotHead.vue';
 import ParkingSpotInfo from '@/components/ParkingSpotInfo.vue';
 import { backendTone, quoteTone } from '@/utils/parkingSpotCard';
+import { autoAlignFloorplan, numberKey } from '@/utils/parkingAutoAlign';
+
+// 各方塊文字的縮小比例（列印沿用）；key 為方塊 id
+const textFitScales = new Map();
+
+// 文字超出方塊時等比縮小：先照文字樣式的字級排版，放不下才往下找剛好放得下的比例
+const fitSpotText = (el, id) => {
+  const box = el.parentElement;
+  if (!box) return;
+  el.style.setProperty('--fit', '1');
+  const availW = box.clientWidth - 8;
+  const availH = box.clientHeight - 8;
+  let scale = 1;
+  if (availW > 0 && availH > 0) {
+    const fits = () => el.scrollWidth <= availW + 0.5 && el.offsetHeight <= availH + 0.5;
+    if (!fits()) {
+      let lo = 0.2;
+      let hi = 1;
+      for (let i = 0; i < 6; i++) {
+        const mid = (lo + hi) / 2;
+        el.style.setProperty('--fit', String(mid));
+        if (fits()) lo = mid; else hi = mid;
+      }
+      scale = Number(lo.toFixed(3));
+      el.style.setProperty('--fit', String(scale));
+    }
+  }
+  textFitScales.set(id, scale);
+};
+const vFitText = {
+  mounted: (el, binding) => fitSpotText(el, binding.value.id),
+  updated: (el, binding) => {
+    if (binding.value.key !== binding.oldValue?.key) fitSpotText(el, binding.value.id);
+  },
+  unmounted: (el, binding) => textFitScales.delete(binding.value.id),
+};
 
 export default {
   name: 'ParkingCanvas',
@@ -532,6 +585,7 @@ export default {
     ParkingSpotHead,
     ParkingSpotInfo,
   },
+  directives: { fitText: vFitText },
   props: {
     floorPlan: {
       type: Object,
@@ -668,6 +722,18 @@ export default {
     // 背景圖/匯入 ref
     const bgImageUrl = ref(null) 
     const bgImageStyles = ref({}) 
+    // 底圖原始像素尺寸與顯示比例：畫布大小＝原始尺寸 × 顯示比例（自動對齊會把一般車位調成固定寬度）
+    const bgNaturalSize = ref(null)
+    const bgDisplayScale = ref(1)
+    const applyCanvasSize = () => {
+      const natural = bgNaturalSize.value;
+      if (!natural) return;
+      canvasWidth.value = Math.round(natural.width * bgDisplayScale.value);
+      canvasHeight.value = Math.round(natural.height * bgDisplayScale.value);
+    };
+    // 自動對齊狀態
+    const aligning = ref(false)
+    const alignUndo = ref(null)
     const importDialog = ref(false)
     const loading = ref(false)
     const importing = ref(false)
@@ -867,24 +933,18 @@ export default {
       const img = e.target;
       const isSvg = img.src.toLowerCase().includes('.svg') || img.src.startsWith('data:image/svg+xml');
 
-      if (canvasWidth.value === 1700 && canvasHeight.value === 850) { 
-         const noFixedWidth = !bgImageStyles.value.width || bgImageStyles.value.width === '100%' || bgImageStyles.value.width === 'auto';
-         const noFixedHeight = !bgImageStyles.value.height || bgImageStyles.value.height === '100%' || bgImageStyles.value.height === 'auto';
-         
-         if (noFixedWidth && noFixedHeight) {
-            let targetWidth = img.naturalWidth;
-            let targetHeight = img.naturalHeight;
+      const noFixedWidth = !bgImageStyles.value.width || bgImageStyles.value.width === '100%' || bgImageStyles.value.width === 'auto';
+      const noFixedHeight = !bgImageStyles.value.height || bgImageStyles.value.height === '100%' || bgImageStyles.value.height === 'auto';
 
-            // 針對部分無定義寬高的 SVG 進行容錯處理 (瀏覽器預設 naturalWidth 可能為 300)
-            if (isSvg && (targetWidth === 0 || targetWidth === 300)) {
-               console.log('[Canvas] 偵測到無固定尺寸 SVG，將採用預設畫布寬度或容器比例');
-            }
-
-            if (targetWidth > 0) {
-              canvasWidth.value = targetWidth;
-              canvasHeight.value = targetHeight;
-            }
-         }
+      if (noFixedWidth && noFixedHeight) {
+        // 針對部分無定義寬高的 SVG 進行容錯處理 (瀏覽器預設 naturalWidth 可能為 300)
+        if (isSvg && (img.naturalWidth === 0 || img.naturalWidth === 300)) {
+          console.log('[Canvas] 偵測到無固定尺寸 SVG，將採用預設畫布寬度或容器比例');
+        }
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          bgNaturalSize.value = { width: img.naturalWidth, height: img.naturalHeight };
+          applyCanvasSize();
+        }
       }
       console.log(`底圖載入完成 (${isSvg ? 'SVG' : 'Bitmap'}): ${canvasWidth.value}x${canvasHeight.value}`);
       nextTick(fitToScreen);
@@ -1085,7 +1145,7 @@ export default {
     const getSpotTextStyle = (fieldKey) => {
       const style = props.textStyles[fieldKey] || {};
       return {
-        fontSize: style.fontSize ? `${style.fontSize}px` : '10px',
+        fontSize: `calc(${style.fontSize || 10}px * var(--fit, 1))`,
         color: style.fill || '#000',
         fontWeight: style.fontWeight || 'normal',
         fontFamily: style.fontFamily || 'Arial',
@@ -1093,6 +1153,13 @@ export default {
         textAlign: 'center',
       };
     };
+
+    // 方塊大小、顯示內容或文字樣式有變才重新計算文字縮小比例
+    const textStyleKey = computed(() => JSON.stringify(props.textStyles || {}));
+    const spotFitKey = (spot) => ({
+      id: spot.id,
+      key: [spot.width, spot.height, spotsHidden.value, textStyleKey.value, getDisplayFields(props.displayMode, spot.parkingData).map(f => `${f.key}:${f.value}`).join('|')].join('#'),
+    });
 
     const getDisplayFields = (mode, data) => {
       if (!data) return [{ key: 'number', value: 'N/A' }]; 
@@ -1322,6 +1389,7 @@ export default {
       const spot = spotLayouts.value.find(s => s.id === spotId);
       if (spot) {
         applyTransformPayload(spot, payload, eventType);
+        spot.unaligned = false;
         emit('spots-changed');
       }
     };
@@ -1370,6 +1438,10 @@ export default {
     }
     
     const loadSpotLayouts = (layouts) => {
+      const savedScale = Number(layouts.find(item => item.type === 'backgroundImage')?.displayScale);
+      bgDisplayScale.value = savedScale > 0 && Number.isFinite(savedScale) ? savedScale : 1;
+      applyCanvasSize();
+      nextTick(fitToScreen);
       spotLayouts.value = layouts.filter(item => item.type !== 'backgroundImage').map(layout => {
         const fullParkingData = allParkingData.value.find(p => p.id === layout.salesParkingId) || { id: layout.salesParkingId, number: layout.spotId, status_backend: '可售', price_list: null, status: null };
         return { id: layout.id || `layout-${layout.salesParkingId || layout.spotId}-${Math.random()}`, isNew: !layout.id, spotId: layout.spotId, x: layout.x || 0, y: layout.y || 0, width: layout.width || 100, height: layout.height || 100, rotation: layout.rotation || 0, locked: false, parkingData: fullParkingData, displayMode: layout.displayMode || props.displayMode };
@@ -1377,8 +1449,83 @@ export default {
     };
 
     const getSpotLayouts = () => {
-      return spotLayouts.value.map(spot => ({ id: spot.isNew ? null : spot.id, spotId: spot.spotId, x: Math.round(spot.x), y: Math.round(spot.y), width: Math.round(spot.width), height: Math.round(spot.height), rotation: Math.round(spot.rotation), type: spot.parkingData.id ? 'imported' : 'manual', salesParkingId: spot.parkingData?.id || null, displayMode: spot.displayMode }));
+      const layouts = spotLayouts.value.map(spot => ({ id: spot.isNew ? null : spot.id, spotId: spot.spotId, x: Math.round(spot.x), y: Math.round(spot.y), width: Math.round(spot.width), height: Math.round(spot.height), rotation: Math.round(spot.rotation), type: spot.parkingData.id ? 'imported' : 'manual', salesParkingId: spot.parkingData?.id || null, displayMode: spot.displayMode }));
+      // 底圖顯示比例隨佈局一起儲存（後端寫在平面圖文件上）
+      if (bgDisplayScale.value !== 1) layouts.push({ type: 'backgroundImage', x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, displayScale: bgDisplayScale.value });
+      return layouts;
     }
+
+    // =====================================================
+    // 自動對齊：從底圖找出車位框與編號，把方塊移到對應位置
+    // =====================================================
+    const unalignedSpots = computed(() => spotLayouts.value.filter(s => s.unaligned));
+
+    const runAutoAlign = async () => {
+      if (aligning.value) return;
+      if (!bgImageUrl.value) { toast.error('請先上傳底圖'); return; }
+      aligning.value = true;
+      try {
+        if (!allParkingData.value.length) await fetchSalesParkingsForFloor();
+        const parkingNumbers = allParkingData.value.map(p => p.number).filter(n => n !== undefined && n !== null && n !== '');
+        if (!parkingNumbers.length && !spotLayouts.value.length) { toast.error('這個樓層沒有車位資料'); return; }
+        const plan = await autoAlignFloorplan({
+          imageUrl: bgImageUrl.value,
+          spots: spotLayouts.value.map(s => ({ id: s.id, spotId: s.spotId, x: s.x, y: s.y, width: s.width, height: s.height, rotation: s.rotation })),
+          parkingNumbers,
+        });
+        if (!plan) { toast.error('圖上找不到車位框線'); return; }
+
+        alignUndo.value = { spots: spotLayouts.value.map(s => ({ ...s })), displayScale: bgDisplayScale.value };
+        clearSelection();
+        const byId = new Map(spotLayouts.value.map(s => [s.id, s]));
+        const next = [];
+        for (const item of plan.spots) {
+          const geometry = { x: item.x, y: item.y, width: item.width, height: item.height, rotation: item.rotation, unaligned: item.unaligned };
+          const existing = item.id ? byId.get(item.id) : null;
+          if (existing) { next.push({ ...existing, ...geometry }); continue; }
+          const parkingData = allParkingData.value.find(p => numberKey(p.number) === numberKey(item.spotId));
+          if (!parkingData) continue;
+          next.push({ id: `imported-${parkingData.id}-${Math.random()}`, isNew: true, spotId: parkingData.number, locked: false, parkingData, type: 'imported', displayMode: props.displayMode, ...geometry });
+        }
+        spotLayouts.value = next;
+        bgDisplayScale.value = plan.displayScale;
+        applyCanvasSize();
+        nextTick(fitToScreen);
+        emit('spots-changed');
+
+        const parts = [`已對齊 ${plan.alignedCount} 個`];
+        if (plan.unalignedCount) parts.push(`未對位 ${plan.unalignedCount} 個`);
+        if (plan.extraCount) parts.push(`圖上另有 ${plan.extraCount} 格不在清單`);
+        toast.success(parts.join('，'));
+      } catch (error) {
+        console.error('自動對齊失敗:', error);
+        toast.error(`自動對齊失敗：${error.message}`);
+      } finally {
+        aligning.value = false;
+      }
+    };
+
+    const undoAutoAlign = () => {
+      if (!alignUndo.value) return;
+      clearSelection();
+      spotLayouts.value = alignUndo.value.spots;
+      bgDisplayScale.value = alignUndo.value.displayScale;
+      alignUndo.value = null;
+      applyCanvasSize();
+      nextTick(fitToScreen);
+      emit('spots-changed');
+    };
+
+    // 依序選取未對位的車位，方便逐一檢查
+    const focusNextUnaligned = () => {
+      const list = unalignedSpots.value;
+      if (!list.length) return;
+      const index = list.findIndex(s => s.id === selectedSpotId.value);
+      handleSpotActivated(list[(index + 1) % list.length]);
+    };
+
+    // 儲存完成後由宿主呼叫：不再提供還原
+    const clearAlignState = () => { alignUndo.value = null; };
 
     const openImportModal = async () => { importDialog.value = true; await fetchSalesParkingsForFloor(); }
     const closeImportModal = () => { importDialog.value = false }
@@ -1456,11 +1603,12 @@ export default {
         const cs = typeof colorSet === 'string'
           ? { backgroundColor: colorSet, borderColor: '#000000', textColor: '#000000' }
           : colorSet;
+        const fit = textFitScales.get(spot.id) || 1;
         const spans = getDisplayFields(props.displayMode, spot.parkingData).map(f => {
           const ts = props.textStyles[f.key] || {};
-          return `<span style="display:block;text-align:center;font-size:${ts.fontSize || 10}px;color:${ts.fill || '#000'};font-weight:${ts.fontWeight || 'normal'};font-family:${ts.fontFamily || 'Arial'};">${esc(f.value)}</span>`;
+          return `<span style="display:block;text-align:center;font-size:${(ts.fontSize || 10) * fit}px;color:${ts.fill || '#000'};font-weight:${ts.fontWeight || 'normal'};font-family:${ts.fontFamily || 'Arial'};">${esc(f.value)}</span>`;
         }).join('');
-        return `<div style="position:absolute;left:${spot.x}px;top:${spot.y}px;width:${spot.width}px;height:${spot.height}px;transform:rotate(${spot.rotation || 0}deg);background-color:${cs.backgroundColor};border:2px solid ${cs.borderColor};color:${cs.textColor};display:flex;flex-direction:column;justify-content:center;align-items:center;padding:4px;box-sizing:border-box;overflow:hidden;font-family:Arial, sans-serif;">${spans}</div>`;
+        return `<div style="position:absolute;left:${spot.x}px;top:${spot.y}px;width:${spot.width}px;height:${spot.height}px;transform:rotate(${spot.rotation || 0}deg);background-color:${cs.backgroundColor};border:2px solid ${cs.borderColor};color:${cs.textColor};display:flex;flex-direction:column;justify-content:center;align-items:center;padding:4px;box-sizing:border-box;overflow:hidden;font-family:Arial, sans-serif;"><div style="max-width:100%;">${spans}</div></div>`;
       }).join('');
 
       const fv = props.floorPlan?.floor;
@@ -1535,6 +1683,7 @@ export default {
 
     watch(() => props.floorPlan.id, () => {
       spotLayouts.value = []; bgImageUrl.value = null; canvasScale.value = 1; isCanvasLoading.value = true;
+      bgNaturalSize.value = null; bgDisplayScale.value = 1; alignUndo.value = null;
       clearSelection();
       loadFloorData();
     })
@@ -1553,6 +1702,7 @@ export default {
       getSpotTier, getSpotTierMeta, isSpotHeld, isSpotBooked, getSpotHold,
       formatSalespersons,
       canvasWidth, canvasHeight,
+      spotFitKey, aligning, alignUndo, unalignedSpots, runAutoAlign, undoAutoAlign, focusNextUnaligned, clearAlignState, mdiAutoFix, mdiUndoVariant,
       showPrintDialog, printOrientation, recommendedOrientation, printModeLabel, openPrintDialog, closePrintDialog, doPrint,
       mdiDownload, mdiLoading, mdiClose, mdiTrashCanOutline, mdiArrowExpandAll, mdiMinus, mdiPlus, mdiFitToScreenOutline, mdiPrinter, mdiPencil, mdiCheck, mdiCheckBold, mdiEyeOutline, mdiEyeOffOutline,
       onCanvasWheel
@@ -1948,6 +2098,18 @@ export default {
   user-select: none; 
 }
 
+.spot-text {
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* 自動對齊找不到框線、位置是推算或待擺放的車位 */
+.spot-content.spot-unaligned {
+  outline: 3px dashed #ff9500;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgba(255, 149, 0, 0.25);
+}
+
 .toolbar {
   position: absolute;
   top: 16px;
@@ -2092,6 +2254,7 @@ export default {
 .btn-primary { background: #007bff; color: white; }
 .btn-secondary { background: #000000; color: white; }
 .btn-danger { background: #dc3545; color: white; }
+.btn-warning { background: #ff9500; color: white; }
 
 .zoom-controls {
   position: absolute;

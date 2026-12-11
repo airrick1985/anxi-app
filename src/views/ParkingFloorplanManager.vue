@@ -803,6 +803,7 @@ export default {
         await saveSpotLayoutsAPI(floorPlanId, layouts, projId);
 
         isEditorDirty.value = false;
+        parkingCanvas.value.clearAlignState?.();
         toast.success('平面圖儲存成功！');
         
         // ✓ 2. 儲存成功後，重新載入畫布
