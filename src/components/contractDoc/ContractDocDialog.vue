@@ -618,6 +618,42 @@
                 </template>
               </v-card-text>
             </v-card>
+
+            <!-- 圖面（範本上傳的圖，逐張勾選；每個圖面頁一張卡） -->
+            <v-card v-for="dp in drawingCards" :key="dp.page.id" elevation="2" class="mb-4"
+              :data-align-key="`drawings:${dp.page.id}`" :style="cardAlignStyle(`drawings:${dp.page.id}`)">
+              <v-card-item class="editor-header">
+                <v-card-title class="text-subtitle-1">
+                  <v-icon start size="small">mdi-image-multiple-outline</v-icon>
+                  {{ dp.page.title }}
+                </v-card-title>
+                <template #append>
+                  <v-chip size="small" variant="tonal" class="mr-1">{{ dp.selectedCount }} / {{ dp.items.length }}</v-chip>
+                  <v-btn size="small" variant="text" @click="setAllDrawings(dp.page, true)">全選</v-btn>
+                  <v-btn size="small" variant="text" @click="setAllDrawings(dp.page, false)">全不選</v-btn>
+                </template>
+              </v-card-item>
+              <v-divider />
+              <v-card-text class="pa-2">
+                <div class="drawing-grid">
+                  <div v-for="it in dp.items" :key="it.id" class="drawing-item"
+                    :class="{ 'drawing-item--on': it.selected }">
+                    <button type="button" class="drawing-thumb" :aria-pressed="it.selected"
+                      @click="setDrawing(dp.page, it.id, { selected: !it.selected })">
+                      <img :src="it.previewUrl" :alt="it.name" :style="drawingThumbStyle(it)" loading="lazy" />
+                      <v-icon class="drawing-check" size="20" :color="it.selected ? 'primary' : 'grey-lighten-1'">
+                        {{ it.selected ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}
+                      </v-icon>
+                      <span v-if="it.kind === 'pdf'" class="drawing-badge">PDF</span>
+                    </button>
+                    <div class="drawing-name">{{ it.name }}</div>
+                    <v-text-field v-if="it.kind === 'pdf' && it.selected" :model-value="it.pageRange || ''"
+                      placeholder="頁碼 如 1-3" density="compact" variant="outlined" hide-details class="mt-1"
+                      @update:model-value="setDrawing(dp.page, it.id, { pageRange: ($event || '').trim() || null })" />
+                  </div>
+                </div>
+              </v-card-text>
+            </v-card>
            </div>
           </v-col>
 
@@ -631,6 +667,10 @@
                     <template v-if="pv.page.type === 'contractAttachments'">
                       <AttachmentsPreview :data="pv.data" :style="attInnerStyle(pv)"
                         @rotate="rotateAttachment" />
+                    </template>
+                    <template v-else-if="pv.page.type === 'contractDrawings'">
+                      <AttachmentsPreview :data="pv.data" :style="attInnerStyle(pv)" empty-text="尚未勾選圖面"
+                        @rotate="(id, dir) => rotateDrawing(pv.page, id, dir)" />
                     </template>
                     <template v-else>
                       <template v-for="copy in (pv.page.repeatCount || 1)" :key="copy">
@@ -646,7 +686,7 @@
                       </template>
                     </template>
                     <div class="sheet-label">
-                      {{ pv.page.title }}<template v-if="pv.data.total > 1">（附圖 {{ pv.data.index }}/{{ pv.data.total }}）</template>
+                      {{ pv.page.title }}<template v-if="pv.data.total > 1">（{{ pv.page.type === 'contractAttachments' ? '附圖 ' : '' }}{{ pv.data.index }}/{{ pv.data.total }}）</template>
                       <template v-if="(pv.page.pageCopies || 1) > 1">（{{ pc }}/{{ pv.page.pageCopies }}）</template>
                     </div>
                     <button v-if="pc === 1 && !pv.data.empty" type="button" class="sheet-print"
@@ -899,7 +939,7 @@ import {
 } from '@/utils/paymentTemplateMatch';
 import { getUnitDealParkings } from '@/utils/salesStatusGroups';
 import { normalizeReferralFees, normalizeGifts } from '@/utils/unitFeeGifts';
-import { PAGE_TYPE_MAP, isPackageOnlyPageType } from '@/utils/contractDocDefaults';
+import { PAGE_TYPE_MAP, isPackageOnlyPageType, isFilePageType } from '@/utils/contractDocDefaults';
 import {
   buildPriceModel, buildSplitModel, normalizeLandOverride, defaultSelectedClauseIds,
   buildBreakdownPageData, buildPaymentDetailPageData,
@@ -914,6 +954,7 @@ import PaymentDetailPreview from './PaymentDetailPreview.vue';
 import BankAccountsPreview from './BankAccountsPreview.vue';
 import ContractNotesPreview from './ContractNotesPreview.vue';
 import AttachmentsPreview from './AttachmentsPreview.vue';
+import { resolveDrawingItems, patchDrawingOverride, pruneDrawingOverrides } from '@/utils/contractDrawings';
 import DecorationBreakdownPreview from './DecorationBreakdownPreview.vue';
 import DecorationPaymentDetailPreview from './DecorationPaymentDetailPreview.vue';
 import ContractNumberTablePreview from './ContractNumberTablePreview.vue';
@@ -988,6 +1029,7 @@ const state = reactive({
   decorationRemark: '',      // 裝修工程會辦單備註（配套戶）
   qrUrl: '',
   attachmentSelection: [],   // [{ fileId, fileName, pageRange }]
+  drawingOverrides: {},      // 圖面：{ pageId: { imageId: { selected?, rotation?, pageRange? } } }，只存與範本不同的
 });
 
 /* ---------- 頁面（config + 本戶 overrides） ---------- */
@@ -1681,6 +1723,34 @@ function rotateAttachment(fileId, dir = 1) {
   a.rotation = ((((Number(a.rotation) || 0) + dir * 90) % 360) + 360) % 360;
 }
 
+/* ---------- 圖面（範本上傳的圖；每戶逐張勾選，預設照範本） ---------- */
+function drawingItems(page) {
+  return resolveDrawingItems(page, state.drawingOverrides[page.id]);
+}
+// 左欄卡片：已啟用且範本有圖的圖面頁
+const drawingCards = computed(() => localPages.value
+  .filter(p => p.type === 'contractDrawings' && p.enabled && !pageDisabled(p))
+  .map((p) => {
+    const items = drawingItems(p);
+    return { page: p, items, selectedCount: items.filter(i => i.selected).length };
+  }));
+
+function setDrawing(page, imageId, patch) {
+  const next = patchDrawingOverride(page, state.drawingOverrides[page.id], imageId, patch);
+  if (Object.keys(next).length) state.drawingOverrides[page.id] = next;
+  else delete state.drawingOverrides[page.id];
+}
+function setAllDrawings(page, on) {
+  drawingItems(page).forEach(it => setDrawing(page, it.id, { selected: on }));
+}
+function rotateDrawing(page, imageId, dir = 1) {
+  const it = drawingItems(page).find(x => x.id === imageId);
+  if (it) setDrawing(page, imageId, { rotation: (((it.rotation + dir * 90) % 360) + 360) % 360 });
+}
+function drawingThumbStyle(it) {
+  return it.rotation ? { transform: `rotate(${it.rotation}deg)` } : null;
+}
+
 // 配套款銀行組僅配套合約戶別適用（一般戶即使帳戶欄位有值也不匯出）
 function applicableBankSets() {
   return (config.value?.bankSets || [])
@@ -1706,6 +1776,7 @@ function bankPageOnlyPackage(page) {
 
 function pageDisabled(page) {
   if (page.type === 'contractAttachments' && !attachmentSourceUrl.value) return true;
+  if (page.type === 'contractDrawings' && !(page.options?.images || []).length) return true;
   if (isPackageOnlyPageType(page.type) && !isPackageContract.value) return true;
   if (isPackagePaymentDetail(page) && !isPackageContract.value) return true;
   if (page.type === 'bankAccounts' && config.value && bankPageEmpty(page)) return true;
@@ -1714,6 +1785,7 @@ function pageDisabled(page) {
 
 function pageDisabledReason(page) {
   if (page.type === 'contractAttachments' && !attachmentSourceUrl.value) return '無合約圖檔可匯出';
+  if (page.type === 'contractDrawings' && !(page.options?.images || []).length) return '範本尚未上傳圖面';
   if (isPackageOnlyPageType(page.type) && !isPackageContract.value) return '本頁僅適用配套合約戶別（如：毛胚合約）';
   if (isPackagePaymentDetail(page) && !isPackageContract.value) return '本頁（配套款版）僅適用配套合約戶別（如：毛胚合約）';
   if (page.type === 'bankAccounts' && config.value && bankPageEmpty(page)) {
@@ -1748,9 +1820,15 @@ function pageDims(page) {
 
 // 預覽紙張尺寸：附圖旋轉 90°／270° 時紙張跟著轉（寬高互換），與匯出 PDF 以頁面 /Rotate 轉向一致
 function previewDims(pv) {
-  const dims = pageDims(pv.page);
+  let dims = pageDims(pv.page);
+  const file = pv.data?.file;
+  // 圖面：紙張方向跟著圖（與匯出一致），不看頁面的方向設定
+  if (pv.page.type === 'contractDrawings' && file?.width && file?.height) {
+    const [short, long] = [Math.min(dims.w, dims.h), Math.max(dims.w, dims.h)];
+    dims = file.width > file.height ? { w: long, h: short } : { w: short, h: long };
+  }
   const rotation = Number(pv.data?.file?.rotation) || 0;
-  const quarter = pv.page.type === 'contractAttachments' && ((rotation % 180) + 180) % 180 === 90;
+  const quarter = isFilePageType(pv.page.type) && ((rotation % 180) + 180) % 180 === 90;
   return quarter ? { w: dims.h, h: dims.w } : dims;
 }
 
@@ -1841,6 +1919,14 @@ function buildPageData(page) {
       selection: state.attachmentSelection,
     };
   }
+  if (page.type === 'contractDrawings') {
+    return {
+      selection: drawingItems(page).filter(it => it.selected).map(it => ({
+        fileId: it.id, fileName: it.name, path: it.path, kind: it.kind,
+        pageRange: it.pageRange || null, rotation: it.rotation,
+      })),
+    };
+  }
   return {};
 }
 
@@ -1879,6 +1965,33 @@ const previewPages = computed(() => {
                 total: sel.length,
               },
               renderKey: `${p.id}_${idx}_att${a.fileId}`,
+            });
+          });
+        }
+      } else if (p.type === 'contractDrawings') {
+        // 圖面：每張勾選的圖獨立一張紙
+        const sel = drawingItems(p).filter(it => it.selected);
+        if (!sel.length) {
+          out.push({ page: p, data: { empty: true }, renderKey: `${p.id}_${idx}_empty` });
+        } else {
+          sel.forEach((it, i) => {
+            out.push({
+              page: p,
+              data: {
+                file: {
+                  fileId: it.id,
+                  name: it.name,
+                  pageRange: it.pageRange || null,
+                  rotation: it.rotation,
+                  mimeType: it.kind === 'pdf' ? 'application/pdf' : 'image/jpeg',
+                  thumbnail: it.previewUrl || null,
+                  width: it.width,
+                  height: it.height,
+                },
+                index: i + 1,
+                total: sel.length,
+              },
+              renderKey: `${p.id}_${idx}_dw${it.id}`,
             });
           });
         }
@@ -1929,7 +2042,8 @@ function alignEditorCards() {
   let prevSortKey = -Infinity;
   const cards = [...stack.querySelectorAll(':scope > [data-align-key]')].map((el, idx) => {
     const key = el.dataset.alignKey;
-    const pv = previewPages.value.find(x => ALIGN_TARGETS[key]?.(x.page));
+    const match = key.startsWith('drawings:') ? (p => p.id === key.slice(9)) : ALIGN_TARGETS[key];
+    const pv = previewPages.value.find(x => match?.(x.page));
     const top = pv ? sheetTops.get(pv.renderKey) : undefined;
     const target = Number.isFinite(top) ? top : null;
     prevSortKey = target ?? prevSortKey;
@@ -2041,7 +2155,7 @@ async function loadAll() {
     projectStore.setCurrentProject(props.projectId);
     // 同時抓該戶最新的 contractDocData：父層 unitData 是開啟戶別時的快照，
     // 若在同一次開啟中儲存後再重開，快照不會更新，故以 Firestore 最新值為準
-    const [cfg, freshDocData] = await Promise.all([
+    const [cfg, , freshDocData] = await Promise.all([
       fetchContractDocConfig(props.projectId),
       loadTemplates(),
       fetchContractDocData(householdDocId.value).catch(e => {
@@ -2152,6 +2266,8 @@ function restoreDocData(cfg, freshDocData) {
       ({ ...a, rotation: a.rotation == null ? DEFAULT_ATTACHMENT_ROTATION : a.rotation }))
     : [];
 
+  state.drawingOverrides = JSON.parse(JSON.stringify(saved.drawingOverrides || {}));
+
   // 磋商條款：有存檔用存檔，否則依條件自動預選
   state.selectedClauseIds = Array.isArray(saved.selectedClauseIds)
     ? saved.selectedClauseIds.filter(id => (cfg.clauseLibrary || []).some(c => c.id === id))
@@ -2261,6 +2377,7 @@ function buildDocDataPayload() {
     decorationManualRows: decoEditRows.value.map(r => ({ ...r, children: (r.children || []).map(c => ({ ...c })) })),
     pageOverrides: pagesToOverrides(localPages.value, config.value?.pages || []),
     attachmentSelection: state.attachmentSelection.map(a => ({ ...a })),
+    drawingOverrides: pruneDrawingOverrides(state.drawingOverrides, config.value?.pages || []),
   };
 }
 
@@ -2287,18 +2404,18 @@ const pageExportDialog = ref(false);
 const pageExportFormat = ref('pdf');
 const pageExportSelection = ref([]);
 
-// 該格式可下載的頁面（EXCEL 不含合約附圖頁，直接不列出）
+// 該格式可下載的頁面（EXCEL 不含合約附圖／圖面頁，直接不列出）
 const pageExportCandidates = computed(() => formatPages(pageExportFormat.value));
 
 function formatPages(format) {
-  return exportablePages.value.filter(p => !(format === 'excel' && p.type === 'contractAttachments'));
+  return exportablePages.value.filter(p => !(format === 'excel' && isFilePageType(p.type)));
 }
 
 function openPageExportDialog(format) {
   pageExportFormat.value = format;
   pageExportSelection.value = formatPages(format).map(p => p.id);
   if (!pageExportSelection.value.length) {
-    toast.warning(format === 'excel' ? '沒有可下載的頁面（EXCEL 不含合約附圖頁）' : '沒有可下載的頁面');
+    toast.warning(format === 'excel' ? '沒有可下載的頁面（EXCEL 不含附圖／圖面頁）' : '沒有可下載的頁面');
     return;
   }
   pageExportDialog.value = true;
@@ -2365,7 +2482,7 @@ async function produceDocument(format, onlyPageIds = null, { attachmentFileId = 
   const pageData = (p) => {
     if (p.type === 'bankAccounts') return { ...buildPageData(p), qrDataUrl };
     const data = buildPageData(p);
-    if (p.type === 'contractAttachments' && attachmentFileId) {
+    if (isFilePageType(p.type) && attachmentFileId) {
       return { ...data, selection: data.selection.filter(a => a.fileId === attachmentFileId) };
     }
     return data;
@@ -2373,6 +2490,8 @@ async function produceDocument(format, onlyPageIds = null, { attachmentFileId = 
   const candidatePages = formatPages(format);
   const pagesPayload = candidatePages
     .filter(p => !onlyPageIds || onlyPageIds.includes(p.id))
+    // 圖面頁一張都沒勾：這次不出這頁
+    .filter(p => p.type !== 'contractDrawings' || drawingItems(p).some(it => it.selected))
     .map(p => ({
       id: p.id,
       type: p.type,
@@ -2385,7 +2504,7 @@ async function produceDocument(format, onlyPageIds = null, { attachmentFileId = 
     }));
 
   if (!pagesPayload.length) {
-    toast.warning('沒有可匯出的頁面（EXCEL 不含合約附圖頁）。');
+    toast.warning('沒有可匯出的頁面（EXCEL 不含附圖／圖面頁；圖面需至少勾選一張）。');
     return null;
   }
 
@@ -2415,7 +2534,7 @@ async function produceDocument(format, onlyPageIds = null, { attachmentFileId = 
     throw new Error(result.message || '後端發生未知錯誤');
   }
   if (Array.isArray(result.warnings) && result.warnings.length) {
-    toast.warning(`部分附圖無法載入：${result.warnings.join('、')}`);
+    toast.warning(`部分圖檔無法載入：${result.warnings.join("、")}`);
   }
   if (result.url) {
     // Storage 下載連結（新版後端）：抓取檔案，並刷新歷史檔案列表
@@ -2503,9 +2622,9 @@ async function printDocument(key, onlyPageIds = null, opts = {}) {
   }
 }
 
-// 預覽頁的列印：該頁（重複頁數照範本設定）；合約附圖只印這一張圖檔
+// 預覽頁的列印：該頁（重複頁數照範本設定）；合約附圖／圖面只印這一張圖檔
 function printPreviewPage(pv) {
-  const fileId = pv.page.type === 'contractAttachments' ? pv.data?.file?.fileId : null;
+  const fileId = isFilePageType(pv.page.type) ? pv.data?.file?.fileId : null;
   printDocument(pv.renderKey, [pv.page.id], fileId ? { attachmentFileId: fileId } : {});
 }
 
@@ -2594,6 +2713,67 @@ function formatNumber(value) {
 </script>
 
 <style scoped>
+/* 圖面勾選 */
+.drawing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+.drawing-item {
+  border: 1px solid #e3e3e8;
+  border-radius: 10px;
+  padding: 6px;
+  background: #fff;
+}
+.drawing-item--on {
+  border-color: rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), 0.05);
+}
+.drawing-thumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: #f4f4f6;
+  overflow: hidden;
+  cursor: pointer;
+}
+.drawing-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.drawing-item:not(.drawing-item--on) .drawing-thumb img { opacity: 0.55; }
+.drawing-check {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  background: #fff;
+  border-radius: 4px;
+}
+.drawing-badge {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(198, 40, 40, 0.92);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.6;
+}
+.drawing-name {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  word-break: break-all;
+}
 .editor-header {
   background-color: #f5f5f5;
   border-bottom: 1px solid #e0e0e0;

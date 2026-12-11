@@ -119,12 +119,12 @@
                           <v-select v-model="page.paper.size" :items="PAPER_SIZES" label="紙張"
                             density="compact" variant="outlined" hide-details :disabled="!canEdit" />
                         </v-col>
-                        <v-col cols="6" sm="2">
+                        <v-col v-if="page.type !== 'contractDrawings'" cols="6" sm="2">
                           <v-select v-model="page.paper.orientation" :items="ORIENTATIONS"
                             item-title="label" item-value="value" label="方向"
                             density="compact" variant="outlined" hide-details :disabled="!canEdit" />
                         </v-col>
-                        <v-col cols="6" sm="2">
+                        <v-col v-if="page.type !== 'contractDrawings'" cols="6" sm="2">
                           <v-select v-model="page.repeatCount" :items="[1, 2, 3]" label="同頁重複份數"
                             density="compact" variant="outlined" hide-details :disabled="!canEdit"
                             hint="一頁內放多份（裁剪浮貼）" />
@@ -136,7 +136,7 @@
                             density="compact" variant="outlined" hide-details :disabled="!canEdit"
                             hint="整頁複製 N 頁" />
                         </v-col>
-                        <v-col v-if="page.type !== 'contractAttachments'" cols="6" sm="3">
+                        <v-col v-if="!isFilePageType(page.type)" cols="6" sm="3">
                           <v-select :model-value="page.font || null"
                             @update:model-value="page.font = $event"
                             :items="[{ value: null, label: '預設（依頁型）' }, ...DOC_FONT_OPTIONS]"
@@ -272,6 +272,13 @@
                         <div class="text-caption text-grey mt-2">
                           僅 PDF 匯出包含本頁；EXCEL 匯出將自動跳過。戶別欄位空值時本頁不匯出。
                         </div>
+                      </template>
+
+                      <!-- ===== 圖面選項 ===== -->
+                      <template v-else-if="page.type === 'contractDrawings'">
+                        <v-divider class="my-3" />
+                        <DrawingsPageEditor :page="page" :project-id="projectId" :can-edit="canEdit"
+                          @uploaded="paths => paths.forEach(p => uploadedDrawingPaths.add(p))" />
                       </template>
 
                       <!-- ===== 裝修工程會辦單選項 ===== -->
@@ -656,11 +663,11 @@ import { useProjectStore } from '@/store/projectStore';
 import {
   fetchContractDocConfig, setContractDocConfig,
   fetchContractDocTemplates, setContractDocTemplate,
-  fetchPaymentTermTemplates, fetchSalesHouseholdsOnce,
+  fetchPaymentTermTemplates, fetchSalesHouseholdsOnce, deleteContractDrawingFiles,
 } from '@/api';
 import {
   PAGE_TYPES, PAGE_TYPE_MAP, PAPER_SIZES, ORIENTATIONS, CLAUSE_CONDITIONS, BANK_SET_SOURCES,
-  DOC_FONT_OPTIONS,
+  DOC_FONT_OPTIONS, isFilePageType,
   buildDefaultContractDocConfig, buildNewPage, newClause, newBankSet, newPriceFormulaField, newFreeField,
 } from '@/utils/contractDocDefaults';
 import {
@@ -674,6 +681,8 @@ import { buildUnitDocContext } from '@/utils/unitDocContext';
 import { useDisplay } from 'vuetify';
 import TokenFormulaEditor from '@/components/TokenFormulaEditor.vue';
 import ContractNumberTableLayoutEditor from '@/components/contractDoc/ContractNumberTableLayoutEditor.vue';
+import DrawingsPageEditor from '@/components/contractDoc/DrawingsPageEditor.vue';
+import { collectDrawingPaths, stripDrawingImages, carryOverDrawings } from '@/utils/contractDrawings';
 
 // 嵌入其他對話框（如合約製作設定）時由外部指定建案與試算戶別
 const props = defineProps({
@@ -697,6 +706,8 @@ const expandedPages = ref([]);
 // 未儲存變更偵測（嵌入對話框關閉前確認用）
 const savedSnapshot = ref('null');
 const hasUnsavedChanges = () => JSON.stringify(config.value) !== savedSnapshot.value;
+// 圖面：本次開啟期間上傳到 Storage 的檔案路徑
+const uploadedDrawingPaths = new Set();
 defineExpose({ hasUnsavedChanges });
 
 // 🖥️ 左側項目導覽（電腦版左欄 / 手機版頂部橫向列）
@@ -752,6 +763,13 @@ async function saveConfig() {
     const payload = JSON.parse(JSON.stringify(config.value));
     delete payload.id;
     await setContractDocConfig(projectId.value, payload);
+    // 圖面：儲存成功後才刪掉沒用到的圖檔（上次存檔有、這次移除的，以及上傳後又移除的）；
+    // 沒按儲存就關閉時不刪，已存的範本才不會指到不存在的圖
+    const kept = collectDrawingPaths(payload);
+    const removed = [...collectDrawingPaths(JSON.parse(savedSnapshot.value)), ...uploadedDrawingPaths]
+      .filter(p => !kept.has(p));
+    uploadedDrawingPaths.clear();
+    if (removed.length) deleteContractDrawingFiles(projectId.value, removed);
     savedSnapshot.value = JSON.stringify(config.value);
     toast.success('合約製作範本已儲存');
     emit('saved');
@@ -788,6 +806,8 @@ async function applyTemplate(t) {
   applyingTemplate.value = true;
   try {
     const copied = JSON.parse(JSON.stringify(t.config || {}));
+    // 全域範本不帶圖：圖面頁沿用本建案已上傳的圖
+    copied.pages = carryOverDrawings(copied.pages || [], config.value?.pages || []);
     config.value = {
       ...copied,
       projectId: projectId.value,
@@ -823,6 +843,7 @@ async function commitSaveAsTemplate() {
     delete cfg.templateName;
     delete cfg.updatedBy;
     delete cfg.updatedAt;
+    stripDrawingImages(cfg);   // 全域範本不帶圖，各建案自行上傳
     const docId = saveAsDialog.overwriteId
       || `tpl_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     await setContractDocTemplate(docId, {

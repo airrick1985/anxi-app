@@ -12,6 +12,8 @@ export const PAGE_TYPES = [
     description: '磋商條款加註頁，預設同步拆款表勾選' },
   { type: 'contractAttachments', label: '合約附圖',             icon: 'mdi-floor-plan',
     description: '戶別雲端資料夾的圖檔／PDF，僅 PDF 匯出' },
+  { type: 'contractDrawings',    label: '圖面',                 icon: 'mdi-image-multiple-outline',
+    description: '上傳一組圖檔／PDF，每戶勾選要附的圖；僅 PDF 匯出' },
   { type: 'contractNumberTable', label: '合約數字對照表（房屋土地分開）', icon: 'mdi-stamper',
     description: '蓋章對照表：房屋合約＋土地合約兩區；藍字＝需蓋章內容' },
   { type: 'contractNumberTableCombined', label: '合約數字對照表（房屋土地合一）', icon: 'mdi-stamper',
@@ -22,6 +24,11 @@ export const PAGE_TYPES = [
   { type: 'decorationPaymentDetail', label: '裝修付款明細表', icon: 'mdi-cash-clock',    packageOnly: true,
     description: '配套價格期款、金額國字大寫；僅配套合約戶別匯出' },
 ];
+
+// 檔案頁型：每個檔案獨立一張紙、只出現在 PDF（合約附圖取自戶別雲端資料夾；圖面取自範本上傳的圖）
+export function isFilePageType(type) {
+  return type === 'contractAttachments' || type === 'contractDrawings';
+}
 
 // 僅配套合約戶別適用的頁型
 export function isPackageOnlyPageType(type) {
@@ -44,6 +51,7 @@ export const DEFAULT_PAGE_FONT = {
   contractNotes: 'ming',
   decorationPaymentDetail: 'ming',
   contractAttachments: null,
+  contractDrawings: null,
   contractNumberTable: 'kai',           // 蓋章對照表：預設標楷體（近印章字體）
   contractNumberTableCombined: 'kai',
 };
@@ -104,6 +112,8 @@ export function buildDefaultPageOptions(type) {
       return { defaultFontSize: 10, blockWidthMm: null, blockHeightMm: null, showBuyerSignLine: true };
     case 'contractAttachments':
       return { sourceField: 'contractDrawingFolderUrl', fitMode: 'fit' };
+    case 'contractDrawings':
+      return { images: [] };   // 見 utils/contractDrawings.js
     case 'contractNumberTable':
       return {
         loanItemName: '',                  // 銀行貸款期別名稱；空 = 自動比對名稱含「銀行貸款」/「貸款」

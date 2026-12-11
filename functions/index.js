@@ -20469,6 +20469,7 @@ exports.generateSalesGridPdf = onCall({
  * docs/合約製作資料範本-spec.md §7
  * 前端：ContractDocDialog.vue 傳入各頁完整渲染資料（信任前端計算，僅做基本複核）。
  * secrets 僅供「合約附圖」頁自 Drive 下載檔案；無附圖頁時不觸發 Drive。
+ * 「圖面」頁的檔案取自 Storage contractDocDrawings/{projectId}/（範本上傳）。
  * ========================================================== */
 exports.generateContractDocument = onCall({
   region: "asia-east1",
@@ -20539,7 +20540,7 @@ exports.generateContractDocument = onCall({
   }
 
   const VALID_TYPES = new Set(['breakdown', 'paymentDetail', 'bankAccounts', 'contractNotes', 'contractAttachments',
-    'decorationBreakdown', 'decorationPaymentDetail', 'contractNumberTable', 'contractNumberTableCombined']);
+    'contractDrawings', 'decorationBreakdown', 'decorationPaymentDetail', 'contractNumberTable', 'contractNumberTableCombined']);
   for (const page of pages) {
     if (!page || !VALID_TYPES.has(page.type)) {
       throw new HttpsError("invalid-argument", `未知的頁面類型：${page && page.type}`);
@@ -20583,7 +20584,7 @@ exports.generateContractDocument = onCall({
   const warnings = [];
 
   try {
-    const { buildContractPdf, buildContractExcel } = require('./contractDocument');
+    const { buildContractPdf, buildContractExcel, collectDrawingFiles } = require('./contractDocument');
     const isPdf = format === 'pdf';
 
     let buffer;
@@ -20634,7 +20635,15 @@ exports.generateContractDocument = onCall({
           attachmentFiles.push(...pageFiles);
         }
       }
-      buffer = await buildContractPdf({ pages }, attachmentFiles);
+
+      // 圖面：自 Storage 取範本上傳的圖檔（路徑限本建案；單檔失敗不中斷，記入 warnings）
+      const bucket = getStorage().bucket();
+      const drawings = await collectDrawingFiles(pages, projectId,
+        async (filePath) => (await bucket.file(filePath).download())[0]);
+      const drawingFilesByPage = drawings.filesByPage;
+      warnings.push(...drawings.warnings);
+
+      buffer = await buildContractPdf({ pages }, attachmentFiles, drawingFilesByPage);
     } else {
       buffer = await buildContractExcel({ pages });
     }

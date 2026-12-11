@@ -32,19 +32,19 @@ export function extensionForBlob(blob, originalExt = '') {
   return ext;
 }
 
-function canvasToBlob(canvas, type, quality) {
+export function canvasToBlob(canvas, type, quality) {
   return new Promise((resolve, reject) => {
     canvas.toBlob(b => (b ? resolve(b) : reject(new Error('圖片轉檔失敗'))), type, quality);
   });
 }
 
-function releaseCanvas(canvas) {
+export function releaseCanvas(canvas) {
   canvas.width = 0;
   canvas.height = 0;
 }
 
 // 用 <img> 解碼：瀏覽器會依 EXIF 方向擺正，drawImage 也會沿用
-function loadImage(blob) {
+export function loadImage(blob) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(blob);
     const img = new Image();

@@ -6328,6 +6328,29 @@ export const deleteContractDocTemplate = (docId) => {
   return deleteDoc(doc(db, "contractDocTemplates", docId));
 };
 
+/**
+ * 上傳合約製作「圖面」頁的檔案（原檔或預覽圖）到 contractDocDrawings/{projectId}/{fileName}
+ * @returns {Promise<{ path: string, url: string }>}
+ */
+export const uploadContractDrawingFile = async (projectId, fileName, blob) => {
+  const path = `contractDocDrawings/${projectId}/${fileName}`;
+  const fileRef = ref(storage, path);
+  await uploadBytes(fileRef, blob, { contentType: blob.type || 'application/octet-stream' });
+  return { path, url: await getDownloadURL(fileRef) };
+};
+
+/** 刪除本建案的圖面檔案（範本儲存後清掉已移除的圖）；非本建案路徑一律略過，失敗僅 warn */
+export const deleteContractDrawingFiles = async (projectId, paths = []) => {
+  const prefix = `contractDocDrawings/${projectId}/`;
+  await Promise.all([...paths].filter(p => String(p).startsWith(prefix)).map(async (p) => {
+    try {
+      await deleteObject(ref(storage, p));
+    } catch (e) {
+      console.warn('[api.js] 刪除圖面檔案失敗（略過）:', p, e?.code || e);
+    }
+  }));
+};
+
 /** 更新戶別的合約製作填寫資料（salesHouseholds/{docId}.contractDocData 整包覆蓋） */
 export const updateContractDocData = (householdDocId, contractDocData) => {
   const userStore = useUserStore();

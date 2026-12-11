@@ -7,8 +7,9 @@
  *   - 繳款銀行：置中表格 + QR（中央標籤）+ 一頁多份裁切配置
  *   - 合約加註：明體、虛線框、買方簽名列
  *
- * buildContractPdf(payload, attachmentFiles)
- *   attachmentFiles: [{ fileId, fileName, pageRange, rotation, buffer, mimeType }]
+ * buildContractPdf(payload, attachmentFiles, drawingFilesByPage)
+ *   attachmentFiles: [{ fileId, fileName, pageRange, rotation, buffer, mimeType }]（合約附圖，一律接在最後）
+ *   drawingFilesByPage: { [pageId]: 同上格式的陣列 }（圖面，插在該頁於頁面順序中的位置）
  *   rotation: 0/90/180/270（順時針，與前端預覽一致；以 PDF 頁面 /Rotate 呈現）
  */
 
@@ -992,8 +993,7 @@ function drawContractNumberTable(pdf, d, slotTop) {
  * PDF 主流程（repeatCount：等分頁面、槽間裁切虛線）
  * ========================================================== */
 
-async function buildContractPdf(payload, attachmentFiles = []) {
-  const pages = (payload.pages || []).filter(p => p.type !== "contractAttachments");
+async function buildContractPdf(payload, attachmentFiles = [], drawingFilesByPage = {}) {
   const attachmentPages = (payload.pages || []).filter(p => p.type === "contractAttachments");
 
   const pdf = new PDFDocument({ autoFirstPage: false, margin: MARGIN });
@@ -1006,7 +1006,21 @@ async function buildContractPdf(payload, attachmentFiles = []) {
     pdf.on("error", reject);
   });
 
-  for (const page of pages) {
+  // 圖面頁：記下它在頁面順序中的位置（前面已產出的頁數），合併時插在那裡
+  let basePageCount = 0;
+  pdf.on("pageAdded", () => { basePageCount += 1; });
+  const drawingInserts = [];
+
+  for (const page of (payload.pages || [])) {
+    if (page.type === "contractDrawings") {
+      const files = (drawingFilesByPage && drawingFilesByPage[page.id]) || [];
+      const copies = Math.max(1, Math.min(10, Number(page.pageCopies) || 1));
+      for (let pc = 0; pc < copies; pc++) {
+        files.forEach(file => drawingInserts.push({ ...file, insertAt: basePageCount }));
+      }
+      continue;
+    }
+    if (page.type === "contractAttachments") continue;
     const size = PAPER_PT[page.paper?.size] ? (page.paper.size === "Letter" ? "LETTER" : page.paper.size) : "A4";
     const layout = page.paper?.orientation === "landscape" ? "landscape" : "portrait";
     const pageCopies = Math.max(1, Math.min(10, Number(page.pageCopies) || 1));
@@ -1037,8 +1051,9 @@ async function buildContractPdf(payload, attachmentFiles = []) {
   pdf.end();
   const baseBuffer = await done;
 
-  if (!attachmentPages.length || !attachmentFiles.length) return baseBuffer;
-  return mergeAttachments(baseBuffer, attachmentFiles);
+  const appended = attachmentPages.length ? attachmentFiles : [];
+  if (!appended.length && !drawingInserts.length) return baseBuffer;
+  return mergeAttachments(baseBuffer, [...drawingInserts, ...appended]);
 }
 
 function drawPageContent(pdf, page, slotTop, slotH) {
@@ -1063,6 +1078,9 @@ function drawPageContent(pdf, page, slotTop, slotH) {
       return slotTop;
   }
 }
+
+// 檔案頁型：內容是外部檔案，不經 PDFKit／Excel 繪製
+const FILE_PAGE_TYPES = new Set(["contractAttachments", "contractDrawings"]);
 
 // 附圖置入紙張時的留白（pt）：縮小時四周保留，避免印表機不可列印區裁到圖框
 const ATTACHMENT_MARGIN = 20;
@@ -1089,17 +1107,39 @@ function fitAttachmentOnPaper(w, h, paperSize) {
 /**
  * pdf-lib 合併附圖（PDF 依頁碼範圍；圖片各佔一頁）：每頁放進附圖頁紙張大小（file.paperSize，預設 A4），
  * 讓 A3 合約圖以 A4「實際大小」列印時不會超出紙張；rotation 以頁面 /Rotate 套用（與前端預覽一致）
+ *
+ * file.insertAt（原 PDF 的頁索引）有值時插在該頁之前，同一位置依陣列順序排列；沒有則接在最後。
+ * file.kind（'image'｜'pdf'）有值時以它判斷類型，不看檔名（圖面的名稱由使用者自訂）。
  */
 async function mergeAttachments(baseBuffer, attachmentFiles) {
   const { PDFDocument: PdfLibDocument, degrees } = require("pdf-lib");
   const merged = await PdfLibDocument.load(baseBuffer);
   const norm = (deg) => ((Math.round(Number(deg) || 0) % 360) + 360) % 360;
 
-  for (const file of attachmentFiles) {
+  // 先處理要插入的（依位置由前到後，前面插入的頁數會把後面的位置往後推），再處理接在最後的
+  const hasInsertAt = f => f && Number.isInteger(f.insertAt);
+  const ordered = [
+    ...attachmentFiles.filter(hasInsertAt)
+      .map((file, order) => ({ file, order }))
+      .sort((a, b) => (a.file.insertAt - b.file.insertAt) || (a.order - b.order))
+      .map(x => x.file),
+    ...attachmentFiles.filter(f => !hasInsertAt(f)),
+  ];
+  let inserted = 0;
+
+  for (const file of ordered) {
     if (!file || !file.buffer) continue;
     const rotation = norm(file.rotation);
+    const addPage = (size) => {
+      if (!hasInsertAt(file)) return merged.addPage(size);
+      const index = Math.min(merged.getPageCount(), Math.max(0, file.insertAt) + inserted);
+      inserted += 1;
+      return merged.insertPage(index, size);
+    };
     try {
-      const isPdf = (file.mimeType || "").includes("pdf") || /\.pdf$/i.test(file.fileName || "");
+      const isPdf = file.kind
+        ? file.kind === "pdf"
+        : ((file.mimeType || "").includes("pdf") || /\.pdf$/i.test(file.fileName || ""));
       if (isPdf) {
         const src = await PdfLibDocument.load(file.buffer, { ignoreEncryption: true });
         const indices = parsePageRange(file.pageRange, src.getPageCount());
@@ -1111,7 +1151,7 @@ async function mergeAttachments(baseBuffer, attachmentFiles) {
             left: box.x, bottom: box.y, right: box.x + box.width, top: box.y + box.height,
           });
           const fit = fitAttachmentOnPaper(embedded.width, embedded.height, file.paperSize);
-          const page = merged.addPage([fit.pageW, fit.pageH]);
+          const page = addPage([fit.pageW, fit.pageH]);
           page.drawPage(embedded, {
             x: fit.x, y: fit.y, width: embedded.width * fit.scale, height: embedded.height * fit.scale,
           });
@@ -1119,14 +1159,18 @@ async function mergeAttachments(baseBuffer, attachmentFiles) {
           if (total) page.setRotation(degrees(total));
         }
       } else {
-        const isPng = (file.mimeType || "").includes("png") || /\.png$/i.test(file.fileName || "");
+        // 先看檔頭（PNG：89 50 4E 47；JPG：FF D8），認不出來才依 MIME／副檔名
+        const b = file.buffer;
+        const isPng = (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)
+          || (!(b[0] === 0xff && b[1] === 0xd8)
+            && ((file.mimeType || "").includes("png") || /\.png$/i.test(file.fileName || "")));
         const img = isPng ? await merged.embedPng(file.buffer) : await merged.embedJpg(file.buffer);
         // 圖片一律等比縮放到紙張內（紙張方向跟著圖片）
         const [pw, ph] = PAPER_PT[file.paperSize] || PAPER_PT.A4;
         const landscape = img.width > img.height;
         const pageW = landscape ? ph : pw;
         const pageH = landscape ? pw : ph;
-        const page = merged.addPage([pageW, pageH]);
+        const page = addPage([pageW, pageH]);
         const scale = Math.min((pageW - ATTACHMENT_MARGIN * 2) / img.width, (pageH - ATTACHMENT_MARGIN * 2) / img.height);
         const w = img.width * scale, h = img.height * scale;
         page.drawImage(img, { x: (pageW - w) / 2, y: (pageH - h) / 2, width: w, height: h });
@@ -1140,6 +1184,50 @@ async function mergeAttachments(baseBuffer, attachmentFiles) {
 
   const out = await merged.save();
   return Buffer.from(out);
+}
+
+const DRAWING_STORAGE_ROOT = "contractDocDrawings";
+
+/**
+ * 圖面頁：依各頁 data.selection 取回範本上傳的檔案（Storage contractDocDrawings/{projectId}/）。
+ * 路徑不在本建案底下的一律不取；單檔失敗不中斷，名稱記入 warnings。
+ * @param {Array} pages 產製 payload 的頁面
+ * @param {string} projectId
+ * @param {(path: string) => Promise<Buffer>} downloadFile
+ * @returns {Promise<{ filesByPage: Object<string, Array>, warnings: string[] }>}
+ */
+async function collectDrawingFiles(pages, projectId, downloadFile) {
+  const prefix = `${DRAWING_STORAGE_ROOT}/${projectId}/`;
+  const filesByPage = {};
+  const warnings = [];
+  for (const page of (pages || []).filter(p => p && p.type === "contractDrawings")) {
+    const selection = (page.data && page.data.selection) || [];
+    if (!selection.length) continue;
+    const settled = await Promise.all(selection.map(async (sel) => {
+      const filePath = String((sel && sel.path) || "");
+      const label = (sel && (sel.fileName || sel.fileId)) || filePath;
+      try {
+        if (!filePath.startsWith(prefix) || filePath.includes("..")) throw new Error("檔案路徑不合法");
+        return {
+          file: {
+            fileId: sel.fileId,
+            fileName: label,
+            kind: /\.pdf$/i.test(filePath) ? "pdf" : "image",
+            pageRange: sel.pageRange || null,
+            rotation: Number(sel.rotation) || 0,
+            paperSize: (page.paper && page.paper.size) || "A4",
+            buffer: Buffer.from(await downloadFile(filePath)),
+          },
+        };
+      } catch (e) {
+        console.warn(`[contractDocument] 圖面下載失敗（${label}）：`, e.message);
+        return { warning: label };
+      }
+    }));
+    filesByPage[page.id] = settled.filter(s => s.file).map(s => s.file);
+    settled.filter(s => s.warning).forEach(s => warnings.push(s.warning));
+  }
+  return { filesByPage, warnings };
 }
 
 /* ==========================================================
@@ -1927,7 +2015,7 @@ function excelContractNumberTable(ws, d) {
 
 async function buildContractExcel(payload) {
   const wb = new ExcelJS.Workbook();
-  const pages = (payload.pages || []).filter(p => p.type !== "contractAttachments");
+  const pages = (payload.pages || []).filter(p => !FILE_PAGE_TYPES.has(p.type));
   pages.forEach((page, index) => {
     const pageCopies = Math.max(1, Math.min(10, Number(page.pageCopies) || 1));
     excelFontOverride = EXCEL_FONT_FAMILY[page.font] || null;   // 本頁字體覆蓋
@@ -1955,4 +2043,6 @@ async function buildContractExcel(payload) {
   return Buffer.from(buffer);
 }
 
-module.exports = { buildContractPdf, buildContractExcel, parsePageRange, mergeAttachments, fitAttachmentOnPaper };
+module.exports = {
+  buildContractPdf, buildContractExcel, parsePageRange, mergeAttachments, fitAttachmentOnPaper, collectDrawingFiles,
+};

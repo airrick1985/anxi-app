@@ -3,7 +3,7 @@
     <template v-if="data.empty">
       <div class="att-empty">
         <v-icon size="40" color="grey">mdi-image-off-outline</v-icon>
-        <div class="mt-2">尚未選擇附圖檔案，請於左側「合約附圖」勾選</div>
+        <div class="mt-2">{{ emptyText }}</div>
       </div>
     </template>
     <template v-else>
@@ -47,6 +47,7 @@ import { ref, computed, watch } from 'vue';
 
 const props = defineProps({
   data: { type: Object, required: true },  // { empty } | { file: { fileId, name, pageRange, mimeType, thumbnail, rotation }, index, total }
+  emptyText: { type: String, default: '尚未選擇附圖檔案，請於左側「合約附圖」勾選' },
 });
 defineEmits(['rotate']);   // (fileId, dir)  dir: 1 順時針 / -1 逆時針
 
