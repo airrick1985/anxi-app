@@ -1,28 +1,6 @@
 <template>
+  <!-- 車位銷控視窗的「圖面設定」分頁（components/parking/ParkingHubDialog.vue），標題與關閉鈕在視窗的共用標題列 -->
   <div class="parking-floorplan-manager">
-    <!-- 頭部操作區 - 在編輯模式時隱藏 -->
-    <div class="manager-header" v-show="!selectedFloorPlan">
-      <div class="header-left">
-        <v-btn @click="goBackToParkingControl" variant="outlined" prepend-icon="mdi-arrow-left" class="mr-4">
-          返回車位銷控
-        </v-btn>
-        <h1 class="page-title">車位平面圖管理</h1>
-        <span v-if="projectName" class="text-h6 font-weight-bold text-primary ml-4">{{ projectName }}</span>
-      </div>
-      
-  <div class="header-right" v-if="selectedProjectId">
-    
-    <v-btn @click="createNewFloorPlan" color="primary" prepend-icon="mdi-plus">
-      新增平面圖
-    </v-btn>
-
-
-        
-
-
-      </div>
-    </div>
-
     <!-- 內容區域 -->
     <div class="manager-content" v-if="selectedProjectId">
       <!-- 平面圖列表 -->
@@ -37,6 +15,9 @@
               prepend-icon="mdi-refresh"
             >
               重新整理
+            </v-btn>
+            <v-btn @click="createNewFloorPlan" color="primary" prepend-icon="mdi-plus">
+              新增平面圖
             </v-btn>
           </div>
         </div>
@@ -329,7 +310,6 @@
 
 <script>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router' // 引入 useRouter
 import { useUserStore } from '@/store/user'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
@@ -368,7 +348,10 @@ export default {
       required: true
     }
   },
-  setup(props) {
+  // dirty-change：有沒有未儲存的變更，視窗切分頁或關閉前據此詢問
+  // changed：平面圖或車位方塊已寫入，車位圖分頁下次開啟要重新載入
+  emits: ['dirty-change', 'changed'],
+  setup(props, { emit }) {
     // Stores
     const userStore = useUserStore()
     const projectStore = useProjectStore()
@@ -376,8 +359,6 @@ export default {
     const textStyleStore = useTextStyleStore()
     const statusColorStore = useStatusColorStore()
     const functions = getFunctions()
-    const route = useRoute()
-    const router = useRouter() // 實例化 useRouter
     const toast = useToast();
 
     // Reactive data
@@ -388,6 +369,7 @@ export default {
     const saving = ref(false)
     const submitting = ref(false)
     const isEditorDirty = ref(false)
+    watch(isEditorDirty, (dirty) => emit('dirty-change', dirty))
 
     const isPreviewMode = ref(false)
     const displayMode = ref('backend') 
@@ -409,12 +391,6 @@ export default {
       showCanvasTools.value = !showCanvasTools.value
     }
 
-     // ✓ 新增：導航到 TEST.vue 的函式
-    const goToTestPage = () => {
-      // 假設 'TestPage' 是您在 vue-router 中為 TEST.vue 設定的路由名稱
-      router.push({ name: 'Test' });
-    };
-    
     // Dialog states
     const showFloorPlanDialog = ref(false)
     const editingFloorPlan = ref(null)
@@ -494,19 +470,6 @@ export default {
 
 
     // Methods
-
-    // 新增：返回車位銷控管理頁面的方法
-    const goBackToParkingControl = () => {
-      if (props.projectId) {
-        router.push({
-          name: 'ParkingControl',
-          params: { projectId: props.projectId }
-        });
-      } else {
-        // 如果沒有 projectId，可以導覽回上一頁或一個預設頁面
-        router.back();
-      }
-    };
 
    const onProjectChange = async () => {
       if (selectedProjectId.value) {
@@ -748,6 +711,7 @@ export default {
       await createFloorPlanAPI(payload);
     }
 
+    emit('changed');
     await Promise.all([loadFloorPlans(), loadProjectFloors()]);
     closeFloorPlanDialog();
     toast.success(editingFloorPlan.value ? '平面圖更新成功！' : '平面圖建立成功！');
@@ -768,6 +732,7 @@ export default {
       try {
         // ✓ 修改：呼叫 api.js 的刪除函式
         await deleteFloorPlanAPI(floorPlan.id)
+        emit('changed')
 
         // 從本地列表移除 (保持不變)
         const index = floorPlans.value.findIndex(fp => fp.id === floorPlan.id)
@@ -801,6 +766,7 @@ export default {
 //console.log('[Manager] 呼叫 saveSpotLayoutsAPI 之前，從 Canvas 獲取的資料：', JSON.stringify(layouts, null, 2));
         // ✓ 1. 呼叫 api.js 中的函式
         await saveSpotLayoutsAPI(floorPlanId, layouts, projId);
+        emit('changed');
 
         isEditorDirty.value = false;
         parkingCanvas.value.clearAlignState?.();
@@ -1003,7 +969,6 @@ export default {
       exportImage,
       exportPDF,
       printFloorplan,
-      goBackToParkingControl,
 
       // 導出文字樣式相關的變數和方法
       textStyleStore,
@@ -1026,32 +991,10 @@ export default {
 
 <style scoped>
 .parking-floorplan-manager {
-  height: 100vh;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background-color: #f8f9fa;
-}
-
-.manager-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 1rem 2rem;
-  background: white;
-  border-bottom: 1px solid #e9ecef;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 2rem;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 1.5rem;
-  color: #2c3e50;
 }
 
 .project-selector {
@@ -1080,9 +1023,17 @@ export default {
 
 .list-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 2rem;
+}
+
+.list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .list-header h2 {
@@ -1219,6 +1170,8 @@ export default {
 
 .editor-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   justify-content: space-between;
   align-items: center;
   padding: 1rem 2rem;
@@ -1228,6 +1181,7 @@ export default {
 
 .editor-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
 }
@@ -1243,14 +1197,22 @@ export default {
 
 .editor-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 1rem;
   align-items: center;
 }
 
 .action-group {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+}
+
+@media (max-width: 600px) {
+  .floorplan-list { padding: 1rem; }
+  .editor-header { padding: 0.75rem 1rem; }
+  .floorplan-grid { grid-template-columns: 1fr; }
 }
 
 .editor-toolbar {

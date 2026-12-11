@@ -2020,7 +2020,7 @@
             @click="navigateToParkingControl"
             variant="tonal"
           >
-            車位銷控管理
+            車位清單
           </v-btn>
         </v-toolbar>
         <div class="flex-grow-1" style="position: relative;">
@@ -2132,52 +2132,17 @@
       <SalesAiPanel :project-id="projectId" :project-name="projectName || ''" @open-unit="openUnitFromAi" />
     </template>
 
-    <v-dialog v-model="isParkingCanvasDialogVisible" fullscreen hide-overlay transition="dialog-bottom-transition" :eager="true">
-      <v-card class="d-flex flex-column">
-        <!-- 標題列由 ParkingCanvas 以 macOS 風格渲染（含樓層／縮放／列印）；載入中或無樓層時先以簡易標題列頂替，確保有關閉鈕 -->
-        <div v-if="isParkingCanvasLoading || !activeParkingCanvasFloorPlan" class="mac-sheet-head" style="flex: 0 0 auto;">
-          <button class="mac-sheet-close" style="margin-left: 0; margin-right: 2px;" title="關閉" @click="isParkingCanvasDialogVisible = false">
-            <v-icon size="18">mdi-close</v-icon>
-          </button>
-          <span>{{ projectName }} 車位銷控</span>
-        </div>
-        
-        <div class="flex-grow-1" style="position: relative; overflow: hidden; background-color: #f0f2f5;">
-          <v-overlay
-            :model-value="isParkingCanvasLoading"
-            class="align-center justify-center"
-            persistent
-            scrim="rgba(255, 255, 255, 0.7)"
-          >
-            <div class="text-center">
-              <v-progress-circular indeterminate color="#008cff" size="64"></v-progress-circular>
-              <p class="mt-4 text-body-1 text-black">正在載入車位資料...</p>
-            </div>
-          </v-overlay>
-          
-         <ParkingCanvas :tier-overrides="parkingTierOverrides"
-            v-if="!isParkingCanvasLoading && activeParkingCanvasFloorPlan"
-            :project-id="projectId"
-            :floor-plan="activeParkingCanvasFloorPlan"
-            :preview-mode="true" 
-            :show-tools="true"
-            v-model:display-mode="parkingCanvasDisplayMode" 
-            :allow-import="false" 
-            :allow-adjust-all="false" 
-            :show-status-toggle="currentViewMode === 'sales'" 
-            :context-mode="currentViewMode"
-            :text-styles="textStyleStore.styles" 
-            :status-colors="statusColorStore.colors" 
-            @floor-switched="handleParkingCanvasFloorSwitch"
-            @spots-changed="handleParkingCanvasSpotsChanged"
-            :header-title="`${projectName || ''} 車位銷控`.trim()"
-            show-close
-            @close="isParkingCanvasDialogVisible = false"
-            style="height: 100%; width: 100%;"
-          />
-        </div>
-      </v-card>
-    </v-dialog>
+    <!-- 車位銷控：車位圖｜清單｜圖面設定（報價系統只有車位圖） -->
+    <ParkingHubDialog
+      ref="parkingHubRef"
+      v-model="isParkingCanvasDialogVisible"
+      :project-id="projectId || ''"
+      :project-name="projectName || ''"
+      :view-mode="currentViewMode"
+      :tier-overrides="parkingTierOverrides"
+      :text-styles="textStyleStore.styles"
+      :status-colors="statusColorStore.colors"
+    />
 
     <v-dialog v-model="batchDialog.show" max-width="400" persistent>
       <v-card>
@@ -2296,7 +2261,6 @@ import { useSystemPresence } from '@/composables/useSystemPresence';
 
 import {
   uploadHouseholds,
-  getFloorPlansAPI,
   updateSalesData,
   updateSingleField,
   updateParkingLot,
@@ -2355,7 +2319,7 @@ import { useStickyHeaderOffset } from '@/composables/useStickyHeaderOffset';
 import QuoteSidebar from '@/components/QuoteSidebar.vue';
 import { useDisplay } from 'vuetify';
 import UpdateControl from './UpdateControl.vue';
-import ParkingCanvas from '@/components/ParkingCanvas.vue';
+import ParkingHubDialog from '@/components/parking/ParkingHubDialog.vue';
 import PaymentRecordsPanel from '@/components/PaymentRecordsPanel.vue';
 import { formatMonthDay } from '@/utils/paymentRecordStatus';
 import { paymentRecordColumnFields } from '@/utils/paymentRecordColumns';
@@ -2439,7 +2403,6 @@ const moreToolGroups = computed(() => {
   }
   common.push(
     { icon: 'mdi-car-side', label: '車位銷控', action: openParkingCanvasEditor },
-    { icon: 'mdi-car-cog', label: '車位管理', action: navigateToParkingControl },
     { icon: 'mdi-map-marker-multiple-outline', label: '銷售圖面', action: goToSalesDrawings },
     { icon: 'mdi-calendar-alert', label: '繳款到期', action: goToPaymentDue },
     { icon: 'mdi-bullhorn-outline', label: '活動訊息', action: handleOpenActivityMessage },
@@ -2506,7 +2469,6 @@ const desktopToolGroups = computed(() => {
   }
   common.push(
     { icon: 'mdi-car-side', label: '車位銷控', action: openParkingCanvasEditor },
-    { icon: 'mdi-car-cog', label: '車位銷控管理', action: navigateToParkingControl },
     { icon: 'mdi-map-marker-multiple-outline', label: '銷售圖面', action: goToSalesDrawings },
     { icon: 'mdi-calendar-alert', label: '繳款到期', action: goToPaymentDue },
     { icon: 'mdi-bullhorn-outline', label: '活動訊息', action: handleOpenActivityMessage },
@@ -4894,10 +4856,7 @@ setupLazyDialog('gridDownload', isGridDownloadDialogVisible, gridDownloadDialogR
 setupLazyDialog('activity', isActivityDialogVisible, activityViewerRef);
 setupLazyDialog('analytics', isAnalyticsPanelVisible, analyticsPanelRef);
 const isParkingCanvasDialogVisible = ref(false);
-const parkingCanvasFloorPlans = ref([]);
-const activeParkingCanvasFloorPlan = ref(null);
-const isParkingCanvasLoading = ref(false);
-const parkingCanvasDisplayMode = ref('backend'); 
+const parkingHubRef = ref(null);
 
 const uploadDialog = ref(false);
 const uploadedFile = ref(null);
@@ -6281,75 +6240,42 @@ function navigateToSalesSettings() {
   }
 }
 
-function navigateToParkingControl() {
-  if (projectId.value) {
-    router.push({
-      name: 'ParkingControl',
-      params: { projectId: projectId.value }
-    });
+// 車位銷控視窗（車位圖｜清單｜圖面設定）。tab：map／list／settings；search：清單要帶入的搜尋字
+function openParkingHub(options = {}) {
+  if (!projectId.value) {
+    toast.error('未提供專案 ID，無法開啟車位銷控。', { position: POSITION.BOTTOM_CENTER });
+    return;
   }
+  parkingHubRef.value?.open(options);
 }
 
-// 房車比速覽 → 車位管理：點保留清單某一列時帶入車位編號當搜尋關鍵字
+const openParkingCanvasEditor = () => openParkingHub({ tab: 'map' });
+
+function navigateToParkingControl() {
+  openParkingHub({ tab: 'list' });
+}
+
+// 房車比速覽 → 車位清單：點保留清單某一列時帶入車位編號當搜尋關鍵字
 function openParkingFromRatio(entry) {
   if (!projectId.value) return;
   isParkingRatioVisible.value = false;
-  router.push({
-    name: 'ParkingControl',
-    params: { projectId: projectId.value },
-    query: entry?.spotId ? { spot: entry.spotId } : {},
-  });
+  openParkingHub({ tab: 'list', search: entry?.spotId || '' });
 }
 
-const openParkingCanvasEditor = async () => {
-  if (!projectId.value) {
-    toast.error('未提供專案 ID，無法開啟編輯器。', { position: POSITION.BOTTOM_CENTER });
-    return;
-  }
-
-  isParkingCanvasLoading.value = true;
-  isParkingCanvasDialogVisible.value = true;
-
-  if (currentViewMode.value === 'quote') {
-    parkingCanvasDisplayMode.value = 'sales'; 
-  } else { 
-    parkingCanvasDisplayMode.value = 'backend'; 
-  }
-
-  activeParkingCanvasFloorPlan.value = null;
-  parkingCanvasFloorPlans.value = [];
-
-  try {
-    const result = await getFloorPlansAPI(projectId.value);
-    if (result.status === 'success' && result.data && result.data.length > 0) {
-      result.data.sort((a, b) => 
-        (a.floor || '').localeCompare(b.floor || '', 'zh-Hant', { numeric: true })
-      );
-      parkingCanvasFloorPlans.value = result.data;
-      activeParkingCanvasFloorPlan.value = parkingCanvasFloorPlans.value[0]; 
-    } else {
-      toast.error('此專案沒有可編輯的車位樓層平面圖。', { position: POSITION.BOTTOM_CENTER });
-      isParkingCanvasDialogVisible.value = false;
+// 舊網址（/parking-control、/parking-floorplan-manager）會轉到這裡並帶 ?parking=list|settings，
+// 進來後直接打開對應分頁，再把網址上的參數拿掉
+watch(
+  () => [projectId.value, route.query.parking, parkingHubRef.value],
+  ([id, wanted, hub]) => {
+    if (!id || !wanted || !hub) return;
+    const { parking, spot, ...rest } = route.query;
+    if (currentViewMode.value === 'sales') {
+      openParkingHub({ tab: String(parking), search: spot ? String(spot) : undefined });
     }
-  } catch (error) {
-    toast.error(`載入樓層資料失敗: ${error.message}`, { position: POSITION.BOTTOM_CENTER });
-    isParkingCanvasDialogVisible.value = false;
-  } finally {
-    isParkingCanvasLoading.value = false;
-  }
-};
-
-const handleParkingCanvasFloorSwitch = (plan) => {
-  activeParkingCanvasFloorPlan.value = plan;
-};
-
-const handleParkingCanvasSpotsChanged = () => {
-  console.log('ParkingCanvas 偵測到畫布變更，需處理 [自動保存] 或 [標記為未保存]');
-  toast.info('偵測到畫布變更 (尚未自動保存)', { 
-    timeout: 2000,
-    position: POSITION.BOTTOM_CENTER
-  });
-};
+    router.replace({ query: rest });
+  },
+  { immediate: true }
+);
 
 
 const handleUnitListUpdate = async (payload, onSuccess, onError) => {

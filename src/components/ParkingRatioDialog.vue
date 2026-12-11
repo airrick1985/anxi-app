@@ -146,7 +146,7 @@
           <v-chip v-if="stats.parkings.overdueCount > 0" size="x-small" color="error" variant="flat" class="text-white">逾期 {{ stats.parkings.overdueCount }}</v-chip>
           <v-chip v-if="stats.parkings.noDeadlineCount > 0" size="x-small" color="grey" variant="tonal">未設到期日 {{ stats.parkings.noDeadlineCount }}</v-chip>
           <v-spacer />
-          <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-car-cog" @click="emit('go-parking-control')">前往車位管理</v-btn>
+          <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-car-cog" @click="emit('go-parking-control')">前往車位清單</v-btn>
         </div>
         <v-table density="compact" class="ratio-table held-table mb-4">
           <thead>
@@ -167,7 +167,7 @@
               class="held-row"
               :class="{ 'held-row--overdue': h.overdue }"
               @click="emit('open-parking', h)"
-              title="點擊前往車位管理"
+              title="點擊前往車位清單"
             >
               <td class="font-weight-bold">{{ h.spotId }}</td>
               <td>{{ h.type2 || '-' }}</td>

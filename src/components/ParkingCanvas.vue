@@ -3,7 +3,7 @@
 
     <!-- macOS 風格標題列：關閉／標題／狀態切換／樓層／列印，取代原本散在四角的浮動按鈕（宿主傳入 header-title 才顯示） -->
     <div v-if="hasHeader" class="mac-titlebar" ref="headerRef">
-      <div class="mac-titlebar-lead">
+      <div v-if="!hideHeaderLead" class="mac-titlebar-lead">
         <button v-if="showClose" class="mac-titlebar-close" title="關閉" @click="$emit('close')">
           <svg-icon type="mdi" :path="mdiClose" :size="18"></svg-icon>
         </button>
@@ -118,7 +118,7 @@
         <div
           class="spot-content"
           :style="getSpotStyle(spot)"
-          :class="{ 'clickable-spot': previewMode && spot.parkingData, 'multi-selected': multiSelectedIds.length > 1 && multiSelectedIds.includes(spot.id), 'spot-held': isSpotHeld(spot.parkingData), 'spot-booked': isSpotBooked(spot.parkingData), 'spot-quoted': isQuotedSpot(spot), 'spot-unaligned': spot.unaligned }"
+          :class="{ 'clickable-spot': previewMode && spot.parkingData, 'multi-selected': multiSelectedIds.length > 1 && multiSelectedIds.includes(spot.id), 'spot-held': isSpotHeld(spot.parkingData), 'spot-booked': isSpotBooked(spot.parkingData), 'spot-quoted': isQuotedSpot(spot), 'spot-unaligned': spot.unaligned, 'spot-focus': spot.parkingData?.id && spot.parkingData.id === focusedParkingId }"
           @click.stop="handleSpotClick(spot)"
         >
           <!-- 文字超出方塊時，這一格的文字等比縮小到放得下 -->
@@ -443,6 +443,13 @@
           />
           <div class="d-flex align-center" style="gap: 8px;">
             <button
+              v-if="showListLink && selectedDetailSpot.parkingData.id"
+              class="mac-btn mac-btn--sm"
+              @click="showSpotInList"
+            >
+              <svg-icon type="mdi" :path="mdiFormatListBulleted" :size="15"></svg-icon> 在清單看
+            </button>
+            <button
               v-if="canEditParking && selectedDetailSpot.parkingData.id"
               @click="openParkingEditDialog"
               class="btn-close detail-close-btn detail-edit-btn"
@@ -529,6 +536,7 @@ import {
   mdiEyeOffOutline,
   mdiAutoFix,
   mdiUndoVariant,
+  mdiFormatListBulleted,
 } from '@mdi/js';
 import { useToast } from 'vue-toastification';
 import { formatSalespersons } from '@/utils/salespersonUtils';
@@ -662,9 +670,24 @@ export default {
     showClose: {
       type: Boolean,
       default: false
+    },
+    // 宿主已有共用標題列（車位銷控三分頁）時，只保留樓層／縮放／列印等工具
+    hideHeaderLead: {
+      type: Boolean,
+      default: false
+    },
+    // 資訊卡顯示「在清單看」（emit 'show-in-list' 由宿主切到清單分頁）
+    showListLink: {
+      type: Boolean,
+      default: false
+    },
+    // 從清單「在圖上看」帶入的車位文件 ID：載入後標示並捲到該車位
+    focusParkingId: {
+      type: String,
+      default: ''
     }
   },
-  emits: ['spots-changed', 'canvas-ready', 'zoom-changed', 'pan-changed', 'update:displayMode', 'floor-switched', 'add-to-quote', 'remove-from-quote', 'close'],
+  emits: ['spots-changed', 'canvas-ready', 'zoom-changed', 'pan-changed', 'update:displayMode', 'floor-switched', 'add-to-quote', 'remove-from-quote', 'close', 'show-in-list'],
   setup(props, { emit }) {
     const toast = useToast(); 
 
@@ -1093,6 +1116,7 @@ export default {
           const layoutResult = await getSpotLayoutsAPI(props.floorPlan.id, props.projectId);
           if (layoutResult.status === 'success') {
             loadSpotLayouts(layoutResult.layouts || []);
+            nextTick(() => applyFocus(true));
           } else {
             throw new Error(layoutResult.message || '獲取佈局失敗');
           }
@@ -1527,6 +1551,45 @@ export default {
     // 儲存完成後由宿主呼叫：不再提供還原
     const clearAlignState = () => { alignUndo.value = null; };
 
+    // =====================================================
+    // 與清單互跳：清單「在圖上看」→ 標示並捲到該車位；資訊卡「在清單看」→ 交給宿主
+    // =====================================================
+    const focusedParkingId = ref('');
+    let focusTimer = null;
+    const applyFocus = (notifyMissing = false) => {
+      const id = props.focusParkingId;
+      if (!id) { focusedParkingId.value = ''; return; }
+      const spot = spotLayouts.value.find(s => s.parkingData?.id === id);
+      if (!spot) {
+        if (notifyMissing === true) toast.info('圖上還沒有這個車位');
+        return;
+      }
+      focusedParkingId.value = id;
+      clearTimeout(focusTimer);
+      focusTimer = setTimeout(() => { focusedParkingId.value = ''; }, 8000);
+      nextTick(() => {
+        const area = scrollAreaRef.value;
+        if (!area) return;
+        const wrapper = area.querySelector('.canvas-zoom-wrapper');
+        const offsetX = wrapper ? wrapper.offsetLeft : 0;
+        const offsetY = wrapper ? wrapper.offsetTop : 0;
+        area.scrollTo({
+          left: offsetX + (spot.x + spot.width / 2) * canvasScale.value - area.clientWidth / 2,
+          top: offsetY + (spot.y + spot.height / 2) * canvasScale.value - area.clientHeight / 2,
+          behavior: 'smooth',
+        });
+      });
+    };
+    watch(() => props.focusParkingId, () => applyFocus());
+    onUnmounted(() => clearTimeout(focusTimer));
+
+    const showSpotInList = () => {
+      const parking = selectedDetailSpot.value?.parkingData;
+      if (!parking) return;
+      closeDetailModal();
+      emit('show-in-list', parking);
+    };
+
     const openImportModal = async () => { importDialog.value = true; await fetchSalesParkingsForFloor(); }
     const closeImportModal = () => { importDialog.value = false }
     const confirmImport = async () => {
@@ -1702,6 +1765,7 @@ export default {
       getSpotTier, getSpotTierMeta, isSpotHeld, isSpotBooked, getSpotHold,
       formatSalespersons,
       canvasWidth, canvasHeight,
+      focusedParkingId, showSpotInList, mdiFormatListBulleted,
       spotFitKey, aligning, alignUndo, unalignedSpots, runAutoAlign, undoAutoAlign, focusNextUnaligned, clearAlignState, mdiAutoFix, mdiUndoVariant,
       showPrintDialog, printOrientation, recommendedOrientation, printModeLabel, openPrintDialog, closePrintDialog, doPrint,
       mdiDownload, mdiLoading, mdiClose, mdiTrashCanOutline, mdiArrowExpandAll, mdiMinus, mdiPlus, mdiFitToScreenOutline, mdiPrinter, mdiPencil, mdiCheck, mdiCheckBold, mdiEyeOutline, mdiEyeOffOutline,
@@ -2101,6 +2165,17 @@ export default {
 .spot-text {
   max-width: 100%;
   min-width: 0;
+}
+
+/* 從清單「在圖上看」定位到的車位 */
+.spot-content.spot-focus {
+  outline: 4px solid #0071e3;
+  outline-offset: 3px;
+  animation: spot-focus-pulse 1.1s ease-in-out infinite;
+}
+@keyframes spot-focus-pulse {
+  0%, 100% { box-shadow: 0 0 0 6px rgba(0, 113, 227, 0.35); }
+  50% { box-shadow: 0 0 0 16px rgba(0, 113, 227, 0); }
 }
 
 /* 自動對齊找不到框線、位置是推算或待擺放的車位 */

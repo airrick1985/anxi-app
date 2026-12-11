@@ -721,16 +721,14 @@ const routes = [
   },
 
   {
+    // 舊網址：圖面設定已併入銷控系統的「車位銷控」視窗
     path: '/parking-floorplan-manager/:projectId',
     name: 'ParkingFloorplanManager',
-    component: () => import('@/views/ParkingFloorplanManager.vue'),
-    props: true,
-    meta: {
-      requiresAuth: true,
-      requiredSystem: '銷控系統',
-      layout: DefaultLayout, // ✅
-      title: '車位平面圖管理'
-    }
+    redirect: to => ({
+      name: 'SalesControlSystem',
+      params: { projectName: to.params.projectId },
+      query: { parking: 'settings' }
+    })
   },
   {
     // ✅ [新增] 銷售圖面編輯器（docs/銷售圖面編輯器-spec.md）：圖面列表
@@ -760,16 +758,14 @@ const routes = [
     }
   },
   {
+    // 舊網址：車位清單已併入銷控系統的「車位銷控」視窗（?spot= 會帶入搜尋）
     path: '/parking-control/:projectId',
     name: 'ParkingControl',
-    component: () => import('@/views/ParkingControl.vue'),
-    props: true,
-    meta: {
-      requiresAuth: true,
-      requiredSystem: '銷控系統',
-      layout: DefaultLayout, // ✅
-      title: '車位銷控管理'
-    }
+    redirect: to => ({
+      name: 'SalesControlSystem',
+      params: { projectName: to.params.projectId },
+      query: { parking: 'list', ...(to.query.spot ? { spot: to.query.spot } : {}) }
+    })
   },
 
   {

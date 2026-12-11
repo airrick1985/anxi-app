@@ -1,5 +1,6 @@
 <template>
-  <v-card class="d-flex flex-column" style="height: 100vh; overflow: hidden;">
+  <!-- 車位銷控視窗的「清單」分頁（components/parking/ParkingHubDialog.vue），標題與關閉鈕在視窗的共用標題列 -->
+  <v-card class="d-flex flex-column" flat style="height: 100%; overflow: hidden;">
     <v-card-title class="d-flex align-center pe-2 flex-shrink-0">
        <template v-if="!mdAndUp && isSearching">
         <v-text-field
@@ -17,15 +18,6 @@
       </template>
       
        <template v-else>
-        <v-btn @click="goToSalesControlSystem" variant="outlined" prepend-icon="mdi-arrow-left" class="mr-4">
-            返回銷控系統
-          </v-btn>
-         
-        <v-icon icon="mdi-car-cog"></v-icon> &nbsp;
-        <span class="font-weight-bold text-primary">{{ projectName }}</span>
-        <span class="mx-2 d-none d-sm-inline">|</span>
-        <span class="d-none d-sm-inline">車位銷控管理</span>
-
         <v-spacer></v-spacer>
 
         <template v-if="mdAndUp">
@@ -57,20 +49,6 @@
           </template>
           <span>篩選條件</span>
         </v-tooltip>
-        <v-tooltip location="bottom">
-        <template v-slot:activator="{ props }">
-          <v-btn
-            v-bind="props"
-            color="black"
-            variant="text"
-            icon="mdi-map-legend"
-            class="me-2"
-            @click="goToFloorplanManager"
-          ></v-btn>
-        </template>
-        <span>車位圖管理</span>
-      </v-tooltip>
-      
       <v-tooltip location="bottom">
         <template v-slot:activator="{ props }">
           <v-btn
@@ -325,7 +303,10 @@
           {{ formatSalespersons(value) }}
         </template>
         <template v-slot:item.actions="{ item }">
-          <v-icon size="small" @click="editItem(item)">mdi-pencil</v-icon>
+          <div class="d-flex align-center justify-center" style="gap: 10px;">
+            <v-icon size="small" title="在圖上看" @click="emit('show-on-map', item)">mdi-map-marker-outline</v-icon>
+            <v-icon size="small" title="編輯" @click="editItem(item)">mdi-pencil</v-icon>
+          </div>
         </template>
       </v-data-table>
     </div>
@@ -436,7 +417,6 @@
 <script setup>
 import { useDisplay } from 'vuetify';
 import { ref, onMounted, onUnmounted, computed } from 'vue';
-import { useRouter, useRoute } from 'vue-router'; // 引入 useRoute
 import { useUserStore } from '@/store/user';
 import { useProjectStore } from '@/store/projectStore';
 import { useToast } from 'vue-toastification';
@@ -455,12 +435,16 @@ const props = defineProps({
   projectId: {
     type: String,
     required: true
+  },
+  // 開啟時帶入的搜尋關鍵字（房車比速覽、車位圖「在清單看」）
+  initialSearch: {
+    type: String,
+    default: ''
   }
 });
 
-const router = useRouter();
-const route = useRoute();
-// const emit = defineEmits(['close']); // 不再需要 emit
+// show-on-map：這一列的車位要在車位圖上定位
+const emit = defineEmits(['show-on-map']);
 const { mdAndUp } = useDisplay();
 const isSearching = ref(false);
 const userStore = useUserStore();
@@ -497,7 +481,7 @@ const COLUMN_DEFINITIONS = [
     { key: 'buyerName', title: '買方姓名' },
     { key: 'salesperson', title: '銷售人員' },
     { key: 'remarks', title: '備註', cellClass: 'text-truncate' },
-    { key: 'actions', title: '操作', sortable: false, width: '80px', align: 'center', exportable: false },
+    { key: 'actions', title: '操作', sortable: false, width: '96px', align: 'center', exportable: false },
 ];
 
 //  =================================================================
@@ -700,8 +684,7 @@ const formatNumber = (value, digits = 0) => {
 // / 生命週期鉤子
 // =================================================================
 onMounted(() => {
-  // 從房車比速覽點選保留車位進來：帶入車位編號當搜尋關鍵字
-  if (route?.query?.spot) search.value = String(route.query.spot);
+  if (props.initialSearch) search.value = props.initialSearch;
   projectStore.fetchProjects();
   if (props.projectId) {
     loading.value = true;
@@ -746,17 +729,9 @@ onUnmounted(() => {
 // =================================================================
 // / 方法
 // =================================================================
-// 新增：返回銷控系統的方法
-const goToSalesControlSystem = () => {
-  if (props.projectId) {
-    router.push({
-      name: 'SalesControlSystem',
-      params: { projectName: props.projectId }
-    });
-  } else {
-    router.back(); // 作為備用方案
-  }
-};
+// 由車位銷控視窗呼叫：車位圖「在清單看」時帶入搜尋關鍵字
+const setSearch = (text) => { search.value = String(text ?? ''); };
+defineExpose({ setSearch });
 
 const editItem = (item) => {
   editedItem.value = { ...item };
@@ -1076,14 +1051,6 @@ const uploadData = async () => {
     }
 };
 
-// 新增方法：前往車位圖管理頁面
-const goToFloorplanManager = () => {
-  if (props.projectId) {
-    router.push({ name: 'ParkingFloorplanManager', params: { projectId: props.projectId } });
-  } else {
-    toast.error('無法獲取建案ID，無法跳轉頁面');
-  }
-};
 
 </script>
 
