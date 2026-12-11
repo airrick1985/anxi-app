@@ -4597,7 +4597,7 @@ exports.hardDeleteCancelledPurchase = onCall({ region: "asia-east1" }, async (re
 /**
  * 獲取專案的所有樓層清單
  */
-exports.getProjectFloors = onCall(async (request) => {
+exports.getProjectFloors = onCall({ memory: "512MiB" }, async (request) => {
   const { projectId } = request.data;
   const functionName = `getProjectFloors (Project: ${projectId})`;
 
@@ -4717,7 +4717,7 @@ exports.getFloorPlans = onCall({ memory: "512MiB" }, async (request) => {
 /**
  * 創建新的平面圖
  */
-exports.createFloorPlan = onCall(async (request) => {
+exports.createFloorPlan = onCall({ memory: "512MiB" }, async (request) => {
   //  修改：將傳入的 floor 重新命名為 floorInput，以便處理
   const { projectId, name, description, floor: floorInput, backgroundImageUrl } = request.data;
   const functionName = `createFloorPlan (Project: ${projectId})`;
@@ -4792,7 +4792,7 @@ exports.createFloorPlan = onCall(async (request) => {
 /**
  * 更新平面圖基本資訊
  */
-exports.updateFloorPlan = onCall(async (request) => {
+exports.updateFloorPlan = onCall({ memory: "512MiB" }, async (request) => {
   const { floorPlanId, projectId, name, description, floor, backgroundImageUrl, isActive } = request.data;
   const functionName = `updateFloorPlan (ID: ${floorPlanId})`;
 
@@ -4805,30 +4805,16 @@ exports.updateFloorPlan = onCall(async (request) => {
     const db = new Firestore({ databaseId: "anxi-app" });
     const docRef = db.collection("parkingFloorPlans").doc(floorPlanId);
 
-    // 只有當請求中包含新的 backgroundImageUrl 時，才觸發刪除舊圖檔的流程
+    // 換底圖時先記下舊圖檔，等新網址寫入後才刪：
+    // 先刪再寫的話，中途失敗會讓平面圖指向已刪除的圖檔
+    let oldPathToDelete = null;
     if (backgroundImageUrl) {
       const docSnap = await docRef.get();
 
       if (docSnap.exists) {
-        const oldData = docSnap.data();
-        const oldUrl = oldData.backgroundImageUrl;
-
+        const oldUrl = docSnap.data().backgroundImageUrl;
         if (oldUrl && oldUrl !== backgroundImageUrl) {
-          const oldPath = getStoragePathFromUrl(oldUrl);
-          if (oldPath) {
-            console.log(`[${functionName}] 準備刪除舊的背景圖: ${oldPath}`);
-            try {
-              const bucket = admin.storage().bucket();
-              await bucket.file(oldPath).delete();
-              console.log(`[${functionName}] 成功刪除舊的背景圖。`);
-            } catch (deleteError) {
-              if (deleteError.code === 404) {
-                console.warn(`[${functionName}] 舊的背景圖在 Storage 中找不到，可能已被刪除。`);
-              } else {
-                console.error(`[${functionName}] 刪除舊的背景圖失敗:`, deleteError);
-              }
-            }
-          }
+          oldPathToDelete = getStoragePathFromUrl(oldUrl);
         }
       }
     }
@@ -4858,6 +4844,21 @@ exports.updateFloorPlan = onCall(async (request) => {
 
     await docRef.update(updateData);
 
+    if (oldPathToDelete) {
+      console.log(`[${functionName}] 準備刪除舊的背景圖: ${oldPathToDelete}`);
+      try {
+        const bucket = admin.storage().bucket();
+        await bucket.file(oldPathToDelete).delete();
+        console.log(`[${functionName}] 成功刪除舊的背景圖。`);
+      } catch (deleteError) {
+        if (deleteError.code === 404) {
+          console.warn(`[${functionName}] 舊的背景圖在 Storage 中找不到，可能已被刪除。`);
+        } else {
+          console.error(`[${functionName}] 刪除舊的背景圖失敗:`, deleteError);
+        }
+      }
+    }
+
     console.log(`[${functionName}] 平面圖更新成功`);
     return {
       status: "success",
@@ -4876,7 +4877,7 @@ exports.updateFloorPlan = onCall(async (request) => {
 /**
  * 刪除平面圖（包含所有相關的車位佈局）
  */
-exports.deleteFloorPlan = onCall(async (request) => {
+exports.deleteFloorPlan = onCall({ memory: "512MiB" }, async (request) => {
   const { floorPlanId } = request.data;
   const functionName = `deleteFloorPlan (ID: ${floorPlanId})`;
 
@@ -5012,7 +5013,7 @@ exports.getSpotLayouts = onCall({ memory: "512MiB" }, async (request) => {
 /**
  * 批量保存車位佈局（支援新增、更新、刪除）
  */
-exports.saveSpotLayouts = onCall(async (request) => {
+exports.saveSpotLayouts = onCall({ memory: "512MiB" }, async (request) => {
   const { floorPlanId, layouts, projectId } = request.data;
   const functionName = `saveSpotLayouts (FloorPlan: ${floorPlanId}, Project: ${projectId})`;
 
