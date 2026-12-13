@@ -32361,3 +32361,7 @@ exports.lineLeadReport = onCall({ region: 'asia-east1', timeoutSeconds: 45, memo
   require('./leadReportAccess.cjs').createLeadReportHandler({
     db: defaultDb, axios, HttpsError, FieldValue: admin.firestore.FieldValue,
   }));
+
+// 市調競案比較網站（一研九鼎市調資料 repo 的 GitHub Actions）讀本案銷控資料的唯讀出口。
+// X-API-Key＝Secret Manager 的 MARKET_SURVEY_API_KEY；只回傳非個資欄位（戶別、狀態、日期、坪數、價格、車位），見 marketSurveyExport.js。
+exports.exportMarketSurveySales = require('./marketSurveyExport').exportMarketSurveySales;
