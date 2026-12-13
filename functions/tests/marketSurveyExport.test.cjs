@@ -59,3 +59,18 @@ test('金鑰：相同才通過，空的或不是字串都不通過', () => {
   assert.equal(keyMatches(['abc123'], 'abc123'), false);
   assert.equal(keyMatches('abc123', undefined), false);
 });
+
+test('贈品只輸出合計（萬），品項與備註不輸出；退戶原因只留預設選項', () => {
+  const out = buildMarketSurveyExport({
+    project,
+    households: [{ unitId: 'A1-10F', salesStatus_backend: '簽約', price_transaction_house: 3237,
+      gifts: [{ item: '家電組', amount: 1200000, remark: '王先生指定' }, { item: '裝潢', amount: '600000' }] }],
+    cancelled: [{ unitId: 'B3-22F', cancelReasons: ['換戶', '王小明說要再想想'], gifts: [] }],
+  });
+  const h = out.households[0];
+  assert.equal(h.gift_total, 180);
+  const text = JSON.stringify(out);
+  for (const bad of ['家電組', '裝潢', '王先生', '王小明']) assert.equal(text.includes(bad), false, bad);
+  assert.deepEqual(out.cancelled[0].cancel_reasons, ['換戶']);
+  assert.equal(out.cancelled[0].gift_total, 0);
+});

@@ -6,7 +6,8 @@
  *
  * 呼叫：POST，標頭 X-API-Key＝Secret Manager 的 MARKET_SURVEY_API_KEY；body { projectId } 或 { projectName }。
  * 只回傳非個資欄位：戶別、棟樓、狀態、坪數、日期、價格、車位編號與價格，以及退戶紀錄的同類欄位。
- * 買方姓名、電話、身分證、地址、銀行帳號、業務、介紹人、備註一律不輸出：
+ * 另有贈品合計（gift_total，萬；系統的房屋成交價沒扣贈品，實際房價＝成交價−贈品，使用者 2026-12-13）與退戶原因（只輸出預設選項，如「換戶」）。
+ * 買方姓名、電話、身分證、地址、銀行帳號、業務、介紹人、備註、贈品品項與備註、自填退戶原因一律不輸出：
  * 戶別與車位用 Firestore select 只讀白名單欄位；退戶紀錄的車位明細在陣列裡無法遮罩，讀進來後只挑車位編號與價格。
  */
 
@@ -23,7 +24,7 @@ const HOUSEHOLD_FIELDS = [
   'price_list_house_only', 'price_list_house_total', 'price_floor_house_only', 'price_floor_house_total',
   'price_transaction_house', 'total_transaction',
   'payment_deposit_date', 'payment_supplement_date', 'payment_contract_date',
-  '持有車位',
+  '持有車位', 'gifts',
 ];
 const PARKING_FIELDS = ['spotId', 'floor', 'number', 'type', 'type2', 'price_list', 'price_floor', 'price_transaction',
   'status_backend', 'buyerUnitId'];
@@ -31,8 +32,11 @@ const CANCELLED_FIELDS = [
   'unitId', 'building', 'floor', 'layout', 'salesStatus_backend', 'contractType', 'area_house_ping',
   'price_floor_house_only', 'price_transaction_house', 'total_transaction',
   'payment_deposit_date', 'payment_supplement_date', 'payment_contract_date',
-  'cancellationDate', 'isDeleted', 'isRestored', '持有車位', 'parkingData',
+  'cancellationDate', 'isDeleted', 'isRestored', '持有車位', 'parkingData', 'gifts', 'cancelReasons',
 ];
+// 退戶原因預設選項（同 src/utils/cancelReasons.js）；使用者自填的文字可能含個資，不輸出
+const CANCEL_REASONS = ['總價太高', '單價太高', '自備款不足', '貸款成數太少', '地點不符', '家人反對', '家人意外、重病', '資金斷鏈',
+  '神明指示', '風水忌諱', '生活機能不足', '環境不喜歡', '換戶', '景氣不好', '工期太久', '財務規劃暫不買房'];
 
 /** Firestore Timestamp／Date／字串 → 'YYYY-MM-DD'（台北時區），無效回 null */
 function ymd(value) {
@@ -74,6 +78,13 @@ function spots(list) {
   })).filter((p) => p.spotId || p.price_transaction !== null);
 }
 
+/** 贈品合計（萬）：gifts[].amount 單位是元（同 src/utils/unitFeeGifts.js） */
+function giftTotal(list) {
+  if (!Array.isArray(list)) return 0;
+  const yuan = list.reduce((s, g) => s + (Number(g?.amount) || 0), 0);
+  return Math.round(yuan) / 10000;
+}
+
 function household(d) {
   return {
     unitId: text(d.unitId), building: text(d.building), floor: text(d.floor),
@@ -87,6 +98,7 @@ function household(d) {
     deposit_date: ymd(d.payment_deposit_date), supplement_date: ymd(d.payment_supplement_date),
     contract_date: ymd(d.payment_contract_date),
     parkings: spots(d['持有車位']),
+    gift_total: giftTotal(d.gifts),
   };
 }
 
@@ -98,6 +110,7 @@ function cancelledRecord(d) {
     ...h,
     parkings: spots(Array.isArray(d['持有車位']) && d['持有車位'].length ? d['持有車位'] : d.parkingData),
     cancellation_date: ymd(d.cancellationDate),
+    cancel_reasons: (Array.isArray(d.cancelReasons) ? d.cancelReasons : []).filter((r) => CANCEL_REASONS.includes(r)),
   };
 }
 
