@@ -15,7 +15,7 @@ export const SYNCED_EDIT_SOURCE = 'householdSynced';
 export const WRITE_CHUNK = 400;
 
 // 與 api.js updateHouseholdData 相同的日期欄
-export const HOUSEHOLD_DATE_FIELDS = ['initialInspectionDate', 'reInspectionDate', 'statusDate', 'appropriationDate'];
+export const HOUSEHOLD_DATE_FIELDS = ['initialInspectionDate', 'reInspectionDate', 'statusDate', 'appropriationDate', 'handoverDate'];
 
 // 還原堆疊上限（步）
 export const UNDO_LIMIT = 20;

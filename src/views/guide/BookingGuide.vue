@@ -57,7 +57,7 @@
               <div class="mk-sub">預約管理</div>
               <div class="mk-nav active"><i class="mdi mdi-table-large"></i>戶別資料管理</div>
               <div class="mk-nav"><i class="mdi mdi-view-grid-outline"></i>交屋控管表</div>
-              <div class="mk-nav"><i class="mdi mdi-ruler-square"></i>面積找補</div>
+              <div class="mk-nav"><i class="mdi mdi-calculator-variant-outline"></i>交屋結算</div>
               <div class="mk-nav"><i class="mdi mdi-calendar-month-outline"></i>預約時間表</div>
               <div class="mk-nav"><i class="mdi mdi-folder-outline"></i>驗屋報告管理</div>
               <div class="mk-sub">系統</div>
@@ -72,7 +72,7 @@
               <tbody>
                 <tr><td>戶別資料管理</td><td>各戶批次、開關、買方資料</td><td>驗屋預約管理-修改</td></tr>
                 <tr><td>交屋控管表</td><td>全案每戶進度、統計</td><td>驗屋預約管理-修改</td></tr>
-                <tr><td>面積找補</td><td>權狀與合約面積差異、找補單</td><td>驗屋預約管理-修改</td></tr>
+                <tr><td>交屋結算</td><td>面積找補、貸款利息補貼、稅金補貼、交屋結算單</td><td>交屋結算</td></tr>
                 <tr><td>預約時間表</td><td>查看、新增、修改預約</td><td>驗屋預約管理-修改／檢視</td></tr>
                 <tr><td>驗屋報告管理</td><td>查看客戶上傳的報告</td><td>驗屋報告管理</td></tr>
                 <tr><td>批次及系統管理</td><td>項目、批次、頁面、提醒設定</td><td>驗屋預約管理-修改</td></tr>
@@ -295,7 +295,7 @@
             <span class="g-sec-no">3</span>
             <div>
               <h2>戶別資料管理</h2>
-              <p class="g-lead">每戶的批次代號、開關、買方資料都在這張總表，改完自動存檔；切到「交屋控管表」可看全案進度，「面積找補」產生每戶找補單。</p>
+              <p class="g-lead">每戶的批次代號、開關、買方資料都在這張總表，改完自動存檔；切到「交屋控管表」可看全案進度，「交屋結算」計算找補與補貼、產生每戶結算單。</p>
             </div>
           </div>
           <div class="g-path"><span>預約管理</span><span>戶別資料管理</span></div>
@@ -314,7 +314,7 @@
             <div class="mk">
               <div class="mk-row mk-between mk-pad">
                 <span class="mk-strong">範例建案 <span class="mk-muted">戶別資料總表</span></span>
-                <span class="mk-seg sm"><span class="on">戶別資料總表</span><span>交屋控管表</span><span>面積找補</span></span>
+                <span class="mk-seg sm"><span class="on">戶別資料總表</span><span>交屋控管表</span><span>交屋結算</span></span>
                 <span class="mk-icons"><i class="mdi mdi-table-column-plus-after"></i><i class="mdi mdi-database-sync-outline"></i><i class="mdi mdi-download"></i><i class="mdi mdi-upload"></i></span>
               </div>
               <div class="mk-table">
@@ -365,7 +365,7 @@
             <div class="mk">
               <div class="mk-row mk-between mk-pad">
                 <span class="mk-strong">範例建案 <span class="mk-muted">交屋控管表</span></span>
-                <span class="mk-seg sm"><span>戶別資料總表</span><span class="on">交屋控管表</span><span>面積找補</span></span>
+                <span class="mk-seg sm"><span>戶別資料總表</span><span class="on">交屋控管表</span><span>交屋結算</span></span>
               </div>
               <div class="mk-row mk-wrap mk-pad mk-hb-legend">
                 <span><i style="background:#e5e5ea"></i>未售</span><span><i style="background:#fff1d2"></i>未驗</span><span><i style="background:#9dc6ff"></i>已初驗<b class="pin">1</b></span><span><i style="background:#d9f3df"></i>已約交屋</span><span><i style="background:#7fd992"></i>已交屋</span>
@@ -399,13 +399,17 @@
           </ul>
           <div class="g-tip">進度項目預設為名稱有「驗」或「交屋」的預約項目；對保等項目要列入，到「設定」勾選。</div>
 
+          <h3>交屋結算</h3>
+          <p>左側選單「<b>交屋結算</b>」，或在戶別資料管理標題列切換，需要「<b>交屋結算</b>」權限。上方分成「面積找補」「利息補貼」「稅金補貼」「結算單」四頁。</p>
+          <div class="g-tip">三項需要的資料都在總表最右邊（面積找補為淡藍色標題，利息與稅金補貼為淡綠色標題），也可以在各頁表格直接填、下載 Excel 修改後用總表的「上傳戶別資料」寫回。</div>
+
           <h3>面積找補</h3>
-          <p>左側選單「<b>面積找補</b>」，或在戶別資料管理標題列切換。依每戶的合約面積、權狀面積與房地總價計算找補金額，產生 A4 分戶坪數單。</p>
+          <p>依每戶的合約面積、權狀面積與房地總價計算找補金額，產生 A4 分戶坪數單。</p>
           <GuideFigure :src="shot('area-settlement')" :width="520" caption="面積找補">
             <div class="mk">
               <div class="mk-row mk-between mk-pad">
-                <span class="mk-strong">範例建案 <span class="mk-muted">面積找補</span></span>
-                <span class="mk-seg sm"><span>戶別資料總表</span><span>交屋控管表</span><span class="on">面積找補</span></span>
+                <span class="mk-strong">範例建案 <span class="mk-muted">交屋結算・面積找補</span></span>
+                <span class="mk-seg sm"><span>戶別資料總表</span><span>交屋控管表</span><span class="on">交屋結算</span></span>
               </div>
               <div class="mk-table">
                 <div class="mk-tr mk-th"><span>戶號<b class="pin">1</b></span><span>買方</span><span>找補金額</span><span>單據<b class="pin">2</b></span></div>
@@ -440,6 +444,56 @@
             <li>「<b>下載 Excel</b>」：全部戶別一覽表，含各項差異、找補金額與合計</li>
           </ul>
           <div class="g-warn">缺房地總價、合約或權狀主建物，或合約有陽台／公設但權狀沒填時，清單會標「資料不足」，不會計算，以免空白被當成 0。</div>
+
+          <h3>利息補貼</h3>
+          <p>建商補貼買方從撥款日到交屋日的貸款利息。</p>
+          <div class="g-table-wrap">
+            <table class="g-table">
+              <tbody>
+                <tr><td class="g-nowrap"><b>交屋日</b></td><td>空白時用該戶「交屋」預約的日期（表格以灰色斜體顯示）</td></tr>
+                <tr><td class="g-nowrap"><b>撥款日</b></td><td>總表原有的「撥款日」欄</td></tr>
+                <tr><td class="g-nowrap"><b>合約銀貸、核貸、撥款金額(元)</b></td><td>依補貼基準需要的金額填寫</td></tr>
+                <tr><td class="g-nowrap"><b>貸款利率(%)</b></td><td>填 2.38 代表 2.38%</td></tr>
+                <tr><td class="g-nowrap"><b>本戶補貼基準</b></td><td>空白＝依建案設定；個別戶不同時才選</td></tr>
+                <tr><td class="g-nowrap"><b>利息補貼指定金額(元)</b></td><td>有填就直接用這個金額，不再計算</td></tr>
+                <tr><td class="g-nowrap"><b>不補貼利息</b></td><td>打開後這戶不列入</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <ul class="g-list">
+            <li>補貼金額＝基準金額 × 利率 × 天數 ÷ 365；天數＝交屋日－撥款日＋1</li>
+            <li>「<b>設定</b>」：建案預設的補貼基準（預設為核貸與合約銀貸孰低）、尾數處理（預設無條件進位）、房屋／土地拆分比例</li>
+            <li>交屋日早於撥款日時補貼為 0，並在狀態欄提醒</li>
+          </ul>
+
+          <h3>稅金補貼</h3>
+          <p>依交屋日把房屋稅、地價稅分成建商負擔與買方負擔，算出交屋時要找補的金額。</p>
+          <ol class="g-steps">
+            <li>按「<b>課稅期間</b>」，分別新增地價稅、房屋稅的期間（起日、迄日），可設多期；建商已先繳整期稅金的，填「建商繳納日」。</li>
+            <li>在表格的「稅額」填代書提供的每戶預估稅額，系統依交屋日自動對應期間。</li>
+          </ol>
+          <div class="g-table-wrap">
+            <table class="g-table">
+              <tbody>
+                <tr><td class="g-nowrap"><b>建商補貼</b></td><td>交屋日在建商繳納日之前（或沒填繳納日）：稅單由買方繳，建商補給買方起日到交屋日的天數</td></tr>
+                <tr><td class="g-nowrap"><b>買方補繳</b></td><td>建商繳納日在交屋日當天或之前：建商已繳整期，買方補繳交屋日隔天到迄日的天數</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <ul class="g-list">
+            <li>金額＝稅額 × 天數 ÷ 期間天數，四捨五入到元；交屋日當天算建商</li>
+            <li>個別戶方向不同時，在「方向」欄改成建商補貼或買方補繳；選「自動」恢復依繳納日判斷</li>
+            <li>交屋日不在任何期間內時顯示「無對應期間」，稅額不能填</li>
+          </ul>
+
+          <h3>交屋結算單</h3>
+          <p>把面積找補（實收）、利息補貼、地價稅、房屋稅合併成每戶一張 A4 結算單，最下方顯示買方應補繳或建商應退還的淨額。</p>
+          <ul class="g-list">
+            <li>沒有資料的項目不會列入，畫面上方黃色提示會列出原因（不會印出）</li>
+            <li>點結算單標題可修改，全建案共用</li>
+            <li>「<b>複製圖片</b>」「<b>下載 PDF</b>」用法同面積找補</li>
+          </ul>
+          <div class="g-warn">金額都依目前資料即時計算，改了總表的資料，結算單也會跟著變。</div>
 
           <h3>戶別整合資訊</h3>
           <p>點藍色<b>戶號</b>（或交屋控管表的格子）開啟，可看這戶的預約、報告、授權書與客戶回傳。電腦版從左側選項目，手機版全螢幕顯示。</p>
@@ -506,7 +560,7 @@
             <li>「複製自…」帶入另一位人員的設定；「整組設為…」一次設定一整組欄位</li>
             <li>名單是有「驗屋預約管理-修改」權限的人；系統管理員和有「戶別資料總表管理」權限的人不受限制，不在名單內</li>
           </ul>
-          <div class="g-warn">隱藏只作用在總表的表格。下載戶別資料、上傳、戶別整合資訊、交屋控管表、面積找補仍會看到這些欄位。</div>
+          <div class="g-warn">隱藏只作用在總表的表格。下載戶別資料、上傳、戶別整合資訊、交屋控管表、交屋結算仍會看到這些欄位。</div>
         </section>
 
         <!-- ═════════ 4. 預約頁面內容 ═════════ -->

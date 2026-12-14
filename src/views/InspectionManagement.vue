@@ -200,6 +200,7 @@ import { useDisplay } from 'vuetify';
 import { useUserStore } from '@/store/user';
 import { useProjectStore } from '@/store/projectStore';
 import { checkInToSystem } from '@/api';
+import { SETTLE_ENTRY, SETTLE_SHEET_KEYS, SETTLE_SYSTEM } from '@/utils/handoverSettlement';
 
 const route = useRoute();
 const router = useRouter();
@@ -232,9 +233,12 @@ const primaryNav = computed(() => {
     { name: 'HouseholdGrid',              title: '戶別資料管理', icon: 'mdi-table-large' },
     // 交屋控管表是戶別資料管理頁的另一個分頁（?sheet=handover）
     { key: 'handover', name: 'HouseholdGrid', query: { sheet: 'handover' }, title: '交屋控管表', icon: 'mdi-view-grid-outline' },
-    { key: 'area', name: 'HouseholdGrid', query: { sheet: 'area' }, title: '面積找補', icon: 'mdi-ruler-square' },
     { name: 'InternalInspectionCalendar', title: '預約時間表', icon: 'mdi-calendar-month-outline' },
   ];
+  // 交屋結算（面積找補／利息補貼／稅金補貼／結算單）：具「交屋結算」權限才顯示；進入後停在上次的分頁
+  if (userStore.hasProjectPermission(SETTLE_SYSTEM, projectName.value)) {
+    nav.splice(2, 0, { key: 'settle', name: 'HouseholdGrid', query: { sheet: SETTLE_ENTRY }, title: '交屋結算', icon: 'mdi-calculator-variant-outline' });
+  }
   // 驗屋報告管理已獨立為專屬權限，具權限者才顯示此導覽項目
   if (userStore.hasProjectPermission('驗屋報告管理', projectName.value)) {
     nav.push({ name: 'InternalReportFolderManager', title: '驗屋報告管理', icon: 'mdi-folder-outline' });
@@ -242,9 +246,10 @@ const primaryNav = computed(() => {
   return nav;
 });
 
-// 同一路由的不同分頁（戶別資料管理／交屋控管表／面積找補）以 ?sheet 區分選中狀態
+// 同一路由的不同分頁（戶別資料管理／交屋控管表／交屋結算）以 ?sheet 區分選中狀態
+const navSheet = (sheet) => (SETTLE_SHEET_KEYS.includes(sheet) ? SETTLE_ENTRY : (sheet || ''));
 const isNavActive = (item) => route.name === item.name
-  && (item.query?.sheet || '') === (route.query.sheet || '');
+  && navSheet(item.query?.sheet) === navSheet(route.query.sheet);
 
 // 手機頂欄顯示的目前頁面名稱
 const currentNavTitle = computed(() => {

@@ -4,7 +4,7 @@
 <div class="hg-head">
   <div class="hg-title">
     <span class="hg-title-project">{{ projectName }}</span>
-    <span class="hg-title-sheet">{{ activeSheet === 'handover' ? '交屋控管表' : activeSheet === 'area' ? '面積找補' : '戶別資料總表' }}</span>
+    <span class="hg-title-sheet">{{ sheetTitle }}</span>
   </div>
   <div class="mac-form-seg hg-seg" role="tablist" aria-label="切換工作表">
     <button
@@ -24,13 +24,14 @@
       @click="activeSheet = 'handover'"
     ><v-icon size="15">mdi-view-grid-outline</v-icon>交屋控管表</button>
     <button
+      v-if="canSettle"
       type="button"
       role="tab"
       class="mac-form-seg-btn"
-      :class="{ 'is-active': activeSheet === 'area' }"
-      :aria-selected="activeSheet === 'area'"
-      @click="activeSheet = 'area'"
-    ><v-icon size="15">mdi-ruler-square</v-icon>面積找補</button>
+      :class="{ 'is-active': isSettleSheet }"
+      :aria-selected="isSettleSheet"
+      @click="activeSheet = lastSettleSheet"
+    ><v-icon size="15">mdi-calculator-variant-outline</v-icon>交屋結算</button>
   </div>
   <div class="hg-actions">
     <template v-if="activeSheet === 'grid'">
@@ -145,16 +146,65 @@
   @notify="notify"
 />
 
-<!-- 面積找補：第一次切換時才建立 -->
-<AreaSettlementBoard
-  v-if="areaMounted && !isLoading && !error && hasInitialDataLoaded"
-  v-show="activeSheet === 'area'"
-  :project-id="projectId"
-  :project-name="projectName"
-  :project-config="projectConfig"
-  :households="rowData"
-  @notify="notify"
-/>
+<!-- 交屋結算（面積找補／利息補貼／稅金補貼／結算單）：需「交屋結算」權限；各分頁第一次切換時才建立 -->
+<template v-if="isSettleSheet || mountedSettleSheets.size > 0">
+  <div v-if="!canSettle" v-show="isSettleSheet" class="hg-settle-denied">您沒有此建案的「交屋結算」權限。</div>
+  <template v-else-if="!isLoading && !error && hasInitialDataLoaded">
+    <div v-show="isSettleSheet" class="mac-form-seg hg-settle-seg" role="tablist" aria-label="交屋結算">
+      <button
+        v-for="t in SETTLE_SHEETS"
+        :key="t.key"
+        type="button"
+        role="tab"
+        class="mac-form-seg-btn"
+        :class="{ 'is-active': activeSheet === t.key }"
+        :aria-selected="activeSheet === t.key"
+        @click="activeSheet = t.key"
+      ><v-icon size="15">{{ t.icon }}</v-icon>{{ t.label }}</button>
+    </div>
+    <AreaSettlementBoard
+      v-if="mountedSettleSheets.has('area')"
+      v-show="activeSheet === 'area'"
+      :project-id="projectId"
+      :project-name="projectName"
+      :project-config="projectConfig"
+      :households="rowData"
+      @notify="notify"
+    />
+    <LoanSubsidyBoard
+      v-if="mountedSettleSheets.has('loan')"
+      v-show="activeSheet === 'loan'"
+      :project-id="projectId"
+      :project-name="projectName"
+      :project-config="projectConfig"
+      :households="rowData"
+      @notify="notify"
+      @update:settlement="onSettlementUpdate"
+      @upload="uploadDialog = true"
+    />
+    <TaxSubsidyBoard
+      v-if="mountedSettleSheets.has('tax')"
+      v-show="activeSheet === 'tax'"
+      :project-id="projectId"
+      :project-name="projectName"
+      :project-config="projectConfig"
+      :households="rowData"
+      @notify="notify"
+      @update:settlement="onSettlementUpdate"
+      @upload="uploadDialog = true"
+    />
+    <SettlementStatementBoard
+      v-if="mountedSettleSheets.has('statement')"
+      v-show="activeSheet === 'statement'"
+      :project-id="projectId"
+      :project-name="projectName"
+      :project-config="projectConfig"
+      :households="rowData"
+      @notify="notify"
+      @update:settlement="onSettlementUpdate"
+    />
+  </template>
+</template>
 
 </v-card>
 <HouseholdExportDialog v-model="exportDialog" :groups="exportColumnGroups" @confirm="exportToExcel" />
@@ -1131,6 +1181,10 @@ import { httpsCallable } from 'firebase/functions';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { Timestamp, deleteField } from 'firebase/firestore';
 import { AREA_FIELDS, isAreaNumberField, toNumber as toAreaNumber, fmtFixed, fmtMoney } from '@/utils/areaSettlement';
+import {
+  SETTLE_SYSTEM, SETTLE_SHEETS, SETTLE_SHEET_KEYS, SETTLE_ENTRY, LOAN_FIELDS, TAX_FIELDS, LOAN_BASES, TAX_DIRECTIONS,
+  isSettleNumberKind, isTruthy as isSettleTruthy, resolveSettleSettings, taxAmountKey, taxColumnLabel,
+} from '@/utils/handoverSettlement';
 import DynamicFormRenderer from '@/components/DynamicFormRenderer.vue';
 import CustomFieldManager from '@/components/household/CustomFieldManager.vue';
 import { buildCustomFieldColDef, customFieldKey, isNumericFieldType, excelNumberFormat, parseNumberInput, coerceCellForField } from '@/utils/customFields';
@@ -1148,8 +1202,11 @@ const ColumnPrefsDialog = defineAsyncComponent(() => import('@/components/househ
 const ColumnAccessDialog = defineAsyncComponent(() => import('@/components/household/ColumnAccessDialog.vue'));
 // 交屋控管表：切換到該分頁才載入
 const HandoverControlBoard = defineAsyncComponent(() => import('@/components/household/HandoverControlBoard.vue'));
-// 面積找補：切換到該分頁才載入
+// 交屋結算各分頁：切換到該分頁才載入
 const AreaSettlementBoard = defineAsyncComponent(() => import('@/components/household/AreaSettlementBoard.vue'));
+const LoanSubsidyBoard = defineAsyncComponent(() => import('@/components/household/LoanSubsidyBoard.vue'));
+const TaxSubsidyBoard = defineAsyncComponent(() => import('@/components/household/TaxSubsidyBoard.vue'));
+const SettlementStatementBoard = defineAsyncComponent(() => import('@/components/household/SettlementStatementBoard.vue'));
 const SalesSyncDialog = defineAsyncComponent(() => import('@/components/household/SalesSyncDialog.vue'));
 
 
@@ -1175,16 +1232,32 @@ const notify = (text, color = 'success') => {
   snackbar.show = true;
 };
 
-// --- 工作表切換：戶別資料總表 / 交屋控管表（寫在網址 ?sheet=<key>，重新整理仍停在同一張） ---
+// --- 工作表切換：戶別資料總表 / 交屋控管表 / 交屋結算各分頁（寫在網址 ?sheet=<key>，重新整理仍停在同一張） ---
 // 新增分頁：把 key 加進 SHEET_KEYS；grid 為預設，不寫入網址
-const SHEET_KEYS = ['grid', 'handover', 'area'];
-const normalizeSheet = (value) => (SHEET_KEYS.includes(value) ? value : 'grid');
+// 交屋結算的分頁（面積找補／利息補貼／稅金補貼／結算單）要有「交屋結算」權限；?sheet=settle（左側選單）＝上次停留的分頁
+const SHEET_KEYS = ['grid', 'handover', ...SETTLE_SHEET_KEYS];
+const lastSettleSheet = ref('area');
+const normalizeSheet = (value) => {
+  if (value === SETTLE_ENTRY) return lastSettleSheet.value;
+  return SHEET_KEYS.includes(value) ? value : 'grid';
+};
 const activeSheet = ref(normalizeSheet(route.query.sheet));
+const isSettleSheet = computed(() => SETTLE_SHEET_KEYS.includes(activeSheet.value));
+const canSettle = computed(() => userStore.hasProjectPermission(SETTLE_SYSTEM, projectName.value));
+const sheetTitle = computed(() => {
+  if (activeSheet.value === 'handover') return '交屋控管表';
+  const settle = SETTLE_SHEETS.find(t => t.key === activeSheet.value);
+  if (settle) return `交屋結算・${settle.label}`;
+  return '戶別資料總表';
+});
 const boardMounted = ref(activeSheet.value === 'handover'); // 第一次切換才建立控管表
-const areaMounted = ref(activeSheet.value === 'area'); // 第一次切換才建立面積找補
+const mountedSettleSheets = ref(new Set(isSettleSheet.value ? [activeSheet.value] : [])); // 第一次切換才建立
 watch(activeSheet, (sheet) => {
   if (sheet === 'handover') boardMounted.value = true;
-  if (sheet === 'area') areaMounted.value = true;
+  if (SETTLE_SHEET_KEYS.includes(sheet)) {
+    lastSettleSheet.value = sheet;
+    if (!mountedSettleSheets.value.has(sheet)) mountedSettleSheets.value = new Set([...mountedSettleSheets.value, sheet]);
+  }
   if (normalizeSheet(route.query.sheet) === sheet) return; // 已由網址切換（例：左側選單）
   const query = { ...route.query };
   if (sheet === 'grid') delete query.sheet;
@@ -1198,6 +1271,11 @@ watch(() => route.query.sheet, (sheet) => {
 // 控管表設定（顏色、進度項目）變更：同步本地建案設定，控管表即時重算
 const onBoardSettingsUpdate = (settings) => {
   projectConfig.value = { ...(projectConfig.value || {}), handoverBoard: settings };
+};
+// 交屋結算設定（利息補貼／課稅期間／結算單標題）變更：各分頁與總表的稅額欄一起更新
+const onSettlementUpdate = (section, value) => {
+  const cur = projectConfig.value?.handoverSettlement || {};
+  projectConfig.value = { ...(projectConfig.value || {}), handoverSettlement: { ...cur, [section]: value } };
 };
 let unsubscribeHouseholds = null;
 let unsubscribeFields = null;
@@ -2619,6 +2697,65 @@ const areaSettleColDefs = AREA_FIELDS.map((f) => {
   };
 });
 
+// 交屋結算欄位（利息補貼、稅金補貼；放在面積找補之後）：欄名即 Excel 上傳表頭
+// 撥款日、貸款銀行（bank）是既有欄位；每個課稅期間一欄稅額（settleTaxAmounts.{期間 id}）
+const settleNumberParser = (p) => {
+  const s = String(p.newValue ?? '').trim();
+  if (s === '') return null;
+  const n = toAreaNumber(s.replace(/%/g, ''));
+  return n === null ? p.oldValue : n;
+};
+const settleColDef = (f, group) => {
+  const def = {
+    headerName: f.label,
+    field: f.key,
+    editable: true,
+    width: f.kind === 'text' ? 170 : 140,
+    headerClass: 'hg-settle-head',
+    headerTooltip: group,
+  };
+  if (f.kind === 'date') {
+    return {
+      ...def,
+      filter: 'agDateColumnFilter',
+      valueFormatter: dateFormatter,
+      cellEditor: DateCellEditor,
+      valueParser: (p) => {
+        if (p.newValue == null || p.newValue instanceof Date) return p.newValue;
+        const d = parseDateInput(p.newValue);
+        return d === undefined ? p.newValue : d;
+      },
+    };
+  }
+  if (isSettleNumberKind(f.kind)) {
+    return {
+      ...def,
+      type: 'rightAligned',
+      filter: 'agNumberColumnFilter',
+      valueParser: settleNumberParser,
+      valueFormatter: (p) => {
+        const n = toAreaNumber(p.value);
+        if (n === null) return p.value ?? '';
+        return f.kind === 'money' ? fmtMoney(n) : String(n);
+      },
+    };
+  }
+  if (f.kind === 'bool') {
+    return { ...def, width: 130, cellRenderer: SwitchRenderer, valueGetter: (p) => isSettleTruthy(p.data?.[f.key]) };
+  }
+  if (f.kind === 'basis' || f.kind === 'direction') {
+    const values = f.kind === 'basis' ? LOAN_BASES.map(b => b.label) : TAX_DIRECTIONS.map(d => d.label);
+    return { ...def, cellEditor: 'agRichSelectCellEditor', cellEditorParams: { values: ['', ...values] } };
+  }
+  return def;
+};
+const settleTaxPeriods = computed(() => resolveSettleSettings(projectConfig.value?.handoverSettlement).tax.periods);
+const settleColDefs = computed(() => [
+  ...LOAN_FIELDS.map(f => settleColDef(f, '利息補貼')),
+  ...settleTaxPeriods.value.map(p => settleColDef({ key: taxAmountKey(p.id), label: taxColumnLabel(p), kind: 'money' }, '稅金補貼')),
+  ...TAX_FIELDS.map(f => settleColDef(f, '稅金補貼')),
+]);
+
 // 驗屋報告欄寬：依最長檔名加寬，檔名完整顯示不截斷（只在需要的寬度改變時才更新欄位設定）
 const REPORT_COL_MIN_WIDTH = 500;
 const reportColWidth = ref(REPORT_COL_MIN_WIDTH);
@@ -2734,6 +2871,7 @@ const baseColDefs = computed(() => {
 
     { headerName: '允許重複預約', field: 'allowMultipleBookings', width: 140, editable: true, cellRenderer: SwitchRenderer, headerComponent: SwitchHeaderRenderer },
     ...areaSettleColDefs,
+    ...settleColDefs.value,
   ];
 
   return cols;
@@ -2904,6 +3042,7 @@ const finalColDefs = computed(() => {
 const exportColKey = (def) => def?.colId || def?.field || '';
 const exportColumnGroups = computed(() => {
   const areaKeys = new Set(areaSettleColDefs.map(exportColKey));
+  const settleGroupOf = new Map(settleColDefs.value.map(def => [exportColKey(def), def.headerTooltip === '稅金補貼' ? 'tax' : 'loan']));
   const customKeys = new Set(customFieldDefs.value.map(customFieldKey));
   const isBooking = (k) => k.startsWith('_booking_') || k.startsWith('_methodDetail_') || k.startsWith('customBatches.');
   const groups = [
@@ -2911,6 +3050,8 @@ const exportColumnGroups = computed(() => {
     { key: 'custom', label: '自訂欄位', items: [] },
     { key: 'booking', label: '預約資訊', items: [] },
     { key: 'area', label: '面積找補', items: [] },
+    { key: 'loan', label: '利息補貼', items: [] },
+    { key: 'tax', label: '稅金補貼', items: [] },
   ];
   const byKey = Object.fromEntries(groups.map(g => [g.key, g]));
   const seen = new Set();
@@ -2918,7 +3059,7 @@ const exportColumnGroups = computed(() => {
     const key = exportColKey(def);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    const group = areaKeys.has(key) ? 'area' : customKeys.has(key) ? 'custom' : isBooking(key) ? 'booking' : 'basic';
+    const group = areaKeys.has(key) ? 'area' : settleGroupOf.get(key) || (customKeys.has(key) ? 'custom' : isBooking(key) ? 'booking' : 'basic');
     byKey[group].items.push({ key, label: def.headerName || key });
   }
   return groups.filter(g => g.items.length > 0);
@@ -3278,7 +3419,13 @@ const handleFileChange = () => {
       const typedCustomDefs = new Map(customFieldDefs.value
         .filter(d => d.fieldType === 'checkbox' || isNumericFieldType(d.fieldType))
         .map(d => [customFieldKey(d), d]));
-      const formattedArrays = typedCustomDefs.size
+      // 交屋結算的金額／利率欄：文字轉數字；利率儲存格若是百分比格式（顯示 2.38%、值 0.0238），以顯示文字為準
+      const settleNumericKeys = new Set(settleColDefs.value
+        .filter(def => def.filter === 'agNumberColumnFilter')
+        .map(def => def.field));
+      const RATE_KEY = 'loanRate';
+      const needFormatted = typedCustomDefs.size > 0 || uploadedHeaders.some(h => headerMap.get(h) === RATE_KEY);
+      const formattedArrays = needFormatted
         ? XLSX.utils.sheet_to_json(worksheet, { header: 1, range: 1, raw: false })
         : [];
       const formattedByRow = new Map(dataRows.map((row, i) => [row, formattedArrays[i + 1] || []]));
@@ -3291,7 +3438,7 @@ const handleFileChange = () => {
           if (key) {
             let val = rowArray[index] ?? null;
 
-            if (key === 'allowMultipleBookings' || key === 'showInMenu' || key === 'initialReportUploadSwitch' || key === 'reInspectionReportUploadSwitch' || key === '交屋') {
+            if (key === 'allowMultipleBookings' || key === 'showInMenu' || key === 'initialReportUploadSwitch' || key === 'reInspectionReportUploadSwitch' || key === '交屋' || key === 'loanNoSubsidy') {
               if (typeof val === 'string') {
                 const upperVal = val.toUpperCase().trim();
                 if (upperVal === 'TRUE') val = true;
@@ -3318,6 +3465,16 @@ const handleFileChange = () => {
                 } else {
                   val = trimmed;
                 }
+              }
+            }
+
+            if (settleNumericKeys.has(key)) {
+              const shown = String(formattedByRow.get(rowArray)?.[index] ?? '').trim();
+              if (key === RATE_KEY && shown.endsWith('%')) {
+                val = typeof val === 'number' ? Number((val * 100).toPrecision(12)) : (toAreaNumber(shown.replace('%', '')) ?? val);
+              } else if (typeof val === 'string') {
+                const t = val.trim();
+                val = t === '' ? null : (toAreaNumber(t.replace(/[%元]/g, '')) ?? t);
               }
             }
 
@@ -3911,6 +4068,17 @@ onUnmounted(() => {
 @media (hover: none) { .hg-actions [data-tip]::after { display: none; } }
 /* 面積找補欄位：表頭淡藍底，和其他欄位區分 */
 :deep(.ag-header-cell.hg-area-head) { background: #eaf3ff; }
+/* 利息／稅金補貼欄位：表頭淡綠底 */
+:deep(.ag-header-cell.hg-settle-head) { background: #eaf7ee; }
+/* 交屋結算：分頁切換與無權限提示 */
+.hg-settle-seg { margin-bottom: 12px; }
+.hg-settle-seg .mac-form-seg-btn { height: 28px; padding: 0 12px; }
+@media (max-width: 599.98px) {
+  .hg-settle-seg { display: flex; }
+  .hg-settle-seg .mac-form-seg-btn { flex: 1 1 0; min-width: 0; padding: 0 6px; }
+  .hg-settle-seg .mac-form-seg-btn .v-icon { display: none; }
+}
+.hg-settle-denied { padding: 60px 16px; text-align: center; color: #8e8e93; }
 
 /* ───────── 戶別整合資訊：macOS 視窗 ───────── */
 .household-detail-modal {

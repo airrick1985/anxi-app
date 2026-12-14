@@ -4564,7 +4564,7 @@ export async function fetchAllHouseholds(projectId) {
       // 將 Firestore Timestamp 轉換為 JavaScript Date 物件，AG Grid 更易處理
       const data = doc.data();
       const formattedData = { ...data };
-      ['initialInspectionDate', 'reInspectionDate', 'statusDate', 'appropriationDate'].forEach(key => {
+      ['initialInspectionDate', 'reInspectionDate', 'statusDate', 'appropriationDate', 'handoverDate'].forEach(key => {
         if (data[key] && typeof data[key].toDate === 'function') {
           formattedData[key] = data[key].toDate();
         }
@@ -4603,7 +4603,7 @@ export async function updateHouseholdData(householdDocId, dataToUpdate) {
     if (!householdDocId) throw new Error("缺少戶別文件 ID。");
 
     const processedData = { ...dataToUpdate };
-    const dateFields = ['initialInspectionDate', 'reInspectionDate', 'statusDate', 'appropriationDate'];
+    const dateFields = ['initialInspectionDate', 'reInspectionDate', 'statusDate', 'appropriationDate', 'handoverDate'];
 
     for (const key in processedData) {
       if (dateFields.includes(key)) {
@@ -4866,7 +4866,7 @@ export const listenToAllHouseholds = (projectId, onDataChange, onError) => {
       const formattedData = { ...data };
 
       // 遍歷所有可能的日期欄位
-      ['initialInspectionDate', 'reInspectionDate', 'statusDate', 'appropriationDate'].forEach(key => {
+      ['initialInspectionDate', 'reInspectionDate', 'statusDate', 'appropriationDate', 'handoverDate'].forEach(key => {
         // 如果欄位存在，且是 Firestore Timestamp 物件 (可以呼叫 toDate() 方法)
         if (data[key] && typeof data[key].toDate === 'function') {
           // 將其轉換為 JavaScript Date 物件

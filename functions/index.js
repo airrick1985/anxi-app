@@ -5544,7 +5544,7 @@ exports.uploadInspectionHouseholds = onCall({ region: "asia-east1", timeoutSecon
 
       // 處理日期 (Excel 可能傳來日期物件或 null)
       // 部分欄位上傳：欄位「沒有出現」在上傳資料中就不動既有資料，避免被覆寫為 null
-      ['appropriationDate', 'initialInspectionDate', 'reInspectionDate'].forEach(field => {
+      ['appropriationDate', 'initialInspectionDate', 'reInspectionDate', 'handoverDate'].forEach(field => {
         if (!(field in dataToSave)) return;
         if (dataToSave[field]) {
           const date = new Date(dataToSave[field]);
