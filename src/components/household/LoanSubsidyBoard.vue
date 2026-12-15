@@ -6,6 +6,7 @@
     :filter-defs="filterDefs"
     :summary="summaryItems"
     :write-key="writeKey"
+    :prefs-key="`settleGridColumns_${projectId}_loan`"
     @notify="(...a) => emit('notify', ...a)"
   >
     <template #actions>
@@ -41,7 +42,7 @@ import LoanSubsidySettingsDialog from './LoanSubsidySettingsDialog.vue';
 import SwitchRenderer from './SwitchRenderer.vue';
 import { useSettleSettings } from './useSettleSettings';
 import {
-  calcMoneyCol, dateCol, fmtMoney, handoverDateCol, missingCol, moneyCol, numberParser, textCol, unitCols,
+  calcMoneyCol, calcNumberFilter, dateCol, fmtMoney, handoverDateCol, missingCol, moneyCol, optionSetter, textCol, unitCols,
 } from './settleColumns';
 
 const props = defineProps({
@@ -82,19 +83,11 @@ const columnDefs = computed(() => [
   ...unitCols(),
   handoverDateCol(),
   dateCol('appropriationDate', '撥款日'),
-  { headerName: '天數', colId: 'days', width: 72, editable: false, valueGetter: p => p.data._u.loan.days, cellClass: 'stb-num', headerClass: 'stb-right' },
+  { headerName: '天數', colId: 'days', width: 72, editable: false, valueGetter: p => p.data._u.loan.days, cellClass: 'stb-num', headerClass: 'stb-right', ...calcNumberFilter },
   moneyCol('loanContractAmount', '合約銀貸'),
   moneyCol('loanApprovedAmount', '核貸'),
   moneyCol('loanDisbursedAmount', '撥款金額'),
-  {
-    headerName: '利率(%)',
-    field: 'loanRate',
-    editable: true,
-    width: 84,
-    cellClass: 'stb-num stb-edit',
-    headerClass: 'stb-right',
-    valueParser: numberParser,
-  },
+  moneyCol('loanRate', '利率(%)', { width: 84, valueFormatter: p => String(p.value ?? '') }),
   {
     headerName: '補貼基準',
     colId: 'loanBasis',
@@ -103,11 +96,7 @@ const columnDefs = computed(() => [
     cellEditor: 'agRichSelectCellEditor',
     cellEditorParams: { values: [DEFAULT_BASIS, ...LOAN_BASES.map(b => b.label)] },
     valueGetter: p => (p.data._u.loan.status === 'none' ? '' : p.data._u.loan.basis.label),
-    valueSetter: (p) => {
-      const b = resolveBasis(p.newValue);
-      p.data.loanBasis = b ? b.label : '';
-      return true;
-    },
+    valueSetter: optionSetter('loanBasis', DEFAULT_BASIS, s => resolveBasis(s)?.label || null),
     cellClass: p => (p.data?._u?.loan.basisFromUnit ? 'stb-edit' : 'stb-edit stb-muted'),
     tooltipValueGetter: p => (p.data?._u?.loan.basisFromUnit ? '本戶指定' : '依建案設定'),
   },
@@ -126,6 +115,7 @@ const columnDefs = computed(() => [
     },
     cellClass: 'stb-num stb-strong',
     headerClass: 'stb-right',
+    ...calcNumberFilter,
     tooltipValueGetter: p => (p.data?._u?.loan.fixed ? '' : loanFormulaText(p.data?._u?.loan)),
   },
   moneyCol('loanInterestFixed', '指定金額', { width: 110 }),
@@ -142,9 +132,13 @@ const columnDefs = computed(() => [
     cellEditor: 'agCheckboxCellEditor',
     valueGetter: p => isTruthy(p.data.loanNoSubsidy),
     valueSetter: (p) => {
-      p.data.loanNoSubsidy = !!p.newValue;
+      const next = isTruthy(p.newValue);
+      if (next === isTruthy(p.data.loanNoSubsidy)) return false;
+      p.data.loanNoSubsidy = next;
       return true;
     },
+    filter: 'agSetColumnFilter',
+    filterValueGetter: p => (isTruthy(p.data.loanNoSubsidy) ? '是' : '否'),
   },
   textCol('bank', '貸款銀行', { width: 110 }),
   textCol('loanNote', '備註', { width: 180 }),

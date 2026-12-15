@@ -21,6 +21,7 @@
           @click="filter = f.key"
         >{{ f.label }}<span class="asb-seg-count">{{ f.count }}</span></button>
       </div>
+      <slot name="view"></slot>
       <span class="asb-spacer"></span>
       <span v-if="summary.ready > 0" class="asb-sum">
         找補合計 <b :class="{ 'is-neg': summary.amount < 0 }">{{ fmtMoney(summary.amount) }}</b>
@@ -61,7 +62,7 @@
 
     <div class="asb-body" :class="{ 'is-narrow': isNarrow, 'show-detail': isNarrow && showDetail }">
       <!-- 戶別清單 -->
-      <aside class="asb-card asb-list">
+      <aside ref="listEl" class="asb-card asb-list">
         <div v-if="units.length === 0" class="asb-empty">尚無戶別資料</div>
         <div v-else-if="viewUnits.length === 0" class="asb-empty">沒有符合的戶別</div>
         <template v-for="g in viewGroups" :key="g.name">
@@ -218,54 +219,31 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { updateHouseholdData, updateProjectSettings } from '@/api';
-import { useUserStore } from '@/store/user';
+import { updateHouseholdData } from '@/api';
 import {
-  AREA_FIELD_MAP, buildAreaUnits, fmtMoney, fmtWan, groupAreaUnits, isAreaNumberField,
-  resolveAreaSettings, summarizeAreaUnits, toNumber,
+  AREA_FIELD_MAP, fmtMoney, fmtWan, groupAreaUnits, isAreaNumberField, summarizeAreaUnits, toNumber,
 } from '@/utils/areaSettlement';
 import {
   AREA_SHEET_CSS, SHEET_WIDTH, areaImageFileName, buildAreaSheetHtml, downloadAreaExcel, downloadAreaPdf, renderAreaSheetPng,
 } from '@/utils/areaSettlementExport';
 import { canCopyImage, copyPngToClipboard } from '@/utils/handoverBoardImage';
 import AreaSettlementSettingsDialog from './AreaSettlementSettingsDialog.vue';
+import { useAreaSettings } from './useAreaSettings';
 
 const props = defineProps({
   projectId: { type: String, required: true },
   projectName: { type: String, default: '' },
   projectConfig: { type: Object, default: null },
   households: { type: Array, default: () => [] },
+  focusUnit: { type: Object, default: null }, // { docId }：表格點戶號，開啟這一戶的單據
 });
-const emit = defineEmits(['notify']);
-const userStore = useUserStore();
+const emit = defineEmits(['notify', 'update:area-settings']);
 
 // ───── 設定 ─────
-const savedSettings = ref({ ...(props.projectConfig?.areaSettlement || {}) });
-watch(() => props.projectConfig?.areaSettlement, (v) => { savedSettings.value = { ...(v || {}) }; });
-const settings = computed(() => resolveAreaSettings(savedSettings.value, props.projectName));
-const defaultTitle = computed(() => resolveAreaSettings({}, props.projectName).displayTitle);
-
-const persistSettings = async (patch) => {
-  const prev = savedSettings.value;
-  const next = { ...prev, ...patch };
-  savedSettings.value = next;
-  const res = await updateProjectSettings(props.projectId, {
-    areaSettlement: { ...next, updatedAt: new Date(), updatedBy: userStore.user?.name || '' },
-  });
-  if (res?.status !== 'success') {
-    savedSettings.value = prev;
-    emit('notify', `儲存失敗：${res?.message || '未知錯誤'}`, 'error');
-    return false;
-  }
-  return true;
-};
+const { settings, savedSettings, defaultTitle, units, persistSettings, saveSettings } = useAreaSettings(props, emit);
 const settingsOpen = ref(false);
-const saveSettings = async (patch) => {
-  if (await persistSettings(patch)) emit('notify', '已儲存面積找補設定', 'success');
-};
 
 // ───── 戶別與篩選 ─────
-const units = computed(() => buildAreaUnits(props.households, settings.value));
 const summary = computed(() => summarizeAreaUnits(units.value));
 const search = ref('');
 const filter = ref('all');
@@ -286,6 +264,7 @@ const readyInView = computed(() => viewUnits.value.filter(u => u.calc));
 
 const selectedId = ref('');
 const showDetail = ref(false);
+const listEl = ref(null);
 const selected = computed(() => units.value.find(u => u.docId === selectedId.value) || null);
 const canExportOne = computed(() => !!selected.value?.calc);
 const selectUnit = (u) => {
@@ -293,6 +272,16 @@ const selectUnit = (u) => {
   selectedId.value = u.docId;
   showDetail.value = true;
 };
+const focusOn = async (target) => {
+  const u = target && units.value.find(x => x.docId === target.docId);
+  if (!u) return;
+  search.value = '';
+  filter.value = 'all';
+  selectUnit(u);
+  await nextTick();
+  listEl.value?.querySelector('.asb-row.is-selected')?.scrollIntoView({ block: 'nearest' });
+};
+watch(() => props.focusUnit, focusOn);
 // 預設選第一戶；選取的戶別被刪除時改選第一戶
 watch(units, (list) => {
   if (!list.some(u => u.docId === selectedId.value)) selectedId.value = list[0]?.docId || '';
@@ -667,6 +656,7 @@ onMounted(() => {
   window.addEventListener('scroll', followCell, true);
   window.addEventListener('resize', followCell);
   nextTick(() => { observePaper(); measurePaper(); });
+  focusOn(props.focusUnit);
 });
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
@@ -696,7 +686,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-bottom: 12px;
 }
-.asb-search { flex: 0 1 220px; min-width: 160px; }
+.asb-search { flex: 0 1 200px; min-width: 160px; }
 .asb-seg-count {
   margin-left: 4px;
   color: var(--asb-sub);

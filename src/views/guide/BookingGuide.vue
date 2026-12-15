@@ -401,10 +401,18 @@
 
           <h3>交屋結算</h3>
           <p>左側選單「<b>交屋結算</b>」，或在戶別資料管理標題列切換，需要「<b>交屋結算</b>」權限。上方分成「面積找補」「利息補貼」「稅金補貼」「結算單」四頁。</p>
-          <div class="g-tip">三項需要的資料都在總表最右邊（面積找補為淡藍色標題，利息與稅金補貼為淡綠色標題），也可以在各頁表格直接填、下載 Excel 修改後用總表的「上傳戶別資料」寫回。</div>
+          <div class="g-tip">前三頁的表格和戶別資料總表是<b>同一份資料</b>，在哪一邊改，另一邊都會跟著更新。</div>
+          <ul class="g-list">
+            <li><b>淡藍底</b>的欄位可以直接改，也能從 Excel 整欄貼上；白底是計算結果</li>
+            <li>改錯了按 <i class="mdi mdi-undo"></i> 或 Ctrl+Z（Mac 為 ⌘Z）還原上一步；每張表各自記 20 步，離開頁面後無法還原</li>
+            <li>標題下方的輸入框可以<b>篩選</b>；按 <i class="mdi mdi-filter-remove-outline"></i> 清除篩選</li>
+            <li>「<b>欄位</b>」：選擇顯示的欄位、順序與凍結。拖曳標題換順序、拉標題邊線調寬度也會記住，每人各自一份</li>
+            <li>「<b>下載 Excel</b>」改好藍色欄位後，按「<b>上傳 Excel</b>」寫回</li>
+          </ul>
+          <p>總表最右邊也有這些欄位：面積找補為淡藍色標題，利息與稅金補貼為淡綠色標題。有「交屋結算」權限的人還會看到<b>灰色標題</b>的計算結果（利息補貼、稅金淨額、面積找補、交屋結算淨額），不能修改，但可以在「下載戶別資料」勾選。淨額顯示灰色斜體代表有項目缺資料沒算進去，滑鼠移上去會列出。</p>
 
           <h3>面積找補</h3>
-          <p>依每戶的合約面積、權狀面積與房地總價計算找補金額，產生 A4 分戶坪數單。</p>
+          <p>依每戶的合約面積、權狀面積與房地總價計算找補金額。「<b>表格</b>」一次看全部戶別、直接修改；「<b>單據</b>」是每戶一張 A4 分戶坪數單。</p>
           <GuideFigure :src="shot('area-settlement')" :width="520" caption="面積找補">
             <div class="mk">
               <div class="mk-row mk-between mk-pad">
@@ -412,16 +420,16 @@
                 <span class="mk-seg sm"><span>戶別資料總表</span><span>交屋控管表</span><span class="on">交屋結算</span></span>
               </div>
               <div class="mk-table">
-                <div class="mk-tr mk-th"><span>戶號<b class="pin">1</b></span><span>買方</span><span>找補金額</span><span>單據<b class="pin">2</b></span></div>
-                <div class="mk-tr"><span class="mk-link">A1-2F</span><span>王小明</span><span>+54,846</span><span>主建物 60.12 → 60.50</span></div>
-                <div class="mk-tr"><span class="mk-link">A1-3F</span><span>陳美華</span><span style="color:#d70015">-155,941</span><span>公設 30.20 → 29.60</span></div>
-                <div class="mk-tr"><span class="mk-link">A2-2F</span><span>林志強</span><span style="color:#9a5b00">資料不足</span><span>缺：權狀主建物</span></div>
+                <div class="mk-tr mk-th"><span>戶號<b class="pin">1</b></span><span>合約主建物</span><span>權狀主建物<b class="pin">2</b></span><span>找補金額</span></div>
+                <div class="mk-tr"><span class="mk-link">A1-2F</span><span>60.12</span><span>60.50</span><span>54,846</span></div>
+                <div class="mk-tr"><span class="mk-link">A1-3F</span><span>60.12</span><span>59.60</span><span style="color:#d70015">-155,941</span></div>
+                <div class="mk-tr"><span class="mk-link">A2-2F</span><span>58.40</span><span></span><span style="color:#9a5b00">缺：權狀主建物</span></div>
               </div>
             </div>
           </GuideFigure>
-          <div class="mk-legend"><b class="pin">1</b>左側清單點戶別　<b class="pin">2</b>點單據上的數字直接修改</div>
+          <div class="mk-legend"><b class="pin">1</b>點戶號看這一戶的單據　<b class="pin">2</b>直接修改或貼上</div>
 
-          <p>需要的資料在總表最右邊的「面積找補」欄位（淡藍色標題），可直接填，或用 Excel 上傳：</p>
+          <p>需要的資料：</p>
           <div class="g-table-wrap">
             <table class="g-table">
               <tbody>
@@ -429,7 +437,7 @@
                 <tr><td class="g-nowrap"><b>權狀主建物／陽台／公設(㎡)</b></td><td>地政權狀面積</td></tr>
                 <tr><td class="g-nowrap"><b>房地總價(元)、車位價(元)</b></td><td>房屋價款＝(房地總價－車位價)×房屋價款比例</td></tr>
                 <tr><td class="g-nowrap"><b>建號、公設持分</b></td><td>印在單據上</td></tr>
-                <tr><td class="g-nowrap"><b>找補備註</b></td><td>單據上方黃色提醒，不會印出</td></tr>
+                <tr><td class="g-nowrap"><b>找補備註</b></td><td>在單據上方黃色提醒，不會印出</td></tr>
               </tbody>
             </table>
           </div>
@@ -441,16 +449,16 @@
             <li>「<b>設定</b>」：單據標題、大公面積、持分分母、房屋價款比例、陽台公設折算、找補上限、實收比例</li>
             <li>「<b>複製圖片</b>」：這一戶的單據複製成圖片，直接貼到 LINE、Email、文件</li>
             <li>「<b>下載 PDF</b>」：這一戶，或清單上全部資料齊全的戶別（每戶一頁）</li>
-            <li>「<b>下載 Excel</b>」：全部戶別一覽表，含各項差異、找補金額與合計</li>
+            <li>「<b>下載 Excel</b>」：在表格按，下載的檔案可以改完再上傳；在單據按，是含合計的一覽表</li>
           </ul>
-          <div class="g-warn">缺房地總價、合約或權狀主建物，或合約有陽台／公設但權狀沒填時，清單會標「資料不足」，不會計算，以免空白被當成 0。</div>
+          <div class="g-warn">缺房地總價、合約或權狀主建物，或合約有陽台／公設但權狀沒填時會列為「資料不足」，不會計算，以免空白被當成 0。</div>
 
           <h3>利息補貼</h3>
           <p>建商補貼買方從撥款日到交屋日的貸款利息。</p>
           <div class="g-table-wrap">
             <table class="g-table">
               <tbody>
-                <tr><td class="g-nowrap"><b>交屋日</b></td><td>空白時用該戶「交屋」預約的日期（表格以灰色斜體顯示）</td></tr>
+                <tr><td class="g-nowrap"><b>交屋日</b></td><td>空白時用該戶「交屋」預約的日期，以灰色斜體顯示（總表也一樣）；直接填日期就以填的為準</td></tr>
                 <tr><td class="g-nowrap"><b>撥款日</b></td><td>總表原有的「撥款日」欄</td></tr>
                 <tr><td class="g-nowrap"><b>合約銀貸、核貸、撥款金額(元)</b></td><td>依補貼基準需要的金額填寫</td></tr>
                 <tr><td class="g-nowrap"><b>貸款利率(%)</b></td><td>填 2.38 代表 2.38%</td></tr>

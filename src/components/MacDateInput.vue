@@ -11,7 +11,14 @@
       @input="onInput"
       @blur="onBlur"
     >
-    <v-menu v-model="open" :close-on-content-click="false" location="bottom end" :offset="4">
+    <!-- ag-custom-component-popup：日曆在表格外層，標記成編輯器的一部分，點選時 AG Grid 才不會先結束編輯 -->
+    <v-menu
+      v-model="open"
+      :close-on-content-click="false"
+      :content-class="variant === 'cell' ? 'ag-custom-component-popup' : undefined"
+      location="bottom end"
+      :offset="4"
+    >
       <template #activator="{ props: menuProps }">
         <!-- mousedown.prevent：點圖示時游標留在輸入框，不觸發 blur -->
         <button
@@ -30,6 +37,7 @@
         :model-value="pickerDate"
         hide-header
         show-adjacent-months
+        @mousedown="keepFocus"
         @update:model-value="pick"
       />
     </v-menu>
@@ -78,6 +86,11 @@ function onInput(e) {
 function onBlur() {
   const d = parsed.value;
   text.value = d === undefined ? formatDateSlash(props.modelValue) : formatDateSlash(d);
+}
+
+// 儲存格：點日曆時游標留在輸入框（Safari 的按鈕不會取得焦點，只靠上面的標記擋不住）
+function keepFocus(e) {
+  if (props.variant === 'cell') e.preventDefault();
 }
 
 function pick(d) {

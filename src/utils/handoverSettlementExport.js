@@ -6,12 +6,13 @@
  * 因此不放合計列（上傳會被當成新增戶別），合計寫在標題列。
  */
 import { renderHtmlToPngBlob, PNG_FONT_FAMILY } from './htmlToPng.js';
-import { excelRound } from './areaSettlement.js';
+import { AREA_FIELDS, excelRound, summarizeAreaUnits } from './areaSettlement.js';
 import { formatDateSlash } from './dateInput.js';
 import {
   LOAN_FIELDS, TAX_TYPES, dayToDate, isTruthy, directionLabel, settleFileName, summarizeLoan, summarizeTax,
   taxColumnLabel, TAX_AMOUNTS_FIELD,
 } from './handoverSettlement.js';
+import { areaDiff } from './settleCalcColumns.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, ch =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -176,6 +177,33 @@ export async function downloadTaxExcel(units, settings, { projectName = '', expo
   const note = `匯出 ${fmtStamp(exportedAt)}　建商補貼 ${money(sum.seller)} 元　買方補繳 ${money(sum.buyer)} 元（${sum.ready} 戶）　淨額正數＝買方補繳、負數＝建商補貼　藍色欄可改後用總表「上傳戶別資料」寫回`;
   await writeBook('稅金補貼', XLSX => buildSheet(XLSX, taxExcelColumns(settings.tax.periods), units, `${projectName} 稅金補貼`, note),
     settleFileName(projectName, '稅金補貼', null, 'xlsx'));
+}
+
+/** 面積找補欄位定義（Excel）；可輸入欄依總表欄名，計算欄放最後 */
+export function areaExcelColumns() {
+  const width = { sqm: 12, money: 15, number: 11 };
+  const diffCol = (label, part) => ({ label: `差異${label}(㎡)`, w: 12, get: u => areaDiff(u, part), fmt: '0.00;[Red]-0.00' });
+  return [
+    { label: '文件ID', w: 22, get: u => u.docId, align: 'left' },
+    { label: '戶號', w: 10, get: u => u.unitId },
+    { label: '買方', w: 12, get: u => u.name, align: 'left' },
+    ...AREA_FIELDS.map(f => (f.kind === 'text'
+      ? { label: f.label, w: f.key === 'areaSettleNote' ? 22 : 12, get: u => raw(u, f.key), align: 'left', input: true }
+      : { label: f.label, w: width[f.kind], get: u => rawNumber(u, f.key), fmt: { sqm: '0.00', money: FMT_YUAN }[f.kind], input: true })),
+    diffCol('主建物', 'main'),
+    diffCol('陽台', 'balcony'),
+    diffCol('公設', 'common'),
+    { label: '找補金額(元)', w: 14, get: u => u.calc?.sum.amount ?? null, fmt: FMT_YUAN, bold: true },
+    { label: '實收(元)', w: 13, get: u => u.calc?.pay ?? null, fmt: FMT_YUAN, bold: true },
+    { label: '狀態', w: 26, get: u => missingText(u.missing), align: 'left', color: 'C2410C' },
+  ];
+}
+
+export async function downloadAreaTableExcel(units, settings, { projectName = '', exportedAt = new Date() } = {}) {
+  const sum = summarizeAreaUnits(units);
+  const note = `匯出 ${fmtStamp(exportedAt)}　找補合計 ${money(sum.amount)} 元　實收 ${money(sum.pay)} 元（${sum.ready} 戶，實收 ${settings.payPct}%）　藍色欄可改後用總表「上傳戶別資料」寫回`;
+  await writeBook('面積找補', XLSX => buildSheet(XLSX, areaExcelColumns(), units, `${projectName} 面積找補`, note),
+    settleFileName(projectName, '面積找補表', null, 'xlsx'));
 }
 
 // ───────────── 交屋結算單 ─────────────

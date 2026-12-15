@@ -6,6 +6,7 @@
       :filter-defs="filterDefs"
       :summary="summaryItems"
       :write-key="writeKey"
+      :prefs-key="`settleGridColumns_${projectId}_tax`"
       @notify="(...a) => emit('notify', ...a)"
     >
       <template #actions>
@@ -50,7 +51,7 @@ import SettleTableBoard from './SettleTableBoard.vue';
 import TaxPeriodsDialog from './TaxPeriodsDialog.vue';
 import { useSettleSettings } from './useSettleSettings';
 import {
-  fmtMoney, fmtSigned, handoverDateCol, missingCol, numberParser, textCol, unitCols,
+  calcNumberFilter, fmtMoney, fmtSigned, handoverDateCol, missingCol, numberParser, optionSetter, textCol, unitCols,
 } from './settleColumns';
 
 const props = defineProps({
@@ -131,6 +132,8 @@ const typeGroup = (t) => ({
       },
       cellClass: p => (itemOf(p, t.key).period ? 'stb-num stb-edit' : 'stb-num'),
       headerClass: 'stb-right',
+      filter: 'agNumberColumnFilter',
+      filterValueGetter: p => toNumber(p.getValue(p.column)),
     },
     {
       headerName: '方向',
@@ -140,11 +143,10 @@ const typeGroup = (t) => ({
       cellEditor: 'agRichSelectCellEditor',
       cellEditorParams: { values: [AUTO, ...TAX_DIRECTIONS.map(d => d.label)] },
       valueGetter: p => directionLabel(itemOf(p, t.key).direction),
-      valueSetter: (p) => {
-        const key = resolveDirection(p.newValue);
-        p.data[t.directionKey] = key ? directionLabel(key) : '';
-        return true;
-      },
+      valueSetter: optionSetter(t.directionKey, AUTO, (s) => {
+        const key = resolveDirection(s);
+        return key ? directionLabel(key) : null;
+      }),
       cellClass: p => (itemOf(p, t.key).directionFromUnit ? 'stb-edit' : 'stb-edit stb-muted'),
       tooltipValueGetter: p => (itemOf(p, t.key).directionFromUnit ? '本戶指定' : '依建商繳納日自動判斷'),
     },
@@ -156,6 +158,7 @@ const typeGroup = (t) => ({
       valueGetter: p => (itemOf(p, t.key).status === 'ok' ? itemOf(p, t.key).days : null),
       cellClass: 'stb-num',
       headerClass: 'stb-right',
+      ...calcNumberFilter,
     },
     {
       headerName: '金額',
@@ -166,6 +169,7 @@ const typeGroup = (t) => ({
       valueFormatter: p => fmtSigned(p.value),
       cellClass: p => (p.value < 0 ? 'stb-num stb-strong stb-neg' : 'stb-num stb-strong'),
       headerClass: 'stb-right',
+      ...calcNumberFilter,
       tooltipValueGetter: p => taxFormulaText(itemOf(p, t.key)),
     },
   ],
@@ -185,6 +189,7 @@ const columnDefs = computed(() => [
     cellClass: p => (p.value < 0 ? 'stb-num stb-strong stb-neg' : 'stb-num stb-strong'),
     headerClass: 'stb-right',
     headerTooltip: '正數＝買方補繳，負數＝建商補貼',
+    ...calcNumberFilter,
   },
   textCol('taxNote', '備註', { width: 180 }),
   missingCol(u => (u.tax.missing.length ? `缺：${u.tax.missing.join('、')}` : '')),

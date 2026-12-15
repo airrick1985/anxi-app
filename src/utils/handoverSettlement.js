@@ -266,6 +266,25 @@ export function effectiveHandoverDate(household, bookingType) {
   return { date: null, day: null, source: null };
 }
 
+/**
+ * 修改交屋日欄（畫面上空白時顯示預約日期）：改 row.handoverDate，沒有改變回傳 false
+ * 和畫面上同一天、本來就空白又清空都不算修改，避免只是點進去就把預約日期寫死成交屋日
+ * @param {object} row 戶別資料（會被修改）
+ * @param {Date|string|null} value 新值
+ * @param {Date|null} shown 修改前畫面上的日期
+ */
+export function editHandoverDate(row, value, shown) {
+  if (value === null || value === undefined || text(value) === '') {
+    if (!row.handoverDate) return false;
+    row.handoverDate = null;
+    return true;
+  }
+  const day = dayNumber(value);
+  if (day !== null && day === dayNumber(shown)) return false;
+  row.handoverDate = value;
+  return true;
+}
+
 // ───────────── 利息補貼 ─────────────
 
 /**
