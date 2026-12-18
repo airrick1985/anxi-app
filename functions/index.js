@@ -3321,7 +3321,7 @@ exports.updateSalesData = onCall({ region: "asia-east1", memory: "512MiB", secre
 
 
 // ✅ 新增：輕量級單一欄位更新函式 (專門給 Switch 開關使用)
-exports.updateSalesField = onCall({ region: "asia-east1" }, async (request) => {
+exports.updateSalesField = onCall({ region: "asia-east1", memory: "512MiB" }, async (request) => {
   const { projectId, unitId, field, value } = request.data;
 
   // 基本驗證
@@ -3642,8 +3642,7 @@ async function performCancelPurchase(payload, dbInstance) {
       payment_supplement_date: null,
       payment_complete_date: null,
 
-      // 價格與銷售狀態
-      price_package_deal: null,
+      // 退戶只清除成交價，保留戶別的配套房屋總價（price_package_deal）供再次報價。
       price_transaction_house: null,
       salesStatus_backend: null,
       status: null, // 與 salesStatus_backend 連動
@@ -6409,7 +6408,7 @@ exports.getSystemFunctions = onCall({ region: "asia-east1", memory: "512MiB", co
 /**
  * 建立一個新的系統權限功能
  */
-exports.createSystemFunction = onCall({ region: "asia-east1", cors: true }, async (request) => {
+exports.createSystemFunction = onCall({ region: "asia-east1", cors: true, memory: "512MiB" }, async (request) => {
   // 可以在此加入超級管理員權限驗證
   const { functionId, name, description, isCore, quotaPerProject } = request.data;
   if (!functionId || !name) {
@@ -8515,7 +8514,7 @@ exports.getAppointmentDateRange = onCall(async (request) => {
  * @param {string} userKey - 使用者的手機號碼 (文件 ID)
  * @param {object} preferences - 要合併更新的偏好設定物件
  */
-exports.updateUserPreferences = onCall(async (request) => {
+exports.updateUserPreferences = onCall({ memory: "512MiB" }, async (request) => {
   const { userKey, preferences } = request.data;
   const functionName = `updateUserPreferences (User: ${userKey})`;
 
@@ -14491,7 +14490,7 @@ exports.uploadInspectionPhoto = onCall({ region: "asia-east1", memory: "1GiB" },
  * @param {object} data - 包含 { projectId, personnelId, personnelName, previousStatus, newStatus, startTime, endTime, operator }
  * @returns {Promise<object>} - { status, logId }
  */
-exports.logStandbyStatusChange = onCall({ region: "asia-east1" }, async (request) => {
+exports.logStandbyStatusChange = onCall({ region: "asia-east1", memory: "512MiB" }, async (request) => {
   const {
     projectId,
     personnelId, // ✓ RTDB 中的 key (或唯一識別符)
@@ -14553,7 +14552,7 @@ exports.logStandbyStatusChange = onCall({ region: "asia-east1" }, async (request
  * @param {object} context - 包含驗證信息 (如果需要驗證調用者)
  * @returns {Promise<object>} - { status: 'success' }
  */
-exports.updateStandbyStatus = onCall({ region: "asia-east1" }, async (request, context) => {
+exports.updateStandbyStatus = onCall({ region: "asia-east1", memory: "512MiB" }, async (request, context) => {
   // TODO: 未來可在此加入權限驗證，例如檢查 context.auth 是否存在或具有特定角色
   // if (!context.auth) {
   //   throw new HttpsError('unauthenticated', '需要登入才能修改狀態。');
@@ -14673,7 +14672,7 @@ exports.syncStandbyPersonnel = onCall({ region: "asia-east1" }, async (request, 
  * @param {object} context - (可選) 包含驗證信息
  * @returns {Promise<object>} - { status: 'success' }
  */
-exports.updateStandbyBatch = onCall({ region: "asia-east1" }, async (request, context) => {
+exports.updateStandbyBatch = onCall({ region: "asia-east1", memory: "512MiB" }, async (request, context) => {
   // TODO: 可在此加入權限驗證
   const { projectId, updates } = request.data;
   const functionName = `updateStandbyBatch`;
@@ -14826,6 +14825,7 @@ exports.saveStandbyScreenshot = onCall({
  */
 exports.fetchStandbyScreenshots = onCall({
   region: "asia-east1",
+  memory: "512MiB",
 }, async (request) => {
   const { projectId } = request.data;
   const functionName = `fetchStandbyScreenshots (Project: ${projectId})`;
@@ -15144,7 +15144,7 @@ exports.handleAttachmentUpload = onCall({
  * @param {object} data - { storagePath: string }
  * @returns {Promise<object>} - { status: 'success' }
  */
-exports.handleAttachmentDelete = onCall({ region: "asia-east1" }, async (request) => {
+exports.handleAttachmentDelete = onCall({ region: "asia-east1", memory: "512MiB" }, async (request) => {
   const { storagePath } = request.data;
   const functionName = `handleAttachmentDelete`;
 
@@ -15402,6 +15402,7 @@ exports.exportAppointmentsByProject = onRequest(
     region: "asia-east1", // 保持與您其他函數一致
     secrets: ["GAS_API_KEY"], // ✓ 2. 引用您在 Secret Manager 中建立的密鑰
     cors: true, // ✓ 3. 宣告此函數需要 CORS 處理
+    memory: "512MiB",
   },
   async (request, response) => {
 
@@ -23761,7 +23762,7 @@ async function _handleAddInteractionLog(data, db) {
  * [修正版 V2] 更新客戶基本資料 (含其他電話)
  * 修正重點：同步維護 searchablePhones 與 searchableNames
  */
-exports.updateCustomerProfile = onCall(async (request) => {
+exports.updateCustomerProfile = onCall({ memory: "512MiB" }, async (request) => {
   const { projectId, docId, profileData, userKey } = request.data;
   if (!projectId || !docId || !profileData) throw new HttpsError("invalid-argument", "參數錯誤");
 

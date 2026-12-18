@@ -43,6 +43,21 @@ const listed = async () => (await index.getCancelledPurchases.run({ data: { proj
 const moveOutKeys = () => [...store.keys()].filter(key => key.startsWith('salesParkingMoveOuts/'));
 const backupKey = () => [...store.keys()].find(key => key.startsWith('cancelledPurchases/'));
 
+test('退戶保留配套房屋總價供再次報價，清除原買方與成交價', async () => {
+  reset(Object.fromEntries([
+    seedHousehold('D-12', { price_package_deal: 3750, price_transaction_house: 3890 }),
+    seedParking('B4-66', 'D-12'),
+  ]));
+  await cancel('D-12');
+
+  const unit = store.get('salesHouseholds/p1_D-12');
+  assert.equal(unit.price_package_deal, 3750);
+  assert.equal(unit.price_transaction_house, null);
+  assert.equal(unit.buyerName, null);
+  assert.equal(store.get('salesParkings/p1_B4-66').buyerUnitId, null);
+  assert.equal(store.get(backupKey()).price_package_deal, 3750);
+});
+
 test('退戶當下還綁著的車位：編號與價格都進紀錄並釋出', async () => {
   reset(Object.fromEntries([seedHousehold('A-9'), seedParking('B3-115', 'A-9')]));
   await cancel('A-9');

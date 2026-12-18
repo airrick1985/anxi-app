@@ -412,7 +412,7 @@ exports.saveSalesImage = onCall({ region: 'asia-east1', memory: '512MiB' }, wrap
 exports.renameSalesImage = onCall({ region: 'asia-east1', memory: '512MiB', timeoutSeconds: 300 }, wrap('renameSalesImage', renameSalesImageCore));
 exports.setSalesImagePanorama = onCall({ region: 'asia-east1' }, wrap('setSalesImagePanorama', setSalesImagePanoramaCore));
 exports.updateSalesImageUnits = onCall({ region: 'asia-east1', memory: '512MiB', timeoutSeconds: 300 }, wrap('updateSalesImageUnits', updateSalesImageUnitsCore));
-exports.deleteSalesImages = onCall({ region: 'asia-east1', timeoutSeconds: 300 }, wrap('deleteSalesImages', deleteSalesImagesCore));
+exports.deleteSalesImages = onCall({ region: 'asia-east1', memory: '512MiB', timeoutSeconds: 300 }, wrap('deleteSalesImages', deleteSalesImagesCore));
 
 exports.init = init;
 exports.normalizeImageName = normalizeImageName;
