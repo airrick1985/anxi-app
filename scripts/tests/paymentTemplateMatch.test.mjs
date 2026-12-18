@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
+import { withAvailablePayments } from '../../src/utils/quotePlanUtils.js';
 import {
+  buildTemplateOptionList,
+  isPaymentTemplateEnabled,
   isPreferredPaymentOptionEnabled,
   isUnitPreferredPayment,
   preferredPaymentCategory,
@@ -26,6 +29,45 @@ const template = (id, paymentCategory, extra = {}) => ({
 });
 const general = template('general', '一般期款');
 const preferred = template('preferred', '優付期款');
+
+test('舊範本預設啟用，停用後自動判斷與已存的指定皆不能選回，重新啟用即恢復', () => {
+  const first = template('first', '一般期款', { enabled: false });
+  const list = [first, general];
+  const saved = { paymentTemplateId: first.id, manualRowsTemplateId: first.id };
+  assert.equal(isPaymentTemplateEnabled(general), true);
+  assert.equal(selectAutoPaymentTemplate(list, false, cond), general);
+  assert.equal(resolveSavedContractTemplateId(saved, list, true), null);
+  first.enabled = true;
+  assert.equal(selectAutoPaymentTemplate(list, false, cond), first);
+  assert.equal(resolveSavedContractTemplateId(saved, list, true), first.id);
+});
+
+test('期款選單完全排除停用範本，解鎖也不顯示，且不計入分組筆數', () => {
+  for (const paymentCategory of ['一般期款', '優付期款', '配套期款', '自訂期款']) {
+    const hidden = template('hidden', paymentCategory, { enabled: false });
+    const mismatch = { ...hidden, id: 'mismatch', propertyType: '店面' };
+    const visible = template('visible', paymentCategory, { enabled: true });
+    for (const unlocked of [false, true]) {
+      const opts = { ...cond, unlocked, autoTemplateId: 'hidden' };
+      assert.deepEqual(buildTemplateOptionList([hidden, mismatch], opts), []);
+      const list = buildTemplateOptionList([hidden, visible, mismatch], opts);
+      assert.equal(list.length, 2);
+      assert.equal(list[0].templateName, '符合此戶條件（1）');
+      assert.equal(list[1].id, 'visible');
+      assert.equal(list[1].isAuto, false);
+    }
+  }
+});
+
+test('方案只列可用期款，不改寫原始關聯，所有期款都停用時不拆開套用議價', () => {
+  const plan = { paymentTemplateIds: ['hidden', 'general'], adjustments: [{ value: -10 }] };
+  const available = new Map([[general.id, general]]);
+  assert.deepEqual(withAvailablePayments(plan, available).paymentTemplateIds, ['general']);
+  assert.deepEqual(plan.paymentTemplateIds, ['hidden', 'general']);
+  assert.equal(withAvailablePayments(plan, new Map()), null);
+  const note = { paymentTemplateIds: [], note: '備註' };
+  assert.equal(withAvailablePayments(note, new Map()), note);
+});
 
 test('優付開關有值時一律以開關為準', () => {
   assert.equal(isUnitPreferredPayment({ isPreferredPayment: true }), true);

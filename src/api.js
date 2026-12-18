@@ -1,4 +1,5 @@
 import { planDocumentId } from '@/utils/commissionPlans';
+import { isPaymentTemplateEnabled } from '@/utils/paymentTemplateMatch';
 // /workspaces/anxi-app/src/api.js
 
 
@@ -179,7 +180,7 @@ export async function fetchSalesPersonnelList(projectId) {
 }
 
 /**
- * 從 Firestore 獲取期款範本資料
+ * 選用端只取得啟用的期款範本。另回傳停用的 id 供辨識已存合約，設定頁則用完整的即時監聽。
  * @param {string} projectId - 專案 ID
  * @returns {Promise<object>}
  */
@@ -196,16 +197,17 @@ export async function fetchPaymentTermTemplates(projectId) {
     const querySnapshot = await getDocs(q);
 
     const templates = [];
+    const disabledTemplateIds = [];
     querySnapshot.forEach((doc) => {
-      templates.push({
-        id: doc.id,
-        ...doc.data()
-      });
+      const template = { id: doc.id, ...doc.data() };
+      if (isPaymentTemplateEnabled(template)) templates.push(template);
+      else disabledTemplateIds.push(template.id);
     });
 
     return {
       status: 'success',
-      data: templates
+      data: templates,
+      disabledTemplateIds
     };
   } catch (error) {
     console.error('[api.js] fetchPaymentTermTemplates error:', error);
@@ -359,6 +361,7 @@ export function selectApplicableTemplates(templates, totalPrice, buyerType, prop
   const targetPropertyType = propertyType || '住家';
 
   const applicable = templates.filter(template => {
+    if (!isPaymentTemplateEnabled(template)) return false;
 
     // ✅ [優先判斷] 範本物件類型 (若舊範本沒欄位，預設為 '住家')
     const templatePropType = template.propertyType || '住家';

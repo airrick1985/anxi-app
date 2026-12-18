@@ -9,6 +9,11 @@
 
 import { getProjectQuoteDefaults } from './quoteFieldVisibility.js';
 
+/** 既有範本沒有 enabled 欄位，只有明確停用才從選單及自動判斷排除。 */
+export function isPaymentTemplateEnabled(template) {
+    return !!template && template.enabled !== false;
+}
+
 /**
  * @typedef {Object} MatchCondition
  * @property {string} propertyType 此戶物件類型（住家/店面…）
@@ -46,7 +51,7 @@ export function getTemplateMismatchReasons(template, cond) {
 
 /** 範本是否符合條件 */
 export function isTemplateMatched(template, cond) {
-    return getTemplateMismatchReasons(template, cond).length === 0;
+    return isPaymentTemplateEnabled(template) && getTemplateMismatchReasons(template, cond).length === 0;
 }
 
 /**
@@ -92,7 +97,7 @@ export function preferredPaymentCategory(usePreferredPayment) {
  * @returns {string|null}
  */
 export function resolveSavedContractTemplateId(saved, templates, usePreferredPayment) {
-    const findTemplate = id => (id ? (templates || []).find(t => t.id === id) : null);
+    const findTemplate = id => (id ? (templates || []).find(t => t.id === id && isPaymentTemplateEnabled(t)) : null);
     const manual = findTemplate(saved?.paymentTemplateId);
     if (manual) return manual.id;
     const lastUsed = findTemplate(saved?.manualRowsTemplateId);
@@ -163,6 +168,7 @@ export function buildTemplateOptionList(templates, opts) {
     const eligible = [];
     const mismatched = [];
     (templates || []).forEach(t => {
+        if (!isPaymentTemplateEnabled(t)) return;
         const option = toOption(t);
         (option.reasons.length === 0 ? eligible : mismatched).push(option);
     });

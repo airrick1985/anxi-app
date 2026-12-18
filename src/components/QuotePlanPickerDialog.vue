@@ -12,7 +12,7 @@
         <!-- 戶別未設定可選方案 → 不可選任何方案；有設定但全數不在啟用期間 → 提示無開放中方案 -->
         <v-alert v-if="visiblePlans.length === 0" type="info" variant="tonal">
           <template v-if="unitPlans.length > 0">
-            目前沒有開放中的方案（已截止或尚未開始的方案不會顯示）。
+            目前沒有可套用的方案。
           </template>
           <template v-else>
             此戶別尚未設定可選方案，請洽銷控人員於銷控系統的「銷售資訊」設定「可選方案」。
@@ -65,18 +65,15 @@
                     :key="tid"
                     type="button"
                     class="plan-pay-option"
-                    :class="{
-                      'is-checked': isTemplateChecked(plan, tid),
-                      'is-missing': !templateExists(tid)
-                    }"
-                    :disabled="!templateExists(tid) || (isPlanDisabled(plan) && !isSelected(plan.id))"
+                    :class="{ 'is-checked': isTemplateChecked(plan, tid) }"
+                    :disabled="isPlanDisabled(plan) && !isSelected(plan.id)"
                     @click.stop="pickTemplate(plan, tid)"
                   >
                     <span class="plan-pay-radio">
                       <v-icon v-if="isTemplateChecked(plan, tid)" size="14">mdi-check-bold</v-icon>
                     </span>
-                    <span v-if="templateExists(tid)" class="plan-pay-cat">{{ templateCategory(tid) }}</span>
-                    <span class="plan-pay-name">{{ templateName(tid) }}</span>
+                    <span class="plan-pay-cat">{{ templateMap.get(tid).paymentCategory || '未分類' }}</span>
+                    <span class="plan-pay-name">{{ templateMap.get(tid).templateName }}</span>
                   </button>
                 </div>
               </div>
@@ -120,7 +117,7 @@
 <script setup>
 import { ref, computed, reactive, watch } from 'vue';
 import { useToast } from 'vue-toastification';
-import { getPlanTimeStatus, PLAN_TIME_STATUS_LABEL, formatPlanPeriodText } from '@/utils/quotePlanUtils';
+import { getPlanTimeStatus, PLAN_TIME_STATUS_LABEL, formatPlanPeriodText, withAvailablePayments } from '@/utils/quotePlanUtils';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -152,6 +149,8 @@ const unitPlans = computed(() => {
 // 不在啟用期間內（已截止/尚未開始）的方案前端完全隱藏
 const visiblePlans = computed(() =>
   unitPlans.value.filter(p => getPlanTimeStatus(p) === 'active')
+    .map(p => withAvailablePayments(p, templateMap.value))
+    .filter(Boolean)
 );
 
 function hasNegotiation(plan) {
@@ -164,18 +163,6 @@ function hasPayment(plan) {
 const templateMap = computed(() =>
   new Map((props.paymentTemplates || []).map(t => [t.id, t]))
 );
-const templateTitleMap = computed(() =>
-  new Map((props.paymentTemplates || []).map(t => [t.id, `【${t.paymentCategory || '未分類'}】${t.templateName}`]))
-);
-function templateExists(id) {
-  return templateMap.value.has(id);
-}
-function templateCategory(id) {
-  return templateMap.value.get(id)?.paymentCategory || '未分類';
-}
-function templateName(id) {
-  return templateMap.value.get(id)?.templateName || '（範本已刪除）';
-}
 
 function adjustmentText(plan) {
   return (plan.adjustments || []).map(a => {
@@ -240,7 +227,7 @@ function isTemplateChecked(plan, templateId) {
 
 // 點選付款方式：未勾選的方案會一併勾選，再選定該範本
 function pickTemplate(plan, templateId) {
-  if (!templateExists(templateId)) return;
+  if (!plan.paymentTemplateIds.includes(templateId)) return;
   if (!isSelected(plan.id)) {
     if (isPlanDisabled(plan)) return;
     selectedIds.value = [...selectedIds.value, plan.id];
@@ -254,7 +241,7 @@ const canApply = computed(() => {
   return selectedPlans.value.every(p => {
     if (!hasPayment(p)) return true;
     const tid = selectedTemplateByPlan[p.id];
-    return !!tid && templateTitleMap.value.has(tid);
+    return !!tid && p.paymentTemplateIds.includes(tid);
   });
 });
 
@@ -268,14 +255,11 @@ watch(show, (visible) => {
   );
   selectedIds.value = applied.map(a => a.planId).filter(id => selectableIdSet.has(id));
   Object.keys(selectedTemplateByPlan).forEach(k => delete selectedTemplateByPlan[k]);
-  applied.forEach(a => {
-    if (a.selectedPaymentTemplateId) selectedTemplateByPlan[a.planId] = a.selectedPaymentTemplateId;
-  });
-  // 補：勾選中的方案只有一個付款方式 → 自動選定
-  visiblePlans.value.forEach(p => {
-    if (selectedIds.value.includes(p.id) && hasPayment(p) && p.paymentTemplateIds.length === 1) {
-      selectedTemplateByPlan[p.id] = p.paymentTemplateIds[0];
-    }
+  selectedPlans.value.forEach(p => {
+    if (!hasPayment(p)) return;
+    const savedId = applied.find(a => a.planId === p.id)?.selectedPaymentTemplateId;
+    if (p.paymentTemplateIds.length === 1) selectedTemplateByPlan[p.id] = p.paymentTemplateIds[0];
+    else if (p.paymentTemplateIds.includes(savedId)) selectedTemplateByPlan[p.id] = savedId;
   });
 });
 
@@ -408,10 +392,6 @@ function handleClear() {
   min-width: 0;
   line-height: 1.35;
   word-break: break-word;
-}
-.plan-pay-option.is-missing .plan-pay-name {
-  color: #9e9e9e;
-  text-decoration: line-through;
 }
 .plan-pick-note {
   white-space: pre-wrap;

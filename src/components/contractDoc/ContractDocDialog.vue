@@ -153,16 +153,17 @@
                     </v-col>
                   </v-row>
                   <div class="d-flex align-center mt-2">
-                    <v-chip v-if="isAutoSelected" size="small" color="success" variant="tonal">
+                    <v-chip v-if="retainedSource" size="small" color="warning" variant="tonal">原範本已停用，沿用已存期款</v-chip>
+                    <v-chip v-else-if="isAutoSelected" size="small" color="success" variant="tonal">
                       <v-icon start size="x-small">mdi-auto-fix</v-icon>自動判斷
                     </v-chip>
                     <v-chip v-else size="small" color="orange" variant="tonal">
                       <v-icon start size="x-small">mdi-hand-back-right-outline</v-icon>手動指定
                     </v-chip>
-                    <v-btn v-if="!isAutoSelected && !manualMode" size="x-small" variant="text" color="primary" class="ml-2"
+                    <v-btn v-if="!isAutoSelected && !manualMode && (!retainedSource || autoTemplate)" size="x-small" variant="text" color="primary" class="ml-2"
                       @click="resetToAuto">還原自動判斷</v-btn>
                   </div>
-                  <v-alert v-if="!activeTemplate" type="info" variant="tonal" density="compact" class="mt-3">
+                  <v-alert v-if="!activeTemplate && !retainedSource" type="info" variant="tonal" density="compact" class="mt-3">
                     無適用期款範本（{{ autoConditionText }}），請至「期款方式範本設定」建立，或手動指定範本。
                   </v-alert>
 
@@ -361,16 +362,17 @@
                     </template>
                   </v-select>
                   <div class="d-flex align-center mt-2">
-                    <v-chip v-if="decoIsAutoSelected" size="small" color="success" variant="tonal">
+                    <v-chip v-if="decoRetainedSource" size="small" color="warning" variant="tonal">原範本已停用，沿用已存裝修期款</v-chip>
+                    <v-chip v-else-if="decoIsAutoSelected" size="small" color="success" variant="tonal">
                       <v-icon start size="x-small">mdi-auto-fix</v-icon>自動判斷
                     </v-chip>
                     <v-chip v-else size="small" color="orange" variant="tonal">
                       <v-icon start size="x-small">mdi-hand-back-right-outline</v-icon>手動指定
                     </v-chip>
-                    <v-btn v-if="!decoIsAutoSelected && !manualMode" size="x-small" variant="text" color="primary" class="ml-2"
+                    <v-btn v-if="!decoIsAutoSelected && !manualMode && (!decoRetainedSource || decoAutoTemplate)" size="x-small" variant="text" color="primary" class="ml-2"
                       @click="decoResetToAuto">還原自動判斷</v-btn>
                   </div>
-                  <v-alert v-if="!decoActiveTemplate" type="info" variant="tonal" density="compact" class="mt-3">
+                  <v-alert v-if="!decoActiveTemplate && !decoRetainedSource" type="info" variant="tonal" density="compact" class="mt-3">
                     無適用裝修期款範本（{{ decoAutoConditionText }}），請至「期款方式範本設定」建立「配套期款」範本，或手動指定。
                   </v-alert>
 
@@ -1136,6 +1138,16 @@ const templates = ref([]);
 const templatesLoading = ref(false);
 const manualCategory = ref(null);
 const manualTemplateId = ref(null);
+// 停用只影響選用。保留已存明細與來源 id，直到使用者改選或還原自動判斷。
+let disabledTemplateIds = new Set();
+const retainedSource = ref(null);
+const decoRetainedSource = ref(null);
+
+function retainedRowsSource(rows, rowsId, manualId) {
+  const id = rowsId || manualId;
+  if (!Array.isArray(rows) || !rows.length || !disabledTemplateIds.has(id)) return null;
+  return { id, manualId: manualId === id ? id : null };
+}
 
 // 期款基準：配套合約（毛胚等）改用「配套房屋總價」，與付款表配套兩頁模式一致
 // （拆款表頁首總價、價款公式區的 total 皆同一口徑：ctx.contractTotalPrice）
@@ -1152,6 +1164,7 @@ async function loadTemplates() {
   try {
     const result = await fetchPaymentTermTemplates(props.projectId);
     templates.value = result.status === 'success' ? (result.data || []) : [];
+    disabledTemplateIds = new Set(result.disabledTemplateIds);
     if (result.status !== 'success') toast.error(`載入期款範本失敗: ${result.message}`);
   } finally {
     templatesLoading.value = false;
@@ -1183,11 +1196,13 @@ const autoTemplate = computed(() => {
 });
 
 const activeTemplate = computed(() => {
+  if (retainedSource.value) return null;
   if (manualTemplateId.value) return templates.value.find(t => t.id === manualTemplateId.value) || null;
   return autoTemplate.value;
 });
 
-const isAutoSelected = computed(() => !manualTemplateId.value);
+const isAutoSelected = computed(() => !manualTemplateId.value && !retainedSource.value);
+const rowsSourceId = computed(() => retainedSource.value?.id || activeTemplate.value?.id || null);
 
 const categoryOptions = computed(() => {
   const set = new Set();
@@ -1203,6 +1218,7 @@ const categoryModel = computed({
     manualCategory.value = value;
     const candidates = templates.value.filter(t => t.paymentCategory === value);
     manualTemplateId.value = candidates.length === 1 ? candidates[0].id : null;
+    if (manualTemplateId.value) retainedSource.value = null;
   },
 });
 
@@ -1223,10 +1239,14 @@ const templateOptions = computed(() => {
 
 const templateIdModel = computed({
   get: () => manualTemplateId.value || activeTemplate.value?.id || null,
-  set: (value) => { manualTemplateId.value = value; },
+  set: (value) => {
+    retainedSource.value = null;
+    manualTemplateId.value = value;
+  },
 });
 
 function resetToAuto() {
+  retainedSource.value = null;
   manualCategory.value = null;
   manualTemplateId.value = null;
 }
@@ -1272,8 +1292,8 @@ function rebuildRows() {
 
 // watcher 為非同步（pre-flush），若在 restoreDocData 還原已存列之後才觸發，會把還原結果蓋掉；
 // 因此只在「範本 id 真正改變」時重建（範本清單重新載入、同 id 不同物件時不重建）
-watch(activeTemplate, (t) => {
-  if (manualMode.value || (t?.id || null) === rowsTemplateId) return;
+watch(rowsSourceId, (id) => {
+  if (manualMode.value || id === rowsTemplateId) return;
   rebuildRows();
 });
 
@@ -1299,18 +1319,23 @@ const decoAutoTemplate = computed(() => {
 });
 
 const decoActiveTemplate = computed(() => {
+  if (decoRetainedSource.value) return null;
   if (decoManualTemplateId.value) return decoTemplates.value.find(t => t.id === decoManualTemplateId.value) || null;
   return decoAutoTemplate.value;
 });
 
-const decoIsAutoSelected = computed(() => !decoManualTemplateId.value);
+const decoIsAutoSelected = computed(() => !decoManualTemplateId.value && !decoRetainedSource.value);
+const decoRowsSourceId = computed(() => decoRetainedSource.value?.id || decoActiveTemplate.value?.id || null);
 
 const decoTemplateOptions = computed(() =>
   decoTemplates.value.map(t => ({ id: t.id, templateName: t.templateName, subtitle: templateSubtitle(t) })));
 
 const decoTemplateIdModel = computed({
   get: () => decoManualTemplateId.value || decoActiveTemplate.value?.id || null,
-  set: (value) => { decoManualTemplateId.value = value; },
+  set: (value) => {
+    decoRetainedSource.value = null;
+    decoManualTemplateId.value = value;
+  },
 });
 
 const decoAutoConditionText = computed(() => {
@@ -1319,7 +1344,10 @@ const decoAutoConditionText = computed(() => {
   return `配套期款／${c.propertyType || '住家'}／${buyerType}／基準 ${formatNumber(decorationBase.value)} 萬`;
 });
 
-function decoResetToAuto() { decoManualTemplateId.value = null; }
+function decoResetToAuto() {
+  decoRetainedSource.value = null;
+  decoManualTemplateId.value = null;
+}
 
 function rebuildDecoRows() {
   if (restoringDecoRows) return;
@@ -1329,8 +1357,8 @@ function rebuildDecoRows() {
   decoRowsTemplateId = decoActiveTemplate.value?.id || null;
 }
 
-watch(decoActiveTemplate, (t) => {
-  if (manualMode.value || (t?.id || null) === decoRowsTemplateId) return;   // 同上：避免非同步 watcher 蓋掉已還原的列
+watch(decoRowsSourceId, (id) => {
+  if (manualMode.value || id === decoRowsTemplateId) return;   // 同上：避免非同步 watcher 蓋掉已還原的列
   rebuildDecoRows();
 });
 
@@ -1625,6 +1653,8 @@ function toggleManualMode(on) {
   }
   if (!window.confirm('切回自動將捨棄手動輸入的期款數字，依範本重新計算，確認？')) return;
   manualMode.value = false;
+  retainedSource.value = null;
+  decoRetainedSource.value = null;
   rebuildRows();
   rebuildDecoRows();
 }
@@ -2286,18 +2316,20 @@ function restoreDocData(cfg, freshDocData) {
   resetToAuto();
   savedAutoTemplateId.value = saved.manualRowsTemplateId || null;
   manualTemplateId.value = resolveSavedContractTemplateId(saved, templates.value, unitCtx.value.usePreferredPayment);
+  retainedSource.value = retainedRowsSource(saved.manualRows, saved.manualRowsTemplateId, saved.paymentTemplateId);
   manualMode.value = saved.installmentManualMode === true
     && Array.isArray(saved.manualRows) && saved.manualRows.length > 0;
   rebuildRows();
-  if (manualMode.value) {
-    // 完全手動：不比對範本結構與總價基準，原樣還原（由下載檢核把關）
+  if (manualMode.value || retainedSource.value) {
+    // 完全手動或原範本已停用：原樣還原（由下載檢核把關）
     restoringRows = true;
     editRows.value = saved.manualRows.map(r => ({ ...r, children: (r.children || []).map(c => ({ ...c })) }));
-    rowsTemplateId = activeTemplate.value?.id || null;
+    rowsTemplateId = rowsSourceId.value;
+    correctionTargetKey.value = editRows.value.at(-1)?.key ?? null;
     restoringRows = false;
     const savedBase = Number(saved.manualRowsBase ?? rowsAmountSum(saved.manualRows));
     if (savedBase !== mainBase.value) {
-      toast.info(`期款總價基準已變更（${formatNumber(savedBase)} → ${formatNumber(mainBase.value)} 萬），請確認手動期款。`);
+      toast.info(`期款總價基準已變更（${formatNumber(savedBase)} → ${formatNumber(mainBase.value)} 萬），請確認已存期款。`);
     }
   } else if (Array.isArray(saved.manualRows) && saved.manualRows.length
     && saved.manualRowsTemplateId === (activeTemplate.value?.id || null)) {
@@ -2323,14 +2355,18 @@ function restoreDocData(cfg, freshDocData) {
   // 裝修期款範本手動覆蓋 + 手動調整列（配套戶）
   decoResetToAuto();
   decoSavedAutoTemplateId.value = saved.decorationManualRowsTemplateId || null;
+  decoRetainedSource.value = retainedRowsSource(
+    saved.decorationManualRows, saved.decorationManualRowsTemplateId, saved.decorationTemplateId,
+  );
   if (saved.decorationTemplateId && decoTemplates.value.some(t => t.id === saved.decorationTemplateId)) {
     decoManualTemplateId.value = saved.decorationTemplateId;
   }
   rebuildDecoRows();
-  if (manualMode.value && Array.isArray(saved.decorationManualRows) && saved.decorationManualRows.length) {
+  if ((manualMode.value || decoRetainedSource.value) && Array.isArray(saved.decorationManualRows) && saved.decorationManualRows.length) {
     restoringDecoRows = true;
     decoEditRows.value = saved.decorationManualRows.map(r => ({ ...r, children: (r.children || []).map(c => ({ ...c })) }));
-    decoRowsTemplateId = decoActiveTemplate.value?.id || null;
+    decoRowsTemplateId = decoRowsSourceId.value;
+    decoCorrectionTargetKey.value = decoEditRows.value.at(-1)?.key ?? null;
     restoringDecoRows = false;
   } else if (Array.isArray(saved.decorationManualRows) && saved.decorationManualRows.length
     && saved.decorationManualRowsTemplateId === (decoActiveTemplate.value?.id || null)) {
@@ -2367,12 +2403,12 @@ function buildDocDataPayload() {
     decorationRemark: state.decorationRemark || '',
     qrUrl: state.qrUrl || '',
     installmentManualMode: manualMode.value,
-    paymentTemplateId: manualTemplateId.value || null,
-    manualRowsTemplateId: activeTemplate.value?.id || null,
+    paymentTemplateId: retainedSource.value?.manualId || manualTemplateId.value || null,
+    manualRowsTemplateId: rowsSourceId.value,
     manualRowsBase: mainBase.value,
     manualRows: editRows.value.map(r => ({ ...r, children: (r.children || []).map(c => ({ ...c })) })),
-    decorationTemplateId: decoManualTemplateId.value || null,
-    decorationManualRowsTemplateId: decoActiveTemplate.value?.id || null,
+    decorationTemplateId: decoRetainedSource.value?.manualId || decoManualTemplateId.value || null,
+    decorationManualRowsTemplateId: decoRowsSourceId.value,
     decorationManualRowsBase: decorationBase.value,
     decorationManualRows: decoEditRows.value.map(r => ({ ...r, children: (r.children || []).map(c => ({ ...c })) })),
     pageOverrides: pagesToOverrides(localPages.value, config.value?.pages || []),

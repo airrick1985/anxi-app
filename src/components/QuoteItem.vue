@@ -1414,7 +1414,8 @@ const manualCategoryOptions = computed(() => {
 // 第一層 v-model：手動值優先；自動模式下同步顯示系統實際採用的類別
 const manualCategoryModel = computed({
     get: () => {
-        if (props.item.manualTemplate?.category) return props.item.manualTemplate.category;
+        const category = props.item.manualTemplate?.category;
+        if (category && manualCategoryOptions.value.some(option => option.value === category)) return category;
         // ✅ [新增] 自動判斷（含優付自動切換）時，回填系統實際採用的類別供 UI 顯示
         return effectiveGeneralTemplate.value?.paymentCategory || null;
     },
@@ -1444,8 +1445,6 @@ const manualTemplateOptions = computed(() => {
 // 第二層 v-model：手動值優先；自動模式下同步顯示系統實際採用的範本
 const manualTemplateIdModel = computed({
     get: () => {
-        if (props.item.manualTemplate?.templateId) return props.item.manualTemplate.templateId;
-        // ✅ [新增] 自動判斷（含優付自動切換）時，回填系統實際採用的範本供 UI 顯示
         return effectiveGeneralTemplate.value?.id || null;
     },
     set: (value) => {
@@ -1487,7 +1486,7 @@ const packageCategoryOptions = computed(() => {
 // 第一層 v-model：手動值優先；自動模式下同步顯示系統實際採用的類別
 const manualPackageCategoryModel = computed({
     get: () => {
-        if (props.item.manualPackageTemplate?.category) return props.item.manualPackageTemplate.category;
+        if (props.item.manualPackageTemplate?.category && packageCategoryOptions.value.length) return '配套期款';
         // ✅ [新增] 自動判斷（含優付自動套用）時，回填系統實際採用的類別供 UI 顯示
         return effectivePackageTemplate.value ? '配套期款' : null;
     },
@@ -1515,8 +1514,6 @@ const manualPackageTemplateOptions = computed(() => {
 // 第二層 v-model：手動值優先；自動模式下同步顯示系統實際採用的範本
 const manualPackageTemplateIdModel = computed({
     get: () => {
-        if (props.item.manualPackageTemplate?.templateId) return props.item.manualPackageTemplate.templateId;
-        // ✅ [新增] 自動判斷（含優付自動套用）時，回填系統實際採用的範本供 UI 顯示
         return effectivePackageTemplate.value?.id || null;
     },
     set: (value) => {
@@ -1650,23 +1647,11 @@ const packagePaymentCalculation = computed(() => {
 
 // ✅ [打勾] 新增：監聽 generalPaymentCalculation 的變化
 watch(generalPaymentCalculation, (newCalculation) => {
-  // 確保計算成功且有 results 物件
-  if (newCalculation && newCalculation.hasData && newCalculation.results) {
-    
-    // 依據您的需求：只儲存 Parent 項目
-   const parentPayments = newCalculation.items
-      .filter(item => !item.parentId) // 篩選出 parentId 為空 (或 falsy) 的項目
-      .map(item => ({
-        name: item.name,
-        value: item.calculatedValue, // ✅ [打勾] 修正：使用 calculatedValue (來自 itemsArray)
-        percentage: item.conditionalValue
-      }));
-    
-    if (parentPayments.length > 0) {
-      // 自動將計算結果儲存回 Pinia Store (現在會保持正確順序)
-      quoteStore.updateItemCalculatedPayments(props.item.internalId, parentPayments);
-    }
-  }
+  // 沒有可用範本時也同步空陣列，避免列印沿用已停用範本的舊計算結果。
+  const parentPayments = newCalculation.items
+    .filter(item => !item.parentId)
+    .map(item => ({ name: item.name, value: item.calculatedValue, percentage: item.conditionalValue }));
+  quoteStore.updateItemCalculatedPayments(props.item.internalId, parentPayments);
 }, {
   immediate: true, // 立即執行一次，確保組件加載時就嘗試計算並儲存
   deep: true       // 深度監聽

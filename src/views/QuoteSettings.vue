@@ -687,7 +687,7 @@ watch(projectId, (newId, oldId) => {
 const pickerUnits = ref([]);
 
 // --- 新增：期款範本選擇相關狀態 ---
-const paymentTemplates = ref([]); // 存放所有期款範本
+const paymentTemplates = ref([]); // 只存放啟用的期款範本
 const companyLoanTemplates = ref([]); // 公司借貸範本（期款範本附掛時顯示攤還表）
 const templateSelectionDialog = ref(false); // 範本選擇對話框
 const availableTemplates = ref([]); // 符合條件的範本列表
@@ -1134,6 +1134,20 @@ async function loadPageData() {
         // 處理期款範本資料
         if (templatesRes.status === 'fulfilled' && templatesRes.value.status === 'success') {
             paymentTemplates.value = templatesRes.value.data;
+            // 清除暫存報價的失效選擇，避免下拉欄位顯示已停用的範本 ID 或類別。
+            const disabledIds = new Set(templatesRes.value.disabledTemplateIds);
+            const resetUnits = [];
+            for (const item of quoteStore.items) {
+                const general = disabledIds.has(item.manualTemplate?.templateId);
+                const pkg = disabledIds.has(item.manualPackageTemplate?.templateId);
+                if (general) quoteStore.updateItemManualTemplate(item.internalId, { category: null, templateId: null });
+                if (pkg) quoteStore.updateItemManualPackageTemplate(item.internalId, { category: null, templateId: null });
+                if (general || pkg) resetUnits.push(item.unitId);
+                for (const plan of item.appliedPlans || []) {
+                    if (disabledIds.has(plan.selectedPaymentTemplateId)) plan.selectedPaymentTemplateName = null;
+                }
+            }
+            if (resetUnits.length) toast.warning(`${resetUnits.join('、')} 原選期款範本已停用，已恢復自動判斷，請確認期款。`);
             console.log(`載入了 ${templatesRes.value.data.length} 個期款範本`);
         } else {
             const msg = templatesRes.status === 'fulfilled' ? templatesRes.value.message : templatesRes.reason?.message;

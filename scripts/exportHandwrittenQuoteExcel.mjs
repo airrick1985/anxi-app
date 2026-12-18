@@ -6,6 +6,7 @@ import { getFirestore, collection, getDocs, query, where, doc, getDoc } from 'fi
 import ExcelJS from 'exceljs';
 import fs from 'fs';
 import path from 'path';
+import { isPaymentTemplateEnabled } from '../src/utils/paymentTemplateMatch.js';
 
 const PROJECT_ID = process.argv[2] || 'fuyu1750';
 const OUT_DIR = process.argv[3] || 'docs/local';
@@ -19,7 +20,8 @@ if (!projSnap.exists()) { console.error(`找不到建案 ${PROJECT_ID}`); proces
 const project = { id: projSnap.id, ...projSnap.data() };
 const PROJECT_NAME = project.name || PROJECT_ID;
 const fetchCol = async (col) => (await getDocs(query(collection(db, col), where('projectId', '==', PROJECT_ID)))).docs.map(d => ({ _docId: d.id, ...d.data() }));
-const [households, parkings, templates] = await Promise.all([fetchCol('salesHouseholds'), fetchCol('salesParkings'), fetchCol('paymentTermTemplates')]);
+const [households, parkings, allTemplates] = await Promise.all([fetchCol('salesHouseholds'), fetchCol('salesParkings'), fetchCol('paymentTermTemplates')]);
+const templates = allTemplates.filter(isPaymentTemplateEnabled);
 console.log(`${PROJECT_NAME}：戶別 ${households.length}、車位 ${parkings.length}、期款範本 ${templates.length}`);
 
 const natural = (a, b) => String(a).localeCompare(String(b), 'zh-Hant', { numeric: true });
@@ -482,9 +484,9 @@ cell('J3', '▶ 輔助欄（僅螢幕顯示，不列印）', { font: { size: 9, 
 helper(4, '買方類型（依首購自動）', { formula: 'IF($F$5="是","首購","非首購")', result: '' });
 helper(5, '判斷範本用總價（自動）', { formula: `IF(AND($H$7="是",ISNUMBER($F$7)),$F$7,IF(ISNUMBER($B$7),$B$7+${parkingForTotal},IF(ISNUMBER($B$6),$B$6+IF(ISNUMBER(${parkingListSumCell}),${parkingListSumCell},0),1)))`, result: '' }, { numFmt: '#,##0' });
 const ovG = helper(6, '手動指定總價期款範本', null, { fill: YELLOW });
-ovG.dataValidation = { type: 'list', allowBlank: true, showErrorMessage: true, errorTitle: '期款範本', error: '請由下拉清單選擇；清空即恢復自動判斷', formulae: [GEN_RANGE] };
+if (generalNames.length) ovG.dataValidation = { type: 'list', allowBlank: true, showErrorMessage: true, errorTitle: '期款範本', error: '請由下拉清單選擇；清空即恢復自動判斷', formulae: [GEN_RANGE] };
 const ovP = helper(7, '手動指定配套期款範本', null, { fill: YELLOW });
-ovP.dataValidation = { type: 'list', allowBlank: true, showErrorMessage: true, errorTitle: '期款範本', error: '請由下拉清單選擇；清空即恢復自動判斷', formulae: [PKG_RANGE] };
+if (packageNames.length) ovP.dataValidation = { type: 'list', allowBlank: true, showErrorMessage: true, errorTitle: '期款範本', error: '請由下拉清單選擇；清空即恢復自動判斷', formulae: [PKG_RANGE] };
 merge('J8:K10');
 cell('J8', '總價期款範本依「物件類型＋首購＋總價區間」自動選擇（總價未填時以表價估算）；配套期款依「配套＝是＋首購」自動選擇。要用優付或其他版本時，在 K6／K7 手動指定，清空即恢復自動。', { font: { size: 8, color: { argb: 'FF' + GREY } }, align: { vertical: 'top', horizontal: 'left', wrapText: true }, border: false });
 

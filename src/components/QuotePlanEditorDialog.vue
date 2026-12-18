@@ -114,7 +114,7 @@
           ></v-text-field>
 
           <v-select
-            v-model="form.paymentTemplateIds"
+            v-model="visiblePaymentTemplateIds"
             :items="templateOptions"
             item-title="title"
             item-value="id"
@@ -336,6 +336,12 @@ const form = reactive({
   directAmountValue: '',
   totalPriceValue: '',
   note: '',
+});
+
+// 隱藏不在選單內的舊關聯，避免顯示原始 id。編輯方案其他欄位仍保留關聯，方便範本重新啟用。
+const visiblePaymentTemplateIds = computed({
+  get: () => form.paymentTemplateIds.filter(id => templateNameMap.value.has(id)),
+  set: ids => { form.paymentTemplateIds = ids; },
 });
 
 // 每坪/直接調整輸入：與「輸入總價」互斥（比照 QuoteItem 議價調整）

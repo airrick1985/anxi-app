@@ -55,22 +55,37 @@
                   @click="selectTemplate(t.id)"
                 >
                   <div class="pt-row-main">
-                    <div class="pt-row-name">{{ t.templateName }}</div>
-                    <div class="pt-row-meta">{{ templateMeta(t) }}</div>
+                    <div class="pt-row-name pt-template-name">
+                      <v-chip v-if="!isPaymentTemplateEnabled(t)" size="x-small" color="grey-darken-2">已停用</v-chip>
+                      {{ t.templateName }}
+                      <v-icon
+                        v-if="getLoanName(t.companyLoanTemplateId)"
+                        size="16"
+                        color="brown"
+                        :title="getLoanName(t.companyLoanTemplateId)"
+                      >mdi-bank-outline</v-icon>
+                      <v-icon
+                        v-if="t.items?.length && !isTotalValid(templateTotal(t))"
+                        size="16"
+                        color="warning"
+                        :title="`總計 ${templateTotal(t)}%`"
+                      >mdi-alert-circle</v-icon>
+                    </div>
+                    <div class="pt-row-meta">{{ templateMeta(t) }}<span class="text-no-wrap">・{{ t.items?.length || 0 }} 項</span></div>
                   </div>
-                  <v-icon
-                    v-if="getLoanName(t.companyLoanTemplateId)"
-                    size="16"
-                    color="brown"
-                    :title="getLoanName(t.companyLoanTemplateId)"
-                  >mdi-bank-outline</v-icon>
-                  <v-icon
-                    v-if="t.items?.length && !isTotalValid(templateTotal(t))"
-                    size="16"
-                    color="warning"
-                    :title="`總計 ${templateTotal(t)}%`"
-                  >mdi-alert-circle</v-icon>
-                  <span class="pt-row-count">{{ t.items?.length || 0 }} 項</span>
+                  <div class="flex-shrink-0" @click.stop>
+                    <v-switch
+                      :model-value="isPaymentTemplateEnabled(t)"
+                      :aria-label="`啟用期款範本「${t.templateName}」`"
+                      :title="isPaymentTemplateEnabled(t) ? '停用並從期款選單隱藏' : '啟用並顯示於期款選單'"
+                      :disabled="savingStatusIds.has(t.id)"
+                      color="green-darken-2"
+                      density="compact"
+                      hide-details
+                      inset
+                      @update:model-value="setTemplateEnabled(t, $event)"
+                    />
+                  </div>
                   <v-icon v-if="!mdAndUp" size="18" color="grey">mdi-chevron-right</v-icon>
                 </div>
               </template>
@@ -93,7 +108,22 @@
                   @click="backToList"
                 ></v-btn>
                 <div class="pt-detail-title">
-                  <div class="text-h6 font-weight-bold">{{ selectedTemplate.templateName }}</div>
+                  <div class="d-flex flex-wrap align-center ga-2">
+                    <div class="text-h6 font-weight-bold">{{ selectedTemplate.templateName }}</div>
+                    <v-switch
+                      :key="selectedTemplate.id"
+                      :model-value="isPaymentTemplateEnabled(selectedTemplate)"
+                      :label="isPaymentTemplateEnabled(selectedTemplate) ? '啟用' : '停用'"
+                      :disabled="savingStatusIds.has(selectedTemplate.id)"
+                      color="green-darken-2"
+                      density="compact"
+                      class="flex-grow-0"
+                      hide-details
+                      inset
+                      title="停用後會從期款選單隱藏，系統也不會自動套用"
+                      @update:model-value="setTemplateEnabled(selectedTemplate, $event)"
+                    />
+                  </div>
                   <div class="d-flex flex-wrap ga-1 mt-1">
                     <v-chip size="small" :color="getPaymentCategoryColor(selectedTemplate.paymentCategory)" variant="flat">
                       {{ selectedTemplate.paymentCategory || '一般期款' }}
@@ -379,9 +409,16 @@
             @keydown.enter="handleTemplateSave"
             :rules="[v => !!v || '必填']"
           ></v-text-field>
-
-          
-          
+          <v-switch
+            v-model="templateDialog.enabled"
+            :label="templateDialog.enabled ? '啟用範本' : '停用範本'"
+            color="green-darken-2"
+            density="compact"
+            inset
+            hint="停用後會從期款選單隱藏，系統也不會自動套用"
+            persistent-hint
+            class="mb-4"
+          />
           <v-row>
             <v-col cols="12" sm="6">
               <v-text-field
@@ -651,6 +688,7 @@ import draggable from 'vuedraggable';
 import PaymentItemEditor from '@/components/PaymentItemEditor.vue';
 import CompanyLoanEditor from '@/components/CompanyLoanEditor.vue';
 import { runNewCalculationEngine } from '@/utils/paymentCalculation';
+import { isPaymentTemplateEnabled } from '@/utils/paymentTemplateMatch';
 import {
   listenToPaymentTermTemplates,
   setPaymentTermTemplate,
@@ -669,6 +707,7 @@ const projectId = ref(route.params.projectId);
 
 const templates = ref([]);
 const templatesLoading = ref(true);
+const savingStatusIds = ref(new Set());
 const selectedTemplateId = ref(null);
 let unsubscribeTemplates = null;
 
@@ -688,6 +727,7 @@ const editingLoan = ref(null);
 
 // --- 範本管理 Dialog State ---
 const templateDialog = ref({ 
+  enabled: true,
   show: false, 
   name: '', 
   isEditing: false,
@@ -985,6 +1025,19 @@ const setupTemplatesListener = () => {
   });
 };
 
+const setTemplateEnabled = async (template, enabled) => {
+  if (savingStatusIds.value.has(template.id)) return;
+  savingStatusIds.value.add(template.id);
+  try {
+    await updatePaymentTermTemplate(template.id, { enabled });
+    toast.success(`「${template.templateName}」已${enabled ? '啟用' : '停用'}`);
+  } catch (error) {
+    toast.error(`更新範本狀態失敗：${error.message}`);
+  } finally {
+    savingStatusIds.value.delete(template.id);
+  }
+};
+
 const openTemplateDialog = (template = null) => {
   if (template) {
     // 編輯模式：判斷是否為自訂類型
@@ -1003,6 +1056,7 @@ const openTemplateDialog = (template = null) => {
     templateDialog.value = { 
       show: true, 
       name: template.templateName, 
+      enabled: isPaymentTemplateEnabled(template),
       isEditing: true,
       editingTemplateId: template.id, 
       minPrice: template.minPrice || '',
@@ -1022,6 +1076,7 @@ const openTemplateDialog = (template = null) => {
     templateDialog.value = { 
       show: true, 
       name: '', 
+      enabled: true,
       isEditing: false,
       editingTemplateId: null,
       minPrice: '',
@@ -1064,6 +1119,7 @@ const handleCopyConfirm = async () => {
     const newTemplate = {
       projectId: projectId.value,
       templateName: copyDialog.value.templateName.trim(),
+      enabled: isPaymentTemplateEnabled(copyDialog.value.sourceTemplate),
       items: JSON.parse(JSON.stringify(copyDialog.value.sourceTemplate.items || [])), // 深拷貝項目數組
       minPrice: copyDialog.value.sourceTemplate.minPrice,
       maxPrice: copyDialog.value.sourceTemplate.maxPrice,
@@ -1116,6 +1172,7 @@ const handleTemplateSave = async () => {
   // 準備要儲存的資料物件
   const templateData = {
     templateName: name,
+    enabled: templateDialog.value.enabled,
     minPrice: minPrice,
     maxPrice: maxPrice,
     buyerType: templateDialog.value.buyerType,
@@ -1133,6 +1190,7 @@ const handleTemplateSave = async () => {
   const checkPaymentCategory = templateDialog.value.paymentCategory;
 
   const duplicateTemplate = templates.value.find(t => {
+    if (!templateData.enabled || !isPaymentTemplateEnabled(t)) return false;
     // 編輯模式排除自己
     if (templateDialog.value.isEditing && t.id === templateDialog.value.editingTemplateId) {
       return false;
@@ -1552,6 +1610,11 @@ onUnmounted(() => {
 
 .pt-row--active .pt-row-name {
   color: #1B5E20;
+}
+
+.pt-template-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .pt-row-meta {

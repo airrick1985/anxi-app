@@ -4,6 +4,13 @@
  * activeFrom / activeUntil 為 datetime-local 格式字串 "YYYY-MM-DDTHH:mm"，空字串代表不限制。
  */
 
+// 只保留可選期款。原本需要指定付款方式的方案若已無可選範本，避免單獨套用其議價或備註。
+export function withAvailablePayments(plan, templateMap) {
+  if (!plan.paymentTemplateIds?.length) return plan;
+  const paymentTemplateIds = plan.paymentTemplateIds.filter(id => templateMap.has(id));
+  return paymentTemplateIds.length ? { ...plan, paymentTemplateIds } : null;
+}
+
 /** 取得台灣時間當下的 "YYYY-MM-DDTHH:mm" 字串（與 datetime-local 格式一致，可直接字串比較） */
 export function taipeiNowString() {
   // sv-SE locale 輸出 "YYYY-MM-DD HH:mm:ss"
