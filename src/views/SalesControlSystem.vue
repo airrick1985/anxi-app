@@ -255,7 +255,9 @@
 
         <div class="global-search-bar">
           <v-text-field
-            v-model="keywordInput"
+            :model-value="filterDraft.keyword"
+            @update:model-value="value => updateFilters({ keyword: value || '' }, true)"
+            aria-label="全域搜尋"
             placeholder="全域搜尋：戶別、門牌、買方、電話、銷售人員、備註、車位編號／車位備註…（可空白分隔多關鍵字）"
             prepend-inner-icon="mdi-magnify"
             variant="solo"
@@ -265,41 +267,46 @@
             rounded="lg"
             bg-color="white"
             flat
-          >
-            <template #append-inner>
-              <span v-if="filters.keyword && filters.keyword.trim()" class="text-caption text-grey">
-                {{ filteredTableItems.length }} 筆
-              </span>
-            </template>
-          </v-text-field>
+          />
         </div>
 
-        <!-- 篩選鈕：緊鄰全域搜尋（桌面版；手機版沿用底部導覽列的篩選鈕） -->
         <v-btn
-          class="d-none d-md-inline-flex global-search-filter-btn"
-          :color="showFilterPanel ? 'primary' : 'black'"
+          v-if="!isMobile"
+          class="global-search-filter-btn"
+          color="primary"
           :variant="showFilterPanel ? 'flat' : 'tonal'"
-          prepend-icon="mdi-filter-variant"
+          rounded="lg"
+          height="42"
+          prepend-icon="mdi-tune-variant"
+          :aria-expanded="showFilterPanel"
           @click="showFilterPanel = !showFilterPanel"
         >
           篩選
-          <v-badge
-            v-if="activeFilterCount > 0"
-            color="error"
-            :content="activeFilterCount"
-            inline
-          ></v-badge>
+          <span v-if="activeFilterCount" class="filter-count">{{ activeFilterCount }}</span>
+          <v-icon end size="18">{{ showFilterPanel ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
         </v-btn>
       </div>
 
-      <!-- 桌面版：網格上方展開；第一次開啟後改用 v-show 保留，避免每次重建整組輸入元件 -->
-      <v-expand-transition v-if="!isMobile && filterPanelBooted">
-        <div v-show="showFilterPanel" class="filter-panel-container mb-2">
-          <v-card variant="outlined" class="bg-white pa-3">
-            <SalesFilterPanel v-bind="filterPanelProps" @apply="applyFilterDraft" @clear="clearFilters" />
-          </v-card>
+      <div v-if="!isMobile && filterPanelBooted" v-show="showFilterPanel" class="filter-panel-container mb-2">
+        <SalesFilterPanel v-bind="filterPanelProps" @update="updateFilters" @clear="clearFilters" @close="showFilterPanel = false" />
+      </div>
+
+      <div v-if="activeFilterCount && !showFilterPanel" class="filter-summary mb-2">
+        <span class="filter-matches" role="status" :class="{ 'no-matches': !filteredTableItems.length }">
+          {{ filteredTableItems.length ? '符合 ' + filteredTableItems.length + ' 戶' : '無符合戶別' }}
+        </span>
+        <div class="filter-tokens">
+          <button
+            v-for="field in activeFilters" :key="field.key"
+            type="button" class="filter-token" :title="field.text"
+            :aria-label="'移除' + field.text" @click="updateFilters(emptyFilter(field))"
+          >
+            <span>{{ field.summary || field.text }}</span>
+            <v-icon size="16">mdi-close</v-icon>
+          </button>
         </div>
-      </v-expand-transition>
+        <button class="filter-reset" type="button" @click="clearFilters">清除全部</button>
+      </div>
 
       <div v-if="viewFormat === 'grid'" class="layout-grid">
         <div class="header-top-left"></div>
@@ -969,7 +976,7 @@
       app
       grow
     >
-      <v-btn @click="showFilterPanel = !showFilterPanel">
+      <v-btn :aria-expanded="showFilterPanel" @click="showFilterPanel = !showFilterPanel">
         <v-badge
           :content="activeFilterCount"
           :model-value="activeFilterCount > 0"
@@ -1013,10 +1020,8 @@
       </v-btn>
     </v-bottom-navigation>
 
-    <!-- 📱 顯示設定面板：價格顯示／網格內容切換，chip 呈現目前選取狀態（可下滑或按 X 關閉） -->
-    <!-- 📱 手機版篩選：底部面板覆蓋在網格上，不擠壓網格；開過一次後保留內容 -->
-    <MobileBottomSheet v-if="isMobile && filterPanelBooted" v-model="showFilterPanel" icon="mdi-filter-variant" title="篩選">
-      <SalesFilterPanel v-bind="filterPanelProps" @apply="applyFilterDraft" @clear="clearFilters" />
+    <MobileBottomSheet v-if="isMobile && filterPanelBooted" v-model="showFilterPanel" icon="mdi-tune-variant" title="篩選戶別">
+      <SalesFilterPanel sheet v-bind="filterPanelProps" @update="updateFilters" @clear="clearFilters" @close="showFilterPanel = false" />
     </MobileBottomSheet>
 
     <MobileBottomSheet v-model="isDisplaySheetOpen" icon="mdi-currency-usd" title="顯示設定">
@@ -2298,6 +2303,7 @@ const UnitDetailModal = defineAsyncComponent(loadUnitDetailModal);
 const ContractDocDialog = defineAsyncComponent(() => import('@/components/contractDoc/ContractDocDialog.vue'));
 import MobileBottomSheet from '@/components/MobileBottomSheet.vue';
 import SalesFilterPanel from '@/components/SalesFilterPanel.vue';
+import { activeSalesFilters, createSalesFilters, emptyFilter, salesFilterFields } from '@/utils/salesFilters';
 import RemarkNotesPanel from '@/components/RemarkNotesPanel.vue';
 // ✅ [快速選單] 變更狀態通知 / 標籤編輯 / 戶別圖片燈箱
 // SalesStatusNotifyDialog 改靜態匯入：UnitDetailModal 與 SalesAiPanel 也靜態引用同一元件，
@@ -2352,9 +2358,8 @@ import { getUnitParkings, getParkingTransactionTotal, getParkingFloorTotal, getU
 
 // 2. 變數與狀態定義 (由上而下)
 const showFilterPanel = ref(false);
-// 篩選面板第一次開啟才建立，之後只隱藏不銷毀
+// 桌面第一次展開才建立面板。
 const filterPanelBooted = ref(false);
-watch(showFilterPanel, (open) => { if (open) filterPanelBooted.value = true; });
 
 // ✅ 列表模式：實測 thead 高度寫入 --sticky-header-height，讓上方合計列凍結在表頭正下方
 const listViewRef = ref(null);
@@ -2505,45 +2510,40 @@ function runDesktopTool(action) {
   action();
 }
 
-// 1. 修改 filters 定義 (加入銷控專用欄位)
-const filters = reactive({
-  // --- ✅ [新增] 全域關鍵字搜尋（跨所有欄位，空白分隔為 AND） ---
-  keyword: '',
-  // --- 共用欄位 ---
-  buildings: [], // ✅ 棟別 (多選勾選)
-  floors: [],    // ✅ 樓層 (多選勾選)
-  tags: [],      // ✅ 文字標籤 (多選，任一符合；'(無標籤)' 代表沒有標籤的戶別)
-  areaMin: null,
-  areaMax: null,
-  totalPriceMin: null,
-  totalPriceMax: null,
-  unitPriceMin: null,
-  unitPriceMax: null,
-  terraceMin: null, // ✅ 新增：露臺坪數 最小
-  terraceMax: null,  // ✅ 新增：露臺坪數 最大
-  
-  // --- ✅ [新增] 銷控模式專用欄位 ---
-  statuses: [],        // 銷控狀態 (多選)
-  salesperson: [],   // 銷售人員
-  buyerName: '',       // 買方姓名
-  depositDateStart: null, // 小訂日期 起
-  depositDateEnd: null,   // 小訂日期 迄
-  contractDateStart: null, // 簽約日期 起
-  contractDateEnd: null,    // 簽約日期 迄
-  quoteCustomized: false,   // ✅ [報價顯示] 只看報價顯示已自訂的戶別
+// 草稿保留在頁面，轉向或收起底部面板也不會丟失尚未套用的輸入。
+const filters = reactive(createSalesFilters());
+const filterDraft = reactive(createSalesFilters());
+const filterFields = computed(() => salesFilterFields(currentViewMode.value, priceDisplayLabel.value));
+const activeFilters = computed(() => activeSalesFilters(filterFields.value, filters));
+const activeFilterCount = computed(() => activeFilters.value.length);
+const filterPending = ref(false);
+let filterTimer;
 
+function applyFilters() {
+  clearTimeout(filterTimer);
+  Object.assign(filters, filterDraft, { buyerName: filterDraft.buyerName.trim() });
+  filterPending.value = false;
+}
 
-// --- ✅ [新增] 銷控模式專用 - 進階價格 ---
-  floorPriceMin: null,      // 底價 Min
-  floorPriceMax: null,      // 底價 Max
-  floorUnitPriceMin: null,  // 底價單價 Min
-  floorUnitPriceMax: null,  // 底價單價 Max
-  transPriceMin: null,      // 成交總價 Min
-  transPriceMax: null      // 成交總價 Max
-  
+function updateFilters(patch, defer = false) {
+  Object.assign(filterDraft, patch);
+  clearTimeout(filterTimer);
+  if (!defer) return applyFilters();
+  // 僅連續打字延後重算，點選、移除、重設一律立即更新。
+  filterPending.value = true;
+  filterTimer = setTimeout(applyFilters, 250);
+}
+
+function clearFilters() {
+  updateFilters(createSalesFilters());
+}
+
+watch(showFilterPanel, open => {
+  if (open) filterPanelBooted.value = true;
+  if (filterPending.value) applyFilters();
 });
+onUnmounted(() => clearTimeout(filterTimer));
 
-// 2. ✅ [新增] 下拉選單選項 (依賴 salesParameters 和 salesPersonnel)
 const statusOptions = computed(() => {
   return ['(無)', ...salesParameters.value.map(p => p.statusName)];
 });
@@ -2597,81 +2597,22 @@ const floorOptions = computed(() => {
   });
 });
 
-// 3. 修改 activeFilterCount (加入新欄位計數)
-const activeFilterCount = computed(() => {
-  let count = 0;
-  if (filters.keyword && filters.keyword.trim()) count++;
-  if (filters.buildings && filters.buildings.length > 0) count++;
-  if (filters.floors && filters.floors.length > 0) count++;
-  if (filters.tags && filters.tags.length > 0) count++;
-  if (filters.areaMin || filters.areaMax) count++;
-  if (filters.totalPriceMin || filters.totalPriceMax) count++;
-  if (filters.unitPriceMin || filters.unitPriceMax) count++;
-  
-  if (filters.statuses && filters.statuses.length > 0) count++;
-  if (filters.salesperson && filters.salesperson.length > 0) count++;
-  if (filters.buyerName) count++;
-  if (filters.depositDateStart || filters.depositDateEnd) count++;
-  if (filters.contractDateStart || filters.contractDateEnd) count++;
-  if (filters.quoteCustomized) count++;
-
-  // ✅ [新增]
-  if (filters.floorPriceMin || filters.floorPriceMax) count++;
-  if (filters.floorUnitPriceMin || filters.floorUnitPriceMax) count++;
-  if (filters.transPriceMin || filters.transPriceMax) count++;
-
-  if (filters.terraceMin || filters.terraceMax) count++;
-  
-  return count;
-});
-
-// 4. 修改 clearFilters (重置新欄位)
-const clearFilters = () => {
-  clearTimeout(keywordApplyTimer);
-  keywordInput.value = '';
-  filters.keyword = '';
-  filters.quoteCustomized = false;
-  filters.buildings = [];
-  filters.floors = [];
-  filters.tags = [];
-  filters.areaMin = null; filters.areaMax = null;
-  filters.totalPriceMin = null; filters.totalPriceMax = null;
-  filters.unitPriceMin = null; filters.unitPriceMax = null;
-  
-  filters.statuses = [];
-  filters.salesperson = [];
-  filters.buyerName = '';
-  filters.depositDateStart = null; filters.depositDateEnd = null;
-  filters.contractDateStart = null; filters.contractDateEnd = null;
-
-  // ✅ [新增]
-  filters.floorPriceMin = null; filters.floorPriceMax = null;
-  filters.floorUnitPriceMin = null; filters.floorUnitPriceMax = null;
-  filters.transPriceMin = null; filters.transPriceMax = null;
-  filters.terraceMin = null; filters.terraceMax = null;
-
-};
-
-// 篩選面板（桌面展開 / 手機底部面板共用）：面板內輸入延遲套用，這裡只收最終結果
 const filterPanelProps = computed(() => ({
-  filters,
-  viewMode: currentViewMode.value,
-  activeCount: activeFilterCount.value,
-  buildingOptions: buildingOptions.value,
-  floorOptions: floorOptions.value,
-  tagOptions: tagOptions.value,
-  statusOptions: statusOptions.value,
-  personnelOptions: personnelOptions.value,
+  values: filterDraft,
+  fields: filterFields.value,
+  active: activeFilters.value,
+  pending: filterPending.value,
+  matched: filteredTableItems.value.length,
+  total: tableItems.value.length,
+  options: {
+    buildings: buildingOptions.value,
+    floors: floorOptions.value,
+    tags: tagOptions.value,
+    statuses: statusOptions.value,
+    salesperson: personnelOptions.value,
+  },
+  statusColors: statusColorMap.value,
 }));
-const applyFilterDraft = (next) => { Object.assign(filters, next); };
-
-// 全域搜尋：停止輸入後才套用，避免每個字都重算篩選與重繪網格
-const keywordInput = ref('');
-let keywordApplyTimer = null;
-watch(keywordInput, (val) => {
-  clearTimeout(keywordApplyTimer);
-  keywordApplyTimer = setTimeout(() => { filters.keyword = val || ''; }, 250);
-});
 
 // ✅ [新增] 全域關鍵字搜尋輔助：把一筆 item 攤平成可搜尋字串（涵蓋所有欄位）
 const buildSearchBlob = (item) => {
@@ -2706,6 +2647,16 @@ const parseKeywordTokens = () => (filters.keyword || '')
   .toLowerCase()
   .split(/\s+/)
   .filter(Boolean);
+
+// 與資料透視使用相同的台灣日曆日，避免午夜時間轉成 UTC 後落在前一天。
+const filterDateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' });
+function matchesFilterDate(value, start, end) {
+  if (!start && !end) return true;
+  const date = toDateOrNull(value);
+  if (!date || !Number.isFinite(date.getTime())) return false;
+  const day = filterDateFormat.format(date);
+  return (!start || day >= start) && (!end || day <= end);
+}
 
 // 單筆判斷抽成函式：filteredTableItems 與資料透視共用
 // （資料透視 skipStatus=true，銷控狀態改由對話框內獨立勾選）
@@ -2796,24 +2747,9 @@ const itemMatchesFilters = (item, kwTokens, skipStatus = false) => {
             if (!item.buyerName || !item.buyerName.includes(filters.buyerName)) return false;
         }
 
-        // 輔助函式：轉換 Timestamp 為 YYYY-MM-DD 字串
-        const getDateStr = (ts) => {
-            if (!ts) return null;
-            if (ts instanceof Date) return ts.toISOString().split('T')[0];
-            if (typeof ts.toDate === 'function') return ts.toDate().toISOString().split('T')[0];
-            return null;
-        };
+        if (!matchesFilterDate(item.payment_deposit_date, filters.depositDateStart, filters.depositDateEnd)) return false;
+        if (!matchesFilterDate(item.payment_contract_date, filters.contractDateStart, filters.contractDateEnd)) return false;
 
-        const depositDate = getDateStr(item.payment_deposit_date);
-        const contractDate = getDateStr(item.payment_contract_date);
-
-        // 8. 小訂日期範圍
-        if (filters.depositDateStart && (!depositDate || depositDate < filters.depositDateStart)) return false;
-        if (filters.depositDateEnd && (!depositDate || depositDate > filters.depositDateEnd)) return false;
-
-        // 9. 簽約日期範圍
-        if (filters.contractDateStart && (!contractDate || contractDate < filters.contractDateStart)) return false;
-        if (filters.contractDateEnd && (!contractDate || contractDate > filters.contractDateEnd)) return false;
    // ✅ [新增] 10. 房屋底價範圍 (price_floor_house_total)
         const floorPrice = Number(item.price_floor_house_total) || 0;
         if (filters.floorPriceMin !== null && filters.floorPriceMin !== '' && floorPrice < Number(filters.floorPriceMin)) return false;
@@ -8514,34 +8450,71 @@ overflow: hidden;
 .global-search-filter-btn {
   flex-shrink: 0;
 }
+.filter-count {
+  margin-left: 6px;
+  padding: 2px 6px;
+  border-radius: 8px;
+  background: rgba(var(--v-theme-primary), .12);
+  font-size: 12px;
+}
+.global-search-filter-btn[aria-expanded="true"] .filter-count { background: #ffffff38; }
+.filter-panel-container {
+  flex: none;
+  max-height: 46dvh;
+  display: flex;
+  flex-direction: column;
+}
+.filter-summary, .filter-tokens, .filter-token {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.filter-summary {
+  flex: none;
+  color: #334964;
+  font-size: 14px;
+}
+.filter-matches { font-weight: 700; font-variant-numeric: tabular-nums; }
+.filter-matches.no-matches { color: #a24616; }
+.filter-tokens {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-inline: contain;
+}
+.filter-token {
+  flex: none;
+  background: white;
+  color: #204e82;
+  border: 1px solid #ccd9e8;
+  border-radius: 9px;
+  padding: 0 9px;
+  min-height: 34px;
+  font-size: 13px;
+}
+.filter-token span {
+  max-width: min(36vw, 260px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.filter-token:focus-visible { outline-offset: -3px; }
+.filter-token:hover { background: #edf5ff; border-color: currentColor; }
+.filter-reset {
+  color: rgb(var(--v-theme-primary));
+  padding: 0 4px;
+  font-weight: 600;
+  min-height: 36px;
+}
+@media (max-width: 959px) {
+  .filter-summary { font-size: 13px; gap: 6px; }
+  .filter-token, .filter-reset { min-height: 40px; }
+  .filter-reset { margin-left: auto; }
+}
 
-/* ✅ [新增] 篩選面板間距微調 */
 .gap-2 {
   gap: 8px;
 }
 
-.date-input-compact {
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  padding: 4px 8px;
-  font-size: 0.9rem;
-  width: 100%;
-  color: #333;
-}
-.date-input-compact:focus {
-  outline: 2px solid #1976D2; /* Primary color */
-  border-color: transparent;
-}
-/* 空值且未聚焦時隱藏瀏覽器原生「年/月/日」佔位文字，預設呈現空白 */
-.date-input-compact.is-empty:not(:focus) {
-  color: transparent;
-}
-.date-input-compact.is-empty:not(:focus)::-webkit-datetime-edit {
-  color: transparent;
-}
-.border-dashed {
-  border-style: dashed !important;
-}
 .gap-1 {
   gap: 4px;
 }
