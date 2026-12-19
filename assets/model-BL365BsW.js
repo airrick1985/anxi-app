@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/viewer-CpSXBanS.js","assets/shims-BK3iYsae.js"])))=>i.map(i=>d[i]);
+import{a as o}from"./shims-BK3iYsae.js";o(async()=>{const{startViewer:t}=await import("./viewer-CpSXBanS.js").then(e=>e.v);return{startViewer:t}},__vite__mapDeps([0,1])).then(({startViewer:t})=>t()).catch(t=>{console.error(t),document.body.classList.add("failed"),document.querySelector("output").textContent="模型載入失敗，請確認網路連線，並使用支援 WebGL 2 的瀏覽器重新整理。"});
