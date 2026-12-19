@@ -15,7 +15,7 @@ export const MODULE_GROUPS = [
   { id: 'prospect', name: '客戶開發', modules: ['customer', 'leads', 'lineAi'] },
   { id: 'deal', name: '成交管理', modules: ['contract', 'commission'] },
   { id: 'handover', name: '交屋售後', modules: ['booking', 'handover', 'inspection'] },
-  { id: 'marketing', name: '預售行銷', modules: ['website'] },
+  { id: 'marketing', name: '預售行銷', modules: ['website', 'model'] },
   { id: 'admin', name: '管理', modules: ['admin'] },
 ];
 
@@ -71,7 +71,7 @@ export const FAQS = [
 
 /**
  * 截圖（原圖尺寸＋裁切，單位為原圖 px）。裁切後不可出現建案名稱、測試字樣、浮動鈕；
- * 2026-11-18 逐張開圖核對過。website-1／2 為已公開的作品，不裁切。
+ * website-1／2 使用匿名示意網站及互動模型畫面，不裁切。
  */
 export const SHOTS = {
   'sales-grid': { src: salesGrid, width: 3200, height: 2000, frame: 'browser', alt: '雲端銷控表（網格模式）', crop: { x: 704, y: 548, w: 1760, h: 990 } },
@@ -100,6 +100,7 @@ export const MODULE_VISUALS = {
   handover: { mock: 'handover' },
   inspection: { mock: 'inspection' },
   website: { shots: ['website-1', 'website-2'] },
+  model: { demos: true },
   admin: null,
 };
 

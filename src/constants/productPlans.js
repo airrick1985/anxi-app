@@ -38,6 +38,7 @@ export const PRODUCT_PLANS = {
     pricing: [
       { name: '形象網站方案', subName: '線上行銷首選', price: 'NT$ 50,000', unit: '案', desc: '含一次預告階段以及正式公開階段網站、LINE／Email 預約名單即時通知功能。', isRecommended: false },
       { name: '電子表板方案', subName: '案場解說利器', price: 'NT$ 150,000', unit: '案', desc: '雲端／離線皆可使用的互動式電子表板，提升案場解說效率與專業形象。', isRecommended: true, badge: '案場人氣' },
+      { name: '互動數位模型', subName: '3D 建築導覽與日照模擬', price: '客製報價', desc: '依建築規模、景觀細節與互動需求估價。報價請加 LINE 聯繫客服。', contactOnly: true },
     ],
     notes: ['網站與表板內容資料（如圖檔、文案）由客戶提供。', '形象網站包含首年伺服器空間與網址費用。', 'LINE 通知功能需搭配建案官方帳號權限。', '以上金額未含稅。'],
   },

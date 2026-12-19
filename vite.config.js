@@ -51,6 +51,7 @@ export default defineConfig({
   // 保留已優化的程式碼分割設定
   build: {
     rollupOptions: {
+      input: { index: path.resolve(__dirname, 'index.html'), model: path.resolve(__dirname, 'model.html') },
       output: {
         // 不把功能頁的相依套件合併進啟動共用包；只有實際 import 時才載入。
         manualChunks(id) {

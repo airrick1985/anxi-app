@@ -71,7 +71,7 @@
               <span>開始試用</span>
               <span class="lp-cta__arrow"><v-icon size="18">mdi-arrow-right</v-icon></span>
             </button>
-            <a class="lp-cta-text" href="https://lin.ee/rBZmaUG" target="_blank" rel="noopener">
+            <a class="lp-cta-text" :href="LINE_URL" target="_blank" rel="noopener">
               <v-icon size="18">mdi-chat-outline</v-icon> LINE 洽詢
             </a>
           </div>
@@ -143,6 +143,16 @@
             </div>
           </article>
         </div>
+        <section id="model" class="lp-model" aria-labelledby="lp-model-title">
+          <div v-reveal>
+            <span class="lp-eyebrow"><v-icon size="18">{{ model.icon }}</v-icon> 預售行銷</span>
+            <h3 id="lp-model-title" class="lp-h3">{{ model.nav }}</h3>
+            <p class="lp-model__lead">{{ model.title }}</p>
+            <p class="lp-p">先和客戶在實體模型前看整體配置，再用數位模型走進庭院、近看門廳。「下午四點，陽光會照到哪一面？」拖曳時間軸，一起看光影掠過陽台，直到夜幕低垂、門廳亮起暖燈。</p>
+            <router-link class="lp-link-arrow lp-more__link" :to="{ name: 'ProductPage', params: { section: model.id } }">了解模型功能 <v-icon size="18">mdi-arrow-right</v-icon></router-link>
+          </div>
+          <ModelDemos v-reveal="{ delay: 120 }" />
+        </section>
         <div class="lp-more">
           <router-link :to="{ name: 'ProductPage' }" class="lp-link-arrow lp-more__link">完整功能介紹 <v-icon size="18">mdi-arrow-right</v-icon></router-link>
         </div>
@@ -170,6 +180,7 @@
             </li>
           </ul>
           <div class="lp-detail__actions" data-reveal-item>
+            <button v-if="product.id === 'website'" type="button" class="lp-btn lp-btn--ghost-dark" @click="scrollTo('model')">試用互動數位模型</button>
             <button type="button" class="lp-btn lp-btn--primary" @click="goTrial(product.id)">開始試用</button>
             <button type="button" class="lp-btn lp-btn--ghost-dark" @click="goPricing(product.id)">查看方案</button>
           </div>
@@ -218,9 +229,13 @@
             </div>
             <div v-if="plan.priceNote" class="lp-plan__note">{{ plan.priceNote }}</div>
             <p class="lp-plan__desc">{{ plan.desc }}</p>
-            <div class="lp-plan__actions">
+            <div v-if="plan.contactOnly" class="lp-plan__actions">
+              <a class="lp-btn lp-btn--primary" :href="LINE_URL" target="_blank" rel="noopener">加 LINE 詢價</a>
+              <button type="button" class="lp-btn lp-btn--link" @click="scrollTo('model')">試用模型</button>
+            </div>
+            <div v-else class="lp-plan__actions">
               <button type="button" class="lp-btn" :class="plan.isRecommended ? 'lp-btn--primary' : 'lp-btn--ghost-dark'" @click="goTrial('pricing')">開始試用</button>
-              <a class="lp-btn lp-btn--link" href="https://lin.ee/rBZmaUG" target="_blank" rel="noopener">立即諮詢</a>
+              <a class="lp-btn lp-btn--link" :href="LINE_URL" target="_blank" rel="noopener">立即諮詢</a>
             </div>
           </article>
         </div>
@@ -241,7 +256,7 @@
         <p class="lp-lead lp-lead--light" v-reveal="{ delay: 100 }">留下基本資料，立即進入測試環境，親自體驗完整流程。</p>
         <div class="lp-cta-band__actions" v-reveal="{ delay: 180 }">
           <button type="button" class="lp-btn lp-btn--primary lp-btn--lg" @click="goTrial('bottom')">開始試用</button>
-          <a class="lp-btn lp-btn--outline-light lp-btn--lg" href="https://lin.ee/rBZmaUG" target="_blank" rel="noopener">
+          <a class="lp-btn lp-btn--outline-light lp-btn--lg" :href="LINE_URL" target="_blank" rel="noopener">
             <v-icon size="18">mdi-chat-outline</v-icon> LINE 洽詢
           </a>
         </div>
@@ -266,7 +281,7 @@
         <div class="lp-footer__contact">
           <h4>聯絡我們</h4>
           <a href="tel:0980371014"><v-icon size="18">mdi-phone-outline</v-icon> 0980-371-014</a>
-          <a href="https://lin.ee/rBZmaUG" target="_blank" rel="noopener"><v-icon size="18">mdi-chat-outline</v-icon> 加入 LINE 洽詢服務</a>
+          <a :href="LINE_URL" target="_blank" rel="noopener"><v-icon size="18">mdi-chat-outline</v-icon> 加入 LINE 洽詢服務</a>
           <div class="lp-footer__legal">
             <router-link :to="{ name: 'PrivacyPolicy' }">隱私權政策</router-link>
             <router-link :to="{ name: 'TermsOfService' }">服務條款</router-link>
@@ -285,8 +300,11 @@ import logoUrl from '@/assets/landing/anxi-logo.webp';        // 黑色 LOGO（�
 import logoWhiteUrl from '@/assets/landing/anxi-logo-white.webp'; // 白色 LOGO（深色底用）
 import heroImage from '@/assets/landing/hero-poster.webp'; // 影片首幀，作為 poster／無影片時的靜態背景
 import { PRODUCT_PLANS } from '@/constants/productPlans';
+import { LINE_URL, PRODUCT_MODULES } from '@/constants/productModules';
+import ModelDemos from '@/components/product/ModelDemos.vue';
 
 const router = useRouter();
+const model = PRODUCT_MODULES.model;
 
 // ---------------------------------------------------------------
 // 截圖素材（src/assets/landing/{system}/{name}.webp|jpg|png）
@@ -457,7 +475,7 @@ const products = ref([
   {
     id: 'website',
     name: '建案形象網站／電子表板',
-    shortName: '網站／表板',
+    shortName: '預售行銷',
     mdi: 'mdi-web',
     tagline: '量身打造的形象網站與案場互動表板',
     slogan: '數位美學整合行銷，打造最具感染力的建案門面',
@@ -731,6 +749,18 @@ onBeforeUnmount(() => {
 .lp-more { display: flex; justify-content: center; margin-top: 32px; }
 .lp-more__link { min-height: 44px; padding: 0 8px; color: var(--lp-primary); text-decoration: none; }
 .lp-more__link:hover { color: var(--lp-primary-dark); text-decoration: underline; }
+.lp-model {
+  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 5%; align-items: center;
+  margin-top: 24px; padding: clamp(28px, 4vw, 56px); border-radius: var(--lp-radius);
+  background: linear-gradient(120deg, #f5f8ff, #e6efff);
+}
+.lp-model .lp-h3 { font-size: clamp(2rem, 3.6vw, 3rem); }
+.lp-model__lead { font-size: clamp(1.2rem, 2vw, 1.55rem); font-weight: 600; margin-bottom: 12px; }
+.lp-model .lp-p { color: #475569; margin-bottom: 8px; }
+.lp-model .lp-more__link { padding: 0; }
+@media (max-width: 959px) {
+  .lp-model { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 32px clamp(14px, 4vw, 36px); }
+}
 
 /* =============================================================
    截圖外框（規則見檔尾非 scoped 區塊）

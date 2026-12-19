@@ -129,7 +129,15 @@ export const PRODUCT_MODULES = {
       ['互動電子表板', '周邊環境、建材工法、樓層規劃，雲端同步更新'],
     ],
   },
-  // 以下兩個模組只在產品介紹頁（deck 舞台高度固定，不加頁）
+  // 以下模組不增加簡報頁數
+  model: {
+    id: 'model', nav: '互動數位模型', eyebrow: '互動數位模型', icon: 'mdi-cube-scan', title: '實體模型的最佳夥伴',
+    points: [
+      ['從鳥瞰拉近到門廳', '用手指轉動整棟建築，從空中看庭院配置，再切到門廳看入口細節。'],
+      ['陽台幾點曬得到太陽？', '選個日期，拖動時間軸，看光影沿著立面移動，再切到夜景看燈光。'],
+      ['換個角度看風景', '開啟自由模式，沿著林蔭走到水邊，選好焦段就能拍下喜歡的畫面。'],
+    ],
+  },
   // 依據：components/household/HandoverControlBoard.vue、AreaSettlementBoard.vue、utils/handoverBoard*.js、utils/areaSettlement*.js
   handover: {
     id: 'handover', nav: '交屋控管', eyebrow: '交屋控管・面積找補', icon: 'mdi-clipboard-list-outline', title: '交屋進度，一張表控管',
@@ -163,7 +171,7 @@ export const PAINS = [
 
 // 建案五階段（依時間順序；group：產品介紹頁對應的模組群）
 export const STAGES = [
-  { icon: 'mdi-web', name: '預售行銷', items: ['形象網站', '電子表板', '留資通知'], group: 'marketing' },
+  { icon: 'mdi-web', name: '預售行銷', items: ['形象網站', '電子表板', '互動數位模型', '留資通知'], group: 'marketing' },
   { icon: 'mdi-account-search-outline', name: '客戶開發', items: ['客資建檔', '名單分配', '賞屋預約', 'LINE AI'], group: 'prospect' },
   { icon: 'mdi-handshake-outline', name: '銷售成交', items: ['銷控', '報價', '車位', 'AI 助理'], group: 'sales' },
   { icon: 'mdi-file-document-multiple-outline', name: '成交管理', items: ['合約製作', '繳款紀錄', '到期提醒', '請佣獎金'], group: 'deal' },
@@ -191,5 +199,5 @@ export const PLAN_TABS = [
   { id: 'customer', name: '客戶管理', icon: 'mdi-account-group' },
   { id: 'booking', name: '線上預約', icon: 'mdi-calendar-check' },
   { id: 'inspection', name: '驗屋／修繕', icon: 'mdi-clipboard-check' },
-  { id: 'website', name: '形象網站／電子表板', icon: 'mdi-web' },
+  { id: 'website', name: '預售行銷', icon: 'mdi-web' },
 ];

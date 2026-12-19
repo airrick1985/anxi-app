@@ -42,7 +42,8 @@
       </div>
 
       <div v-if="visual" v-reveal="{ delay: 120 }" class="pp-mod__visual" :class="`pp-vis--${layout}`">
-        <template v-if="layout === 'pair'">
+        <ModelDemos v-if="layout === 'demos'" />
+        <template v-else-if="layout === 'pair'">
           <ProductMock :kind="visual.mock" class="pp-vis__mock" />
           <div class="pp-vis__phone">
             <ProductShot :shot-key="visual.shots[0]" @open="(k, el) => $emit('open-shot', k, el)" />
@@ -67,6 +68,7 @@
 import { computed } from 'vue';
 import ProductMock from './ProductMock.vue';
 import ProductShot from './ProductShot.vue';
+import ModelDemos from './ModelDemos.vue';
 import { NwText } from './text';
 
 const PREVIEW_COUNT = 4; // <1100px 預設顯示前 4 項
@@ -88,6 +90,7 @@ const listId = computed(() => `pp-points-${props.mod.id}`);
 const layout = computed(() => {
   const v = props.visual;
   if (!v) return '';
+  if (v.demos) return 'demos';
   if (v.mock && v.shots?.length) return 'pair';
   if (v.mock) return 'mock';
   if (v.shots?.length > 1) return 'duo';

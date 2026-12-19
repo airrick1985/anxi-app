@@ -1,0 +1,283 @@
+.xs-solar {
+    position: absolute;
+    right: calc(3vw + 102px);
+    top: 27px;
+    z-index: 22;
+    font: 13px/1.4 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+    color: #203d35;
+    font-variant-numeric: tabular-nums;
+    --xs-accent: #2b574a;
+}
+.xs-solar button {
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    background: none;
+    border: 0;
+}
+.xs-solar .xs-toggle,
+.xs-solar #xs-panel {
+    background: rgba(251, 250, 245, 0.95);
+    border: 1px solid #fff9;
+    backdrop-filter: blur(16px);
+    box-shadow: 0 8px 30px #17252a20;
+}
+.xs-solar .xs-toggle {
+    display: flex;
+    gap: 9px;
+    align-items: center;
+    padding: 0 16px;
+    height: 42px;
+    border-radius: 28px;
+    font-size: 14px;
+    font-weight: 500;
+}
+.xs-solar .xs-toggle svg {
+    width: 18px;
+    height: 18px;
+    stroke: #a16a29;
+    stroke-width: 1.7;
+    fill: none;
+    stroke-linecap: round;
+}
+.xs-solar .xs-toggle i {
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    width: 6px;
+    height: 6px;
+    transform: rotate(45deg);
+    margin: -3px 1px 0 2px;
+}
+.xs-solar .xs-toggle[aria-expanded='true'] i {
+    transform: rotate(225deg);
+    margin-top: 3px;
+}
+.xs-solar .xs-summary {
+    font-size: 12px;
+    letter-spacing: 0.02em;
+}
+.xs-solar .xs-summary:empty,
+.xs-solar [aria-expanded='true'] .xs-summary,
+.xs-solar [hidden] {
+    display: none;
+}
+.xs-solar #xs-panel {
+    position: absolute;
+    right: -102px;
+    top: calc(100% + 12px);
+    width: min(302px, 94vw);
+    padding: 15px 20px 17px;
+    border-radius: 20px;
+    max-height: calc(100dvh - 168px);
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.xs-solar .xs-line,
+.xs-solar .xs-ticks,
+.xs-solar .xs-events {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.xs-solar .xs-top {
+    font-size: 12px;
+    color: #50665c;
+    margin-bottom: 11px;
+}
+.xs-solar .xs-now {
+    background: #e3eae3;
+    color: #214d40;
+    border-radius: 18px;
+    padding: 5px 13px;
+}
+.xs-solar .xs-now:hover {
+    background: #d0e0d7;
+}
+.xs-solar label {
+    font-weight: 600;
+    letter-spacing: 0.1em;
+}
+.xs-solar #xs-date {
+    font-weight: 500;
+    font-family: inherit;
+    font-size: 15px;
+    color: #203d35;
+    cursor: pointer;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    width: auto;
+    max-width: 170px;
+    min-height: 23px;
+    color-scheme: light;
+}
+.xs-solar .xs-hour {
+    margin-top: 13px;
+}
+.xs-solar .xs-hour strong {
+    font: 500 21px/1.1 system-ui;
+    letter-spacing: 0.015em;
+}
+.xs-solar .xs-ticks {
+    font-size: 11px;
+    color: #576a63;
+    margin-top: -2px;
+}
+.xs-solar .xs-ticks span {
+    flex: 1;
+    text-align: center;
+}
+.xs-solar .xs-ticks span:first-child {
+    text-align: left;
+    flex: 0.5;
+}
+.xs-solar .xs-ticks span:last-child {
+    text-align: right;
+    flex: 0.5;
+    white-space: nowrap;
+}
+.xs-solar .xs-events {
+    font-size: 12px;
+    color: #6d552a;
+    margin: 12px 0;
+}
+.xs-solar .xs-stats {
+    border-top: 1px solid #203d3520;
+    padding-top: 12px;
+    font-size: 12px;
+    color: #52665f;
+}
+.xs-solar .xs-stats span {
+    color: #193d32;
+    font-weight: 600;
+    font-size: 13px;
+    margin-left: 3px;
+}
+.xs-solar input[type='range'] {
+    --track: linear-gradient(90deg, #859d92, #305f51);
+    display: block;
+    appearance: none;
+    -webkit-appearance: none;
+    background: none;
+    cursor: ew-resize;
+    margin: 0;
+    width: 100%;
+    height: 30px;
+    border: 0;
+    padding: 0;
+    touch-action: none;
+}
+.xs-solar #xs-minute {
+    --track: linear-gradient(
+        90deg,
+        #23334e,
+        #546580 calc(var(--rise) - 5%),
+        #e2a15e var(--rise),
+        #f0cb79 50%,
+        #e2a15e var(--set),
+        #546580 calc(var(--set) + 5%),
+        #23334e
+    );
+}
+.xs-solar input[type='range']::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 6px;
+    background: var(--track);
+}
+.xs-solar input[type='range']::-moz-range-track {
+    height: 6px;
+    border-radius: 6px;
+    background: var(--track);
+}
+.xs-solar input[type='range']::-webkit-slider-thumb {
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    background: var(--xs-accent);
+    border: 3px solid white;
+    box-shadow: 0 1px 6px #1c372f66;
+    border-radius: 50%;
+    margin-top: -6px;
+}
+.xs-solar input[type='range']::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    background: var(--xs-accent);
+    border: 3px solid white;
+    box-shadow: 0 1px 6px #1c372f66;
+    border-radius: 50%;
+}
+@media (max-width: 630px) {
+    .xs-solar {
+        top: 27px;
+        right: calc(3vw + 82px);
+    }
+    .xs-solar .xs-toggle {
+        height: 35px;
+        padding: 0 11px;
+        gap: 6px;
+        font-size: 12px;
+    }
+    .xs-solar .xs-summary {
+        display: none;
+    }
+    .xs-solar #xs-panel {
+        right: -82px;
+    }
+    .xs-solar .xs-toggle svg {
+        width: 15px;
+    }
+}
+@media (max-width: 630px), (max-height: 580px) {
+    .xs-solar #xs-panel {
+        padding: 10px 16px;
+        width: min(360px, 94vw);
+        border-radius: 16px;
+    }
+    .xs-solar .xs-top {
+        margin-bottom: 3px;
+        font-size: 11px;
+    }
+    .xs-solar .xs-now {
+        padding: 4px 13px;
+    }
+    .xs-solar .xs-ticks {
+        display: none;
+    }
+    .xs-solar .xs-hour {
+        margin-top: 0;
+    }
+    .xs-solar .xs-hour strong {
+        font-size: 17px;
+    }
+    .xs-solar .xs-events {
+        margin: 0 0 6px;
+    }
+    .xs-solar .xs-stats {
+        padding-top: 6px;
+    }
+    .xs-solar .xs-stats span {
+        font-size: 12px;
+    }
+}
+.xs-solar #xs-panel .xs-times {
+    display: flex;
+    margin-top: 12px;
+    background: #e6eae3;
+    padding: 3px;
+    border-radius: 22px;
+}
+.xs-solar #xs-panel .xs-times button {
+    flex: 1;
+    min-height: 34px;
+    border-radius: 20px;
+    font-weight: 500;
+}
+.xs-solar #xs-panel .xs-times button:hover {
+    background: #f9faf7;
+}
+.xs-solar #xs-panel .xs-times button[aria-pressed='true'] {
+    background: #35584d;
+    color: white;
+}

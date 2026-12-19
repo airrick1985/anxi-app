@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="robots" content="noindex" />
+        <title>互動數位模型體驗｜ANXI 安熙智慧</title>
+        <link rel="stylesheet" href="/src/model/solar.css" />
+        <link rel="stylesheet" href="/src/model/viewer.css" />
+    </head>
+    <body class="loading">
+        <header>
+            <a href="/#/product/model" aria-label="返回 ANXI 互動數位模型介紹"
+                >‹ ANXI<span>互動數位模型</span></a
+            >
+        </header>
+        <output>載入建築模型中</output>
+        <div class="xs-solar"></div>
+        <button id="time">☾　夜景</button>
+        <aside>拖曳旋轉　滾輪縮放<br />按住 Shift 拖曳調整高度</aside>
+        <button
+            id="photo-toggle"
+            type="button"
+            aria-label="攝影模式"
+            aria-pressed="false"
+            aria-controls="photo-panel"
+            title="攝影模式"
+            hidden
+        >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                    d="M4 6.5h3l1.8-3h6.4l1.8 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2Z"
+                />
+                <circle cx="12" cy="13" r="4.2" />
+            </svg>
+            <span>攝影模式</span>
+        </button>
+        <section id="photo-panel" aria-label="攝影模式鏡頭設定" hidden>
+            <div role="group" aria-label="等效焦段">
+                <button type="button" data-mm="16">超廣角<span>16 mm</span></button>
+                <button type="button" data-mm="50">中焦<span>50 mm</span></button>
+                <button type="button" data-mm="135">望遠<span>135 mm</span></button>
+                <button type="button" id="shutter" aria-keyshortcuts="P" title="儲存無介面的 PNG 照片（P）">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9.5" />
+                        <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" /></svg
+                    ><strong aria-live="polite">拍照</strong>
+                </button>
+            </div>
+            <div class="focal">
+                <label for="focal-range">等效焦段</label>
+                <input id="focal-range" type="range" min="12" max="300" step="1" value="50" />
+                <input
+                    id="focal-value"
+                    type="number"
+                    inputmode="numeric"
+                    min="12"
+                    max="300"
+                    step="1"
+                    value="50"
+                    aria-label="等效焦段，12 至 300 毫米"
+                    title="輸入 12 至 300 mm"
+                />
+                <span>mm</span>
+            </div>
+        </section>
+        <button
+            id="ui-toggle"
+            type="button"
+            aria-label="隱藏介面"
+            aria-keyshortcuts="H"
+            title="隱藏介面（H）"
+            hidden
+        >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                    d="M3 3l18 18M10 5.3A10 10 0 0 1 12 5c6 0 10 7 10 7a20 20 0 0 1-3.1 3.9M6.3 6.5A20 20 0 0 0 2 12s4 7 10 7a10 10 0 0 0 5.7-1.7M10 10a3 3 0 0 0 4 4"
+                />
+            </svg>
+            <span>隱藏介面</span>
+        </button>
+        <div id="ui-hint" role="status">輕點畫面或按 H 顯示介面</div>
+        <button id="orbit" type="button" aria-pressed="false" aria-label="主視角自動旋轉" hidden>
+            <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+            >
+                <path d="M20.5 8.3A9.3 9.3 0 1 0 21 15M21 3.8v5h-5" />
+                <path class="play" d="M10 8.5v7l5.5-3.5Z" fill="currentColor" stroke-width="1" />
+                <path class="pause" d="M10 9v6m4-6v6" stroke-width="2.4" />
+            </svg>
+            <span>自動旋轉</span>
+        </button>
+        <div id="flight" hidden>
+            <div class="flight-guide in-flight" id="flight-help">
+                <span class="key-help"
+                    >拖曳轉頭 · 右鍵平移 · 滾輪前後 · 連點兩下靠近<br />WASD 移動　Q 下降 · E
+                    上升　方向鍵轉頭</span
+                >
+                <span class="touch-help">拖曳轉頭 · 雙指平移或縮放 · 連點兩下靠近</span>
+            </div>
+            <div class="flight-bar">
+                <button id="free" type="button" aria-describedby="flight-help" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10" />
+                        <path d="m17 7-3.25 6.75L7 17l3.25-6.75Z" />
+                    </svg>
+                    <span>自由模式</span>
+                </button>
+                <button class="in-flight" id="flight-reset" type="button">回起點</button>
+                <button class="in-flight" id="flight-speed" type="button" title="切換移動速度">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3 18a10 10 0 1 1 18 0H3Zm9-5 4-5" />
+                        <circle cx="12" cy="13" r="1" />
+                    </svg>
+                    <span>標準</span>
+                </button>
+                <label class="flight-lens in-flight"
+                    ><span class="lens-label">視角</span>
+                    <input id="flight-fov" type="range" min="18" max="105" aria-label="鏡頭視角" /><span
+                        id="flight-angle"
+                    ></span>
+                </label>
+            </div>
+            <div class="flight-pad flight-move in-flight" role="group" aria-label="按住移動">
+                <button data-code="KeyW" aria-label="前進" title="前進 W">↑</button>
+                <button data-code="KeyA" aria-label="向左平移" title="向左 A">←</button>
+                <button data-code="KeyS" aria-label="後退" title="後退 S">↓</button>
+                <button data-code="KeyD" aria-label="向右平移" title="向右 D">→</button>
+            </div>
+            <div class="flight-pad flight-up in-flight" role="group" aria-label="按住升降">
+                <button data-code="KeyE" title="上升 E">上升</button>
+                <button data-code="KeyQ" title="下降 Q">下降</button>
+            </div>
+        </div>
+        <nav aria-label="觀看角度">
+            <button>主視角</button><button>鳥瞰</button><button>背面</button><button>立面</button
+            ><button>門廳</button><button>頂冠</button><button>水景</button><button>林蔭</button
+            ><button>周邊</button>
+        </nav>
+        <div class="site-labels" aria-label="周邊近景" hidden>
+            <button>側巷</button><button>臨路</button><button>溪畔</button>
+        </div>
+        <script type="module">
+            import('./src/model/viewer.js')
+                .then(({ startViewer }) => startViewer())
+                .catch((error) => {
+                    console.error(error);
+                    document.body.classList.add('failed');
+                    document.querySelector('output').textContent =
+                        '模型載入失敗，請確認網路連線，並使用支援 WebGL 2 的瀏覽器重新整理。';
+                });
+        </script>
+    </body>
+</html>

@@ -114,6 +114,8 @@
 
 **E 功能總覽卡 ×4**：白底、1px `#E5E7EB` 邊、圓角 24px、`hover` 上浮 4px；標題／文案／底部裁切截圖（`overflow:hidden`，截圖 `object-position: top`）。桌機 4 欄、平板 2 欄、手機 1 欄。點擊亦捲動至 F 區。
 
+功能總覽下方提供「預售行銷／互動數位模型」試用。庭院、水景兩張預覽可切換日夜，點選後另開 `/model.html` 並載入所選模型，免登入。模型與示意畫面不含案名、建商標誌、實際座標或地名。日照僅供示意，報價請加 LINE 聯繫客服。
+
 **F 功能深入介紹 ×5**
 - 每系統一段 `<section :id="product.id">`，桌機左右各 50%、奇偶交錯；手機圖上文下。
 - 文字側：eyebrow（系統名）、H3 slogan、description、`v-chip` 列出 `features` 前 6 項（沿用現有資料）；整組套 `v-reveal` 逐項延遲 80ms。
@@ -177,7 +179,7 @@ Claude 以本機啟動 app、登入 TESTA、進 DEMO 建案擷取（Playwright�
 | inspection | `inspection-report` | PDF 驗屋報告預覽 | desktop |
 | website | `website-1`, `website-2` | 形象網站首頁、電子表板畫面 | desktop |
 
-**需由使用者提供**：`website-1`、`website-2`（形象網站／電子表板為外部作品，系統內無畫面）；未提供前以品牌色佔位圖呈現。Hero 背景若要換新照片亦請提供（建議 2400×1350，人物＋案場／平板操作情境）。
+`website-1`、`website-2` 使用匿名形象網站示意畫面及互動模型截圖。Hero 背景若要換新照片亦請提供（建議 2400×1350，人物＋案場／平板操作情境）。
 
 ---
 
