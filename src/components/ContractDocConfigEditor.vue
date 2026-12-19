@@ -659,6 +659,7 @@ import { useRoute } from 'vue-router';
 import { useToast } from 'vue-toastification';
 import draggable from 'vuedraggable';
 import { useUserStore } from '@/store/user';
+import { formatTemplateBuyerType } from '@/utils/paymentTemplateMatch';
 import { useProjectStore } from '@/store/projectStore';
 import {
   fetchContractDocConfig, setContractDocConfig,
@@ -1051,7 +1052,7 @@ async function loadTemplatesOnce(open) {
 
 const templateOptions = computed(() => templates.value.map(t => ({
   id: t.id,
-  label: `${t.templateName}（${t.paymentCategory || ''}｜${t.propertyType || ''}｜${t.buyerType || ''}）`,
+  label: `${t.templateName}（${t.paymentCategory || ''}｜${t.propertyType || ''}｜${formatTemplateBuyerType(t)}）`,
 })));
 
 const splitPreviewTemplate = computed(() => templates.value.find(t => t.id === splitPreviewTemplateId.value) || null);

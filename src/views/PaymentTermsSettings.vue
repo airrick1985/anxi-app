@@ -131,9 +131,13 @@
                     <v-chip size="small" color="purple-lighten-2" variant="flat">
                       {{ selectedTemplate.propertyType || '住家' }}
                     </v-chip>
-                    <v-chip size="small" :color="selectedTemplate.buyerType === '首購' ? 'success' : 'info'" variant="flat">
-                      {{ selectedTemplate.buyerType || '非首購' }}
-                    </v-chip>
+                    <v-chip
+                      v-for="type in templateBuyerTypes(selectedTemplate)"
+                      :key="type"
+                      size="small"
+                      :color="type === '首購' ? 'success' : 'info'"
+                      variant="flat"
+                    >{{ type }}</v-chip>
                     <v-chip v-if="priceRangeText(selectedTemplate)" size="small" color="primary" variant="flat">
                       {{ priceRangeText(selectedTemplate) }}
                     </v-chip>
@@ -471,15 +475,29 @@
             </div>
           </v-expand-transition>
 
-          <v-select
-            v-model="templateDialog.buyerType"
-            label="買家類型"
-            :items="['首購', '非首購']"
-            variant="outlined"
-            class="mt-4"
-            
-            hide-details="auto" 
-          ></v-select>
+          <div role="group" aria-label="買家類型" class="mt-4">
+            <div class="text-subtitle-2">買家類型（可複選）</div>
+            <div class="d-flex flex-wrap align-center ga-4">
+              <v-checkbox
+                v-for="type in BUYER_TYPES"
+                :key="type"
+                v-model="templateDialog.buyerTypes"
+                :value="type"
+                :label="type"
+                color="green-darken-2"
+                density="compact"
+                class="flex-grow-0"
+                hide-details
+                multiple
+              />
+            </div>
+            <div v-if="!templateDialog.buyerTypes.length" role="alert" class="text-caption text-error">
+              請至少選擇一種買家類型
+            </div>
+            <div v-else class="text-caption text-medium-emphasis">
+              兩項都勾選即為通用範本。沒有符合條件的專屬範本時，系統才會自動套用通用範本。
+            </div>
+          </div>
 
           <v-combobox
             v-model="templateDialog.paymentCategory"
@@ -525,7 +543,7 @@
         <v-card-actions>
           <v-spacer></v-spacer>
           <v-btn color="grey" text @click="templateDialog.show = false">取消</v-btn>
-          <v-btn color="primary" text @click="handleTemplateSave">儲存</v-btn>
+          <v-btn color="primary" text :disabled="!templateDialog.buyerTypes.length" @click="handleTemplateSave">儲存</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -602,57 +620,23 @@
       <v-card class="rounded-lg">
         <v-card-title class="d-flex align-center bg-amber-lighten-5 text-amber-darken-4 py-3">
           <v-icon icon="mdi-alert" class="mr-2"></v-icon>
-          重複範本提醒
+          期款範本適用條件重疊
         </v-card-title>
-        
         <v-card-text class="pt-4">
-          <p class="text-body-1 mb-4">
-            系統檢測到已存在屬性完全相同的範本。
-          </p>
-
-          <v-sheet border rounded class="bg-grey-lighten-5 pa-3 mb-4">
-            <div class="text-caption text-grey-darken-1 mb-2">已存在的範本資訊：</div>
-            <div class="d-flex flex-column gap-2">
-               <div class="d-flex align-center">
-                <v-icon size="small" color="grey" class="mr-2">mdi-file-document-outline</v-icon>
-                <span class="font-weight-bold mr-2">範本名稱：</span>
-                <span>{{ duplicateDialog.existingTemplate?.templateName }}</span>
-              </div>
-              <div class="d-flex align-center">
-                <v-icon size="small" color="grey" class="mr-2">mdi-home-city-outline</v-icon>
-                <span class="font-weight-bold mr-2">物件類型：</span>
-                <v-chip size="small" density="comfortable" class="mr-1">{{ duplicateDialog.existingTemplate?.propertyType }}</v-chip>
-              </div>
-              
-              <div class="d-flex align-center">
-                <v-icon size="small" color="grey" class="mr-2">mdi-currency-usd</v-icon>
-                <span class="font-weight-bold mr-2">總價區間：</span>
-                <span>
-                  {{ duplicateDialog.existingTemplate?.minPrice ? `${duplicateDialog.existingTemplate?.minPrice}萬` : '0' }} ~ 
-                  {{ duplicateDialog.existingTemplate?.maxPrice ? `${duplicateDialog.existingTemplate?.maxPrice}萬` : '無上限' }}
-                </span>
-              </div>
-
-              <div class="d-flex align-center">
-                <v-icon size="small" color="grey" class="mr-2">mdi-account-outline</v-icon>
-                <span class="font-weight-bold mr-2">買家類型：</span>
-                <v-chip size="small" density="comfortable" :color="duplicateDialog.existingTemplate?.buyerType === '首購' ? 'success' : 'info'" variant="flat" class="mr-1">
-                  {{ duplicateDialog.existingTemplate?.buyerType }}
-                </v-chip>
-              </div>
-              <div class="d-flex align-center">
-                <v-icon size="small" color="grey" class="mr-2">mdi-tag-outline</v-icon>
-                <span class="font-weight-bold mr-2">期款類別：</span>
-                <v-chip size="small" density="comfortable" :color="getPaymentCategoryColor(duplicateDialog.existingTemplate?.paymentCategory)" variant="flat">
-                  {{ duplicateDialog.existingTemplate?.paymentCategory }}
-                </v-chip>
-              </div>
-            </div>
-          </v-sheet>
-
-          <p class="text-body-2 text-grey-darken-2">
-            建議您確認是否需要建立重複設定？若您是為了區分不同總價區間，請點擊「確認建立」。
-          </p>
+          <p>以下啟用中的範本與本範本適用於相同的期款類別和物件類型，買家類型及總價區間也有重疊。</p>
+          <v-list density="compact" class="my-2">
+            <v-list-item
+              v-for="t in duplicateDialog.overlaps"
+              :key="t.id"
+              :title="t.templateName"
+              :subtitle="formatTemplateBuyerType(t) + '・' + formatTemplatePriceRange(t)"
+            >
+              <template #append>
+                <v-chip v-if="compareBuyerSpecificity(t, duplicateDialog.pendingData) === 0" size="small" color="warning">同順位</v-chip>
+              </template>
+            </v-list-item>
+          </v-list>
+          <p>系統會優先套用專屬範本，找不到時才用通用範本。若有多個同順位的範本，請確認自動選取的結果。</p>
         </v-card-text>
 
         <v-card-actions class="pb-4 px-4">
@@ -670,7 +654,7 @@
             class="px-4"
             @click="handleDuplicateConfirm"
           >
-            確認建立
+            確認儲存
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -688,7 +672,10 @@ import draggable from 'vuedraggable';
 import PaymentItemEditor from '@/components/PaymentItemEditor.vue';
 import CompanyLoanEditor from '@/components/CompanyLoanEditor.vue';
 import { runNewCalculationEngine } from '@/utils/paymentCalculation';
-import { isPaymentTemplateEnabled } from '@/utils/paymentTemplateMatch';
+import {
+  BUYER_TYPES, templateBuyerTypes, formatTemplateBuyerType, formatTemplatePriceRange,
+  isPaymentTemplateEnabled, paymentTemplatesOverlap, compareBuyerSpecificity,
+} from '@/utils/paymentTemplateMatch';
 import {
   listenToPaymentTermTemplates,
   setPaymentTermTemplate,
@@ -734,7 +721,7 @@ const templateDialog = ref({
   editingTemplateId: null, 
   minPrice: '', 
   maxPrice: '', 
-  buyerType: '非首購', 
+  buyerTypes: ['非首購'],
   paymentCategory: '一般期款',
   // ✅ [新增] 物件類型相關欄位
   propertyType: '住家',
@@ -748,7 +735,7 @@ const templateDialog = ref({
 // ✅ [新增] 重複檢查 Dialog State
 const duplicateDialog = ref({
   show: false,
-  existingTemplate: null, // 查到的重複範本
+  overlaps: [],
   pendingData: null       // 準備要儲存的資料
 });
 
@@ -812,7 +799,7 @@ const priceRangeText = (template) => {
 // 清單列的副標：物件類型・買家類型・總價區間
 const templateMeta = (template) => [
   template.propertyType || '住家',
-  template.buyerType || '非首購',
+  formatTemplateBuyerType(template),
   priceRangeText(template),
 ].filter(Boolean).join('・');
 
@@ -829,7 +816,7 @@ const templateGroups = computed(() => {
   const keyword = (templateSearch.value || '').trim().toLowerCase();
   const list = keyword
     ? templates.value.filter(t =>
-        [t.templateName, t.paymentCategory, t.propertyType, t.buyerType, getLoanName(t.companyLoanTemplateId)]
+        [t.templateName, t.paymentCategory, t.propertyType, formatTemplateBuyerType(t), ...templateBuyerTypes(t), getLoanName(t.companyLoanTemplateId)]
           .some(v => (v || '').toLowerCase().includes(keyword))
       )
     : templates.value;
@@ -851,7 +838,7 @@ const templateGroups = computed(() => {
         const typeB = b.propertyType || '住家';
         return orderRank(PROPERTY_ORDER, typeA) - orderRank(PROPERTY_ORDER, typeB)
           || compareText(typeA, typeB)
-          || ((a.buyerType === '首購') ? 0 : 1) - ((b.buyerType === '首購') ? 0 : 1)
+          || orderRank(BUYER_TYPES, formatTemplateBuyerType(a)) - orderRank(BUYER_TYPES, formatTemplateBuyerType(b))
           || (Number(a.minPrice) || 0) - (Number(b.minPrice) || 0)
           || compareText(a.templateName, b.templateName);
       }),
@@ -1061,7 +1048,7 @@ const openTemplateDialog = (template = null) => {
       editingTemplateId: template.id, 
       minPrice: template.minPrice || '',
       maxPrice: template.maxPrice || '',
-      buyerType: template.buyerType || '非首購',
+      buyerTypes: templateBuyerTypes(template),
       paymentCategory: template.paymentCategory || '一般期款',
       // ✅ [新增] 載入物件類型
       propertyType: dialogType,
@@ -1081,7 +1068,7 @@ const openTemplateDialog = (template = null) => {
       editingTemplateId: null,
       minPrice: '',
       maxPrice: '',
-      buyerType: '非首購',
+      buyerTypes: ['非首購'],
       paymentCategory: '一般期款',
       // ✅ [新增] 初始化物件類型
       propertyType: '住家',
@@ -1121,8 +1108,8 @@ const handleCopyConfirm = async () => {
       templateName: copyDialog.value.templateName.trim(),
       enabled: isPaymentTemplateEnabled(copyDialog.value.sourceTemplate),
       items: JSON.parse(JSON.stringify(copyDialog.value.sourceTemplate.items || [])), // 深拷貝項目數組
-      minPrice: copyDialog.value.sourceTemplate.minPrice,
-      maxPrice: copyDialog.value.sourceTemplate.maxPrice,
+      minPrice: copyDialog.value.sourceTemplate.minPrice ?? null,
+      maxPrice: copyDialog.value.sourceTemplate.maxPrice ?? null,
       buyerType: copyDialog.value.sourceTemplate.buyerType || '非首購',
       paymentCategory: copyDialog.value.sourceTemplate.paymentCategory || '一般期款',
       // ✅ [新增] 複製物件類型
@@ -1146,6 +1133,12 @@ const handleTemplateSave = async () => {
   const name = templateDialog.value.name.trim();
   if (!name) {
     toast.error("範本名稱不可為空");
+    return;
+  }
+
+  const buyerTypes = BUYER_TYPES.filter(type => templateDialog.value.buyerTypes.includes(type));
+  if (!buyerTypes.length) {
+    toast.error('請至少選擇一種買家類型');
     return;
   }
 
@@ -1175,7 +1168,7 @@ const handleTemplateSave = async () => {
     enabled: templateDialog.value.enabled,
     minPrice: minPrice,
     maxPrice: maxPrice,
-    buyerType: templateDialog.value.buyerType,
+    buyerType: buyerTypes.length === 1 ? buyerTypes[0] : buyerTypes,
     paymentCategory: templateDialog.value.paymentCategory,
     propertyType: finalPropertyType,
     // ✅ [新增] 套用期款時的說明（trim 後存；空字串代表不顯示）
@@ -1184,28 +1177,13 @@ const handleTemplateSave = async () => {
     companyLoanTemplateId: templateDialog.value.companyLoanTemplateId || null,
   };
 
-  // ✅ [新增] 重複檢查邏輯
-  const checkPropertyType = finalPropertyType;
-  const checkBuyerType = templateDialog.value.buyerType;
-  const checkPaymentCategory = templateDialog.value.paymentCategory;
-
-  const duplicateTemplate = templates.value.find(t => {
-    if (!templateData.enabled || !isPaymentTemplateEnabled(t)) return false;
-    // 編輯模式排除自己
-    if (templateDialog.value.isEditing && t.id === templateDialog.value.editingTemplateId) {
-      return false;
-    }
-    // 比對三個關鍵欄位
-    return t.propertyType === checkPropertyType &&
-           t.buyerType === checkBuyerType &&
-           t.paymentCategory === checkPaymentCategory;
-  });
-
-  if (duplicateTemplate) {
-    // 發現重複，開啟 Dialog
+  const overlaps = templates.value.filter(t =>
+    t.id !== templateDialog.value.editingTemplateId && paymentTemplatesOverlap(t, templateData)
+  );
+  if (overlaps.length) {
     duplicateDialog.value = {
       show: true,
-      existingTemplate: duplicateTemplate,
+      overlaps,
       pendingData: templateData
     };
   } else {

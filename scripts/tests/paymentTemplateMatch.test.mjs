@@ -5,6 +5,11 @@ import { registerHooks } from 'node:module';
 import { withAvailablePayments } from '../../src/utils/quotePlanUtils.js';
 import {
   buildTemplateOptionList,
+  templateBuyerTypes,
+  formatTemplateBuyerType,
+  matchingPaymentTemplates,
+  paymentTemplatesOverlap,
+  selectCategoryTemplate,
   isPaymentTemplateEnabled,
   isPreferredPaymentOptionEnabled,
   isUnitPreferredPayment,
@@ -29,6 +34,64 @@ const template = (id, paymentCategory, extra = {}) => ({
 });
 const general = template('general', '一般期款');
 const preferred = template('preferred', '優付期款');
+const both = template('both', '一般期款', { buyerType: ['非首購', '首購'], minPrice: null, maxPrice: null });
+const repeat = { ...cond, buyerType: '非首購' };
+
+test('買家單選沿用舊資料，複選顯示通用，首購與非首購精確比對', () => {
+  assert.deepEqual(templateBuyerTypes({}), ['非首購']);
+  assert.deepEqual(templateBuyerTypes(general), ['首購']);
+  assert.deepEqual(templateBuyerTypes(both), ['首購', '非首購']);
+  assert.equal(formatTemplateBuyerType(both), '通用');
+  assert.equal(formatTemplateBuyerType({ buyerType: ['非首購'] }), '非首購');
+  assert.deepEqual(matchingPaymentTemplates([general, both], repeat), [both]);
+  assert.deepEqual(matchingPaymentTemplates([{ buyerType: '非首購' }, { buyerType: [] }, {}], cond), []);
+});
+
+test('自動選擇先檢查條件，再按專屬、通用排序，同順位保持順序，手動仍可選通用', () => {
+  const second = { ...general, id: 'second' };
+  const list = [both, general, second];
+  assert.equal(selectAutoPaymentTemplate(list, false, cond), general);
+  assert.deepEqual(matchingPaymentTemplates(list, cond), [general, second, both]);
+  assert.equal(selectAutoPaymentTemplate(list, false, repeat), both);
+  assert.equal(selectAutoPaymentTemplate(list, false, { ...cond, totalPrice: 3001 }), both);
+  assert.equal(selectAutoPaymentTemplate(list, false, { ...cond, propertyType: '店面' }), null);
+  assert.equal(selectAutoPaymentTemplate(list, true, cond), null);
+  assert.equal(selectAutoPaymentTemplate([{ ...general, enabled: false }, both], false, cond), both);
+  const items = buildTemplateOptionList(list, { ...cond, autoTemplateId: general.id }).filter(t => t.id);
+  assert.deepEqual(items.map(t => t.id), ['general', 'second', 'both']);
+  assert.equal(items[0].isAuto, true);
+  assert.equal(items[2].buyerType, '通用');
+  assert.equal(items[2].disabled, false);
+  assert.equal(resolveSavedContractTemplateId({ paymentTemplateId: 'both' }, list, false), 'both');
+  assert.equal(list[0], both);
+});
+
+test('各類別各自找專屬與通用，優付配套名稱不得覆蓋買家、總價或物件條件', () => {
+  for (const category of ['優付期款', '配套期款', '自訂期款']) {
+    const universal = { ...both, paymentCategory: category, templateName: '優付通用' };
+    const specific = template('repeat', category, { buyerType: '非首購' });
+    const list = [general, universal, specific];
+    assert.equal(selectCategoryTemplate(list, category, repeat, true), specific);
+    assert.equal(selectCategoryTemplate(list, category, cond, true), universal);
+    assert.equal(selectCategoryTemplate(list, category, { ...repeat, totalPrice: 4000 }, true), universal);
+    assert.equal(selectCategoryTemplate([specific], category, cond), null);
+    assert.equal(selectCategoryTemplate(list, category, { ...repeat, propertyType: '店面' }), null);
+  }
+  const pkg = template('pkg', '配套期款');
+  const special = { ...pkg, id: 'special', templateName: '優付配套' };
+  assert.equal(selectCategoryTemplate([pkg, special], '配套期款', cond, true), special);
+});
+
+test('重疊提醒須同類別、同物件、買家和總價都有交集，停用範本不提醒', () => {
+  assert.equal(paymentTemplatesOverlap(general, both), true);
+  assert.equal(paymentTemplatesOverlap(both, { ...general, buyerType: '非首購' }), true);
+  assert.equal(paymentTemplatesOverlap(general, { ...general, buyerType: '非首購' }), false);
+  assert.equal(paymentTemplatesOverlap(general, { ...general, minPrice: 3000 }), true);
+  assert.equal(paymentTemplatesOverlap(general, { ...general, minPrice: 3001, maxPrice: 0 }), false);
+  assert.equal(paymentTemplatesOverlap(both, preferred), false);
+  assert.equal(paymentTemplatesOverlap(both, { ...general, propertyType: '店面' }), false);
+  assert.equal(paymentTemplatesOverlap({ ...both, enabled: false }, general), false);
+});
 
 test('舊範本預設啟用，停用後自動判斷與已存的指定皆不能選回，重新啟用即恢復', () => {
   const first = template('first', '一般期款', { enabled: false });

@@ -195,7 +195,7 @@ options: {
 ### 6.3 `ContractDocDialog.vue`
 
 - **裝修期款範本選擇**（僅配套戶顯示）：獨立於一般期款選擇器的第二區塊。
-  - 自動預選：`paymentCategory === '配套期款'`，並依 `propertyType` / `buyerType` / `minPrice ≤ decorationBase ≤ maxPrice` 篩選（複製 `autoTemplate` 邏輯 `:597-610`，基準改 `decorationBase`）；付款表配套頁同一批範本，數字一致。
+  - 只在已啟用的「配套期款」範本內，比對物件類型、買家類型與配套房屋總價（`mainBase`）。自動選取時專屬優先，通用備援。沒有符合條件的範本時提示手動指定。已存合約優先還原原有期款。
   - 手動覆蓋存 `decorationTemplateId`；微調列存 `decorationManualRows`（結構比對還原，同 `manualRows` 機制 `:1067-1080`）。
   - 期款計算：`runNewCalculationEngine(items, decorationBase, '總價')`（同 `buildRowsFromTemplate` `:666-688`，無房/土拆分）。
 - **一般期款分類選單維持排除「配套期款」**（`:622` 不變）——兩個選擇器各管各的分類。
@@ -237,7 +237,7 @@ options: {
 
 1. 銷控設定確認 `packageContractTypes` 含「毛胚合約」（既有遷移已預設）。
 2. 合約製作範本設定：新增「裝修工程會辦單」「裝修付款明細表」兩頁（排序放在簽約會辦單之後）；`bankSets` 新增「配套款」組（`unit-package`）並建配套款帳戶頁（或併入既有帳戶頁）。
-3. 期款設定：建「配套期款」分類範本（訂金 5、簽約金 35、14 期日期款各 26、點交 22 之類，期別名稱含民國日期），`minPrice/maxPrice` 以配套價格區間設定。
+3. 期款設定：建「配套期款」分類範本（訂金 5、簽約金 35、14 期日期款各 26、點交 22 之類，期別名稱含民國日期），`minPrice/maxPrice` 以配套房屋總價區間設定。
 4. 戶別資料：毛胚戶填妥 `price_package_deal` 與 `packageBank*` 三欄（銷控 Excel 上傳）。
 
 ## 9. 邊界情況

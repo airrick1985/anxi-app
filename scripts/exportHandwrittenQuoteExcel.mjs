@@ -6,7 +6,7 @@ import { getFirestore, collection, getDocs, query, where, doc, getDoc } from 'fi
 import ExcelJS from 'exceljs';
 import fs from 'fs';
 import path from 'path';
-import { isPaymentTemplateEnabled } from '../src/utils/paymentTemplateMatch.js';
+import { isPaymentTemplateEnabled, compareBuyerSpecificity, formatTemplateBuyerType } from '../src/utils/paymentTemplateMatch.js';
 
 const PROJECT_ID = process.argv[2] || 'fuyu1750';
 const OUT_DIR = process.argv[3] || 'docs/local';
@@ -150,9 +150,9 @@ const hintOf = (it) => {
   if (div) return `餘額÷${div[2]}`;
   return fm.length <= 18 ? fm : '';
 };
-// 範本清單順序：一般期款 → 優付期款 → 配套期款；同類依名稱自然排序，讓「基本款」排前面（自動判斷取第一個符合者）
+// 範本清單順序：一般期款 → 優付期款 → 配套期款；同類先排專屬再排通用，同順位依名稱自然排序（MATCH 取第一個符合者）
 const catOrder = (t) => (t.paymentCategory === '配套期款' ? 2 : t.paymentCategory === '優付期款' ? 1 : 0);
-templates.sort((a, b) => catOrder(a) - catOrder(b) || natural(a.templateName, b.templateName));
+templates.sort((a, b) => catOrder(a) - catOrder(b) || compareBuyerSpecificity(a, b) || natural(a.templateName, b.templateName));
 const generalNames = templates.filter((t) => catOrder(t) < 2).map((t) => t.templateName);
 const packageNames = templates.filter((t) => catOrder(t) === 2).map((t) => t.templateName);
 let maxItems = 0;
@@ -164,7 +164,7 @@ templates.forEach((t) => {
     const isChild = !!it.parentId;
     tplRows.push({ row: wsT.rowCount + 1, t, it });
     wsT.addRow([
-      `${t.templateName}|${idx + 1}`, t.templateName, t.paymentCategory ?? '', t.propertyType ?? '', t.buyerType ?? '',
+      `${t.templateName}|${idx + 1}`, t.templateName, t.paymentCategory ?? '', t.propertyType ?? '', formatTemplateBuyerType(t),
       num(t.minPrice), num(t.maxPrice), idx + 1, (isChild ? '　└ ' : '') + it.name, isChild ? '子項' : '主項',
       hintOf(it), it.formula ?? '', it.roundingMethod ?? '', t.applyNote ?? '',
     ]);
@@ -177,11 +177,12 @@ templates.forEach((t, i) => {
   wsT.getCell(row, 16).value = t.templateName;
   wsT.getCell(row, 17).value = t.paymentCategory ?? '';
   wsT.getCell(row, 18).value = t.propertyType || '住家';
-  wsT.getCell(row, 19).value = t.buyerType ?? '';
+  wsT.getCell(row, 19).value = formatTemplateBuyerType(t);
   wsT.getCell(row, 20).value = num(t.minPrice) ?? 0;
   wsT.getCell(row, 21).value = num(t.maxPrice) || 999999;
-  wsT.getCell(row, 22).value = { formula: `IF(AND($Q${row}="一般期款",$R${row}=${Q_PROP},$S${row}='報價單'!$K$4,$T${row}<='報價單'!$K$5,$U${row}>='報價單'!$K$5),1,0)`, result: 0 };
-  wsT.getCell(row, 23).value = { formula: `IF(AND($Q${row}="配套期款",$R${row}=${Q_PROP},$S${row}='報價單'!$K$4),1,0)`, result: 0 };
+  const criteria = `$R${row}=${Q_PROP},OR($S${row}='報價單'!$K$4,$S${row}="通用"),$T${row}<='報價單'!$K$5,$U${row}>='報價單'!$K$5`;
+  wsT.getCell(row, 22).value = { formula: `IF(AND($Q${row}="一般期款",${criteria}),1,0)`, result: 0 };
+  wsT.getCell(row, 23).value = { formula: `IF(AND($Q${row}="配套期款",${criteria}),1,0)`, result: 0 };
 });
 const TPL_LAST = templates.length + 1;
 const GEN_RANGE = `'期款範本'!$P$2:$P$${generalNames.length + 1}`;
@@ -488,7 +489,7 @@ if (generalNames.length) ovG.dataValidation = { type: 'list', allowBlank: true, 
 const ovP = helper(7, '手動指定配套期款範本', null, { fill: YELLOW });
 if (packageNames.length) ovP.dataValidation = { type: 'list', allowBlank: true, showErrorMessage: true, errorTitle: '期款範本', error: '請由下拉清單選擇；清空即恢復自動判斷', formulae: [PKG_RANGE] };
 merge('J8:K10');
-cell('J8', '總價期款範本依「物件類型＋首購＋總價區間」自動選擇（總價未填時以表價估算）；配套期款依「配套＝是＋首購」自動選擇。要用優付或其他版本時，在 K6／K7 手動指定，清空即恢復自動。', { font: { size: 8, color: { argb: 'FF' + GREY } }, align: { vertical: 'top', horizontal: 'left', wrapText: true }, border: false });
+cell('J8', '總價與配套期款會比對物件類型、買家類型及總價區間。專屬範本優先，找不到時才用通用範本。可在 K6／K7 手動指定，清空即恢復自動。', { font: { size: 8, color: { argb: 'FF' + GREY } }, align: { vertical: 'top', horizontal: 'left', wrapText: true }, border: false });
 
 ws.pageSetup = {
   paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1,
@@ -513,7 +514,7 @@ const lines = [
   ['1. 開啟「報價單」工作表，於黃底「戶別」格點選下拉清單選擇戶別 → 物件類型、格局、樓層、面積、詳細面積、表價、配套價自動帶入。', ''],
   ['2. 車位：於黃底「車位編號」格點選下拉清單（最多 3 個），樓層、面積、表價自動帶入；成交價可手寫或直接輸入。', ''],
   ['　 報價日期預設為開檔當天（=TODAY()），要改日期直接在黃底格輸入，例如 2026/9/4 或 9/4；有效期限同樣輸入日期，留空則列印後手寫。', ''],
-  ['3. 首購：黃底格選「是／否」→ 總價期款範本依「物件類型＋首購／非首購＋總價區間」自動切換（銀行貸款成數隨範本改變）。', ''],
+  ['3. 首購：黃底格選「是／否」→ 總價與配套期款依物件類型、買家類型及總價區間自動切換，優先選專屬範本，沒有符合條件的專屬範本時才用通用範本。', ''],
   ['4. 配套：黃底格選「是／否」→ 選「是」才顯示配套價、配套期款與配套金額，且總價改以配套價計；選「否」右半邊淡化不採用。', ''],
   ['5. 期款範本自動判斷用的總價：已填房屋總價時用房屋總價＋車位，未填時以表價估算。要改用優付或其他版本，於報價單右側輔助欄 K6／K7 手動指定，清空即恢復自動。', ''],
   ['6. 在電腦上輸入「房屋總價(萬)」後，房屋單價、總價、配套金額與各期期款金額都會依系統範本公式自動計算（含四捨五入／進位規則，與系統報價一致）；留白則列印後手寫。', ''],

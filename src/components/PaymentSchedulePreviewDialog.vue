@@ -118,7 +118,7 @@
                                             條件外
                                         </v-chip>
                                         <v-btn
-                                            v-if="!isAutoSelected"
+                                            v-if="!isAutoSelected || manualCategory"
                                             size="x-small"
                                             variant="text"
                                             color="primary"
@@ -209,7 +209,7 @@
                                         <v-icon start size="x-small">mdi-hand-back-right-outline</v-icon>
                                         手動指定
                                     </v-chip>
-                                    <!-- ✅ 目前採用的配套範本不符此戶條件（含自動判斷退而求其次的情況）：顯示警示 -->
+                                    <!-- ✅ 目前採用的配套範本不符此戶條件：顯示警示 -->
                                     <v-chip
                                         v-if="activePackageTemplateMismatchReasons.length"
                                         size="small"
@@ -665,6 +665,7 @@ import {
     buildTemplateOptionList,
     preferredPaymentCategory,
     selectAutoPaymentTemplate,
+    selectCategoryTemplate,
     TEMPLATE_MENU_PROPS
 } from '@/utils/paymentTemplateMatch';
 import PaymentTemplateOptionItem from '@/components/PaymentTemplateOptionItem.vue';
@@ -778,7 +779,7 @@ const manualTemplateId = ref(null);
 const autoConditionText = computed(() => {
     const c = props.context || {};
     const buyerType = c.isFirstTimeBuyer ? '首購' : '非首購';
-    const category = preferredPaymentCategory(c.usePreferredPayment);
+    const category = manualCategory.value || preferredPaymentCategory(c.usePreferredPayment);
     return `${category}／${c.propertyType || '住家'}／${buyerType}／基準 ${formatNumber(mainBase.value)} 萬`;
 });
 
@@ -786,6 +787,7 @@ const autoConditionText = computed(() => {
 const autoTemplate = computed(() => {
     const c = props.context;
     if (!c || templates.value.length === 0) return null;
+    if (manualCategory.value) return selectCategoryTemplate(templates.value, manualCategory.value, templateMatchCondition.value);
     return selectAutoPaymentTemplate(templates.value, c.usePreferredPayment, templateMatchCondition.value);
 });
 
@@ -824,9 +826,7 @@ const categoryModel = computed({
     get: () => manualCategory.value || activeTemplate.value?.paymentCategory || null,
     set: (value) => {
         manualCategory.value = value;
-        // ✅ 該類別下「可選」範本只有一個（符合條件；解鎖時為全部）才自動帶入
-        const candidates = templates.value.filter(t => t.paymentCategory === value && isTemplateSelectable(t));
-        manualTemplateId.value = candidates.length === 1 ? candidates[0].id : null;
+        manualTemplateId.value = null;
     }
 });
 
@@ -835,11 +835,10 @@ const templateOptions = computed(() => {
     const category = categoryModel.value;
     if (!category) return [];
     const list = templates.value.filter(t => t.paymentCategory === category);
-    const auto = list.find(t => isTemplateMatched(t, templateMatchCondition.value)) || null;
     return buildTemplateOptionList(list, {
         ...templateMatchCondition.value,
         unlocked: templateUnlocked.value,
-        autoTemplateId: auto?.id || null
+        autoTemplateId: autoTemplate.value?.id || null
     });
 });
 
@@ -860,9 +859,7 @@ const autoPackageTemplate = computed(() => {
     const c = props.context;
     if (!c || packageTemplates.value.length === 0) return null;
     // 範本適用區間以配套總價比對（與報價單 finalTotalPrice 邏輯一致；規則共用 utils/paymentTemplateMatch）
-    const applicable = packageTemplates.value.filter(t => isTemplateMatched(t, templateMatchCondition.value));
-    // 條件不中時退而求其次：只要有配套期款範本就取第一個（配套範本通常僅一套；UI 會標示「條件外」）
-    return applicable.length > 0 ? applicable[0] : packageTemplates.value[0];
+    return selectCategoryTemplate(packageTemplates.value, '配套期款', templateMatchCondition.value);
 });
 
 const activePackageTemplate = computed(() => {
@@ -872,18 +869,17 @@ const activePackageTemplate = computed(() => {
     return autoPackageTemplate.value;
 });
 
-// ✅ 目前採用的配套範本不符此戶條件（含自動判斷退而求其次）→ 顯示「條件外」警示
+// ✅ 目前採用的配套範本不符此戶條件→ 顯示「條件外」警示
 const activePackageTemplateMismatchReasons = computed(() =>
     getTemplateMismatchReasons(activePackageTemplate.value, templateMatchCondition.value).map(r => r.text)
 );
 
 // ✅ 配套期款範本選單：分「符合此戶條件 / 條件外」兩組，條件外未解鎖不可選
 const packageTemplateOptions = computed(() => {
-    const auto = packageTemplates.value.find(t => isTemplateMatched(t, templateMatchCondition.value)) || null;
     return buildTemplateOptionList(packageTemplates.value, {
         ...templateMatchCondition.value,
         unlocked: templateUnlocked.value,
-        autoTemplateId: auto?.id || null
+        autoTemplateId: autoPackageTemplate.value?.id || null
     });
 });
 

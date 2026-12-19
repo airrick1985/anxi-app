@@ -341,7 +341,7 @@
               </v-chip>
               <v-spacer></v-spacer>
               <v-btn
-                v-if="isManualTemplateActive"
+                v-if="isManualTemplateActive || item.manualTemplate?.category"
                 icon="mdi-restore"
                 size="x-small"
                 variant="text"
@@ -360,7 +360,7 @@
                 density="compact"
                 variant="outlined"
                 hide-details
-                :clearable="isManualTemplateActive"
+                :clearable="isManualTemplateActive || !!item.manualTemplate?.category"
                 class="picker-category"
               ></v-select>
               <v-select
@@ -452,7 +452,7 @@
               </v-chip>
               <v-spacer></v-spacer>
               <v-btn
-                v-if="isManualPackageTemplateActive"
+                v-if="isManualPackageTemplateActive || item.manualPackageTemplate?.category"
                 icon="mdi-restore"
                 size="x-small"
                 variant="text"
@@ -471,7 +471,7 @@
                 density="compact"
                 variant="outlined"
                 hide-details
-                :clearable="isManualPackageTemplateActive"
+                :clearable="isManualPackageTemplateActive || !!item.manualPackageTemplate?.category"
                 class="picker-category"
               ></v-select>
               <v-select
@@ -1003,6 +1003,8 @@ import { buildCompanyLoanSchedule } from '@/utils/companyLoanCalculation';
 // ✅ 期款範本條件比對與選單項目（與製作付款表共用）
 import {
   getTemplateMismatchReasons as matchTemplate,
+  selectAutoPaymentTemplate,
+  selectCategoryTemplate,
   buildTemplateOptionList,
   TEMPLATE_MENU_PROPS
 } from '@/utils/paymentTemplateMatch';
@@ -1307,7 +1309,7 @@ const usePreferredPaymentModel = computed({
 
 
 
-// ✅ [修正 TDZ] finalTotalPrice / packagePrice 必須在 selectPaymentTemplate 及
+// ✅ [修正 TDZ] finalTotalPrice / packagePrice 必須在期款比對及
 // watch(generalPaymentCalculation, { immediate:true }) 之前宣告，否則 setup 期間
 // 同步求值會發生 "Cannot access 'finalTotalPrice' before initialization"。
 const packagePrice = computed(() => quoteStore.getPackagePrice(props.item.internalId));
@@ -1347,46 +1349,6 @@ function buildTemplateOptions(templates, autoTemplateId) {
     });
 }
 
-/**
- * 根據條件選擇適用的期款範本
- * @param {string} paymentCategory - 期款類別 ("一般期款" 或 "配套期款")
- * @returns {Object|null} 適用的範本
- */
-function selectPaymentTemplate(paymentCategory) {
-    if (!props.paymentTemplates || props.paymentTemplates.length === 0) {
-        return null;
-    }
-    
-    // ✅ [新增] 取得優付類別名稱 (假設後台設定為 '優付期款')
-    // 如果使用者勾選了「優付」，且正在尋找「一般期款」的替代品
-    // (注意：這裡的邏輯取決於您的業務需求。通常「優付」是一種特殊的「一般期款」或「配套期款」)
-    // 假設：若勾選優付，優先尋找類別為「優付期款」的範本
-    
-    let targetCategory = paymentCategory;
-    if (usePreferredPaymentModel.value && paymentCategory === '一般期款') {
-        // 如果勾選優付，嘗試覆蓋一般期款為優付期款
-        // 您需要在 PaymentTermsSettings.vue 確保有 '優付期款' 這個類別
-        targetCategory = '優付期款';
-    }
-
-    // 找出符合條件的範本（條件判斷與手動選單禁選規則共用 getTemplateMismatchReasons）
-    const applicableTemplates = props.paymentTemplates.filter(template =>
-        template.paymentCategory === targetCategory && // 使用目標類別
-        getTemplateMismatchReasons(template).length === 0
-    );
-    
-    // 如果是優付模式但找不到優付範本，是否要降級回一般範本？
-    // 這裡採用的策略是：若找不到，則回傳空 (提示無範本)，因為優付條件通常比較特殊
-    
-    if (applicableTemplates.length === 0) {
-        // Fallback: 如果是優付模式找不到，嘗試找回原本的一般期款？
-        // 依需求決定。目前先不 fallback，讓用戶知道缺範本。
-        return null;
-    }
-    
-    return applicableTemplates[0];
-}
-
 // ★★★ 新增：手動指定總價期款範本（兩層連動選擇器） ★★★
 
 // ✅ [新增] 是否有新版期款範本（決定是否顯示整合式期款卡片）
@@ -1420,15 +1382,8 @@ const manualCategoryModel = computed({
         return effectiveGeneralTemplate.value?.paymentCategory || null;
     },
     set: (value) => {
-        // 切換類別時一併清空已選範本，避免殘留不屬於該類別的 templateId；
-        // ✅ [新增] 若該類別下「可選」範本只有一個（符合條件；解鎖時為全部），直接預設選定
-        const candidates = value
-            ? (props.paymentTemplates || []).filter(t => t.paymentCategory === value && isTemplateSelectable(t))
-            : [];
-        quoteStore.updateItemManualTemplate(props.item.internalId, {
-            category: value,
-            templateId: candidates.length === 1 ? candidates[0].id : null
-        });
+        // 只指定類別時繼續跟著買家、總價變動比對，手動選定範本後才固定 ID。
+        quoteStore.updateItemManualTemplate(props.item.internalId, { category: value, templateId: null });
     }
 });
 
@@ -1438,7 +1393,7 @@ const manualTemplateOptions = computed(() => {
     if (!category) return [];
     const templates = (props.paymentTemplates || []).filter(t => t.paymentCategory === category);
     // 「自動」標記：自動判斷在此類別會採用的範本（優付模式下一般期款會轉為優付期款，故以類別本身重新判斷）
-    const autoTemplate = templates.find(t => getTemplateMismatchReasons(t).length === 0) || null;
+    const autoTemplate = selectCategoryTemplate(templates, category, templateMatchCondition.value);
     return buildTemplateOptions(templates, autoTemplate?.id || null);
 });
 
@@ -1491,15 +1446,8 @@ const manualPackageCategoryModel = computed({
         return effectivePackageTemplate.value ? '配套期款' : null;
     },
     set: (value) => {
-        // 切換類別時一併清空已選範本，避免殘留不屬於該類別的 templateId；
-        // ✅ [新增] 若該類別下「可選」範本只有一個（符合條件；解鎖時為全部），直接預設選定
-        const candidates = value
-            ? (props.paymentTemplates || []).filter(t => t.paymentCategory === value && isTemplateSelectable(t))
-            : [];
-        quoteStore.updateItemManualPackageTemplate(props.item.internalId, {
-            category: value,
-            templateId: candidates.length === 1 ? candidates[0].id : null
-        });
+        // 只指定類別時繼續跟著買家、總價變動比對，手動選定範本後才固定 ID。
+        quoteStore.updateItemManualPackageTemplate(props.item.internalId, { category: value, templateId: null });
     }
 });
 
@@ -1507,8 +1455,7 @@ const manualPackageCategoryModel = computed({
 const manualPackageTemplateOptions = computed(() => {
     if (!manualPackageCategoryModel.value) return [];
     const templates = (props.paymentTemplates || []).filter(t => t.paymentCategory === '配套期款');
-    const autoTemplate = templates.find(t => getTemplateMismatchReasons(t).length === 0) || null;
-    return buildTemplateOptions(templates, autoTemplate?.id || null);
+    return buildTemplateOptions(templates, autoPackageTemplate.value?.id || null);
 });
 
 // 第二層 v-model：手動值優先；自動模式下同步顯示系統實際採用的範本
@@ -1537,23 +1484,6 @@ function resetManualPackageTemplate() {
     quoteStore.updateItemManualPackageTemplate(props.item.internalId, { category: null, templateId: null });
 }
 
-// 實際採用的配套期款範本：手動優先，否則走自動判斷（僅接受配套期款類別）
-const effectivePackageTemplate = computed(() => {
-    const manualId = props.item.manualPackageTemplate?.templateId;
-    if (manualId) {
-        const found = (props.paymentTemplates || []).find(t => t.id === manualId && t.paymentCategory === '配套期款');
-        if (found) return found; // 手動指定且存在 → 直接採用
-        // 找不到（範本已被刪除）→ fallback 回自動判斷
-    }
-    // ✅ [新增] 優付模式：總價期款採用優付時，配套期款預設選名稱含「優付」的範本
-    if (isGeneralUsingPreferred.value) {
-        const preferred = selectPreferredPackageTemplate();
-        if (preferred) return preferred;
-        // 找不到含「優付」的配套範本 → fallback 回一般自動判斷
-    }
-    return selectPaymentTemplate('配套期款');
-});
-
 // 實際採用的總價期款範本：手動優先（且優先於「優付」自動切換），否則走自動判斷
 const effectiveGeneralTemplate = computed(() => {
     const manualId = props.item.manualTemplate?.templateId;
@@ -1562,7 +1492,11 @@ const effectiveGeneralTemplate = computed(() => {
         if (found) return found; // 手動指定且存在 → 直接採用
         // 找不到（範本已被刪除）→ fallback 回自動判斷
     }
-    return selectPaymentTemplate('一般期款');
+    const category = props.item.manualTemplate?.category;
+    if (category && manualCategoryOptions.value.some(option => option.value === category)) {
+        return selectCategoryTemplate(props.paymentTemplates, category, templateMatchCondition.value);
+    }
+    return selectAutoPaymentTemplate(props.paymentTemplates, usePreferredPaymentModel.value, templateMatchCondition.value);
 });
 
 // ✅ [新增] 總價期款是否實際採用「優付期款」：
@@ -1573,21 +1507,16 @@ const isGeneralUsingPreferred = computed(() => {
     return cat === '優付期款' || (!cat && usePreferredPaymentModel.value);
 });
 
-// ✅ [新增] 優付模式下的預設配套範本：
-// 1. 先篩出名稱含「優付」的配套期款範本
-// 2. 多筆時優先取名稱含「首購」且不含「非首購」者（「非首購」字面包含「首購」，需先排除）
-function selectPreferredPackageTemplate() {
-    const candidates = (props.paymentTemplates || []).filter(t =>
-        t.paymentCategory === '配套期款' && (t.templateName || '').includes('優付')
-    );
-    if (candidates.length === 0) return null;
-    if (candidates.length === 1) return candidates[0];
-    const firstBuyerCandidates = candidates.filter(t => {
-        const name = t.templateName || '';
-        return name.includes('首購') && !name.includes('非首購');
-    });
-    return firstBuyerCandidates[0] || candidates[0];
-}
+// 配套同樣先比對條件及買家順位，優付名稱只用於同順位的選擇。
+const autoPackageTemplate = computed(() => selectCategoryTemplate(
+    props.paymentTemplates, '配套期款', templateMatchCondition.value, isGeneralUsingPreferred.value
+));
+
+const effectivePackageTemplate = computed(() => {
+    const manualId = props.item.manualPackageTemplate?.templateId;
+    const manual = manualId && props.paymentTemplates.find(t => t.id === manualId && t.paymentCategory === '配套期款');
+    return manual || autoPackageTemplate.value;
+});
 
 // ★★★ 新增：一般期款計算結果 ★★★
 const generalPaymentCalculation = computed(() => {

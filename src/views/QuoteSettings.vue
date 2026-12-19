@@ -438,10 +438,10 @@
                     <div class="font-weight-medium text-h6">{{ template.templateName }}</div>
                     <div class="text-caption text-grey-darken-1 mt-1">
                       <v-chip size="small" color="blue" variant="outlined" class="mr-2">
-                        {{ template.minPrice.toLocaleString() }}~{{ template.maxPrice.toLocaleString() }}萬
+                        {{ formatTemplatePriceRange(template) }}
                       </v-chip>
                       <v-chip size="small" color="green" variant="outlined" class="mr-2">
-                        {{ template.buyerType }}
+                        {{ formatTemplateBuyerType(template) }}
                       </v-chip>
                       <v-chip size="small" color="orange" variant="outlined">
                         {{ template.paymentCategory }}
@@ -507,6 +507,7 @@ import { ref, onMounted, onUnmounted, computed, watch, nextTick, defineAsyncComp
 import { useToast, POSITION } from 'vue-toastification';
 import { useRoute, useRouter } from 'vue-router';
 import { useDisplay } from 'vuetify';
+import { formatTemplateBuyerType, formatTemplatePriceRange } from '@/utils/paymentTemplateMatch';
 import { useQuoteStore } from '@/store/quoteStore';
 import { useUserStore } from '@/store/user';
 import { useUiStore } from '@/store/uiStore';

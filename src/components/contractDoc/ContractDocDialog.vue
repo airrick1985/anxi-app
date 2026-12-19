@@ -160,7 +160,7 @@
                     <v-chip v-else size="small" color="orange" variant="tonal">
                       <v-icon start size="x-small">mdi-hand-back-right-outline</v-icon>手動指定
                     </v-chip>
-                    <v-btn v-if="!isAutoSelected && !manualMode && (!retainedSource || autoTemplate)" size="x-small" variant="text" color="primary" class="ml-2"
+                    <v-btn v-if="(!isAutoSelected || manualCategory) && !manualMode && (!retainedSource || autoTemplate)" size="x-small" variant="text" color="primary" class="ml-2"
                       @click="resetToAuto">還原自動判斷</v-btn>
                   </div>
                   <v-alert v-if="!activeTemplate && !retainedSource" type="info" variant="tonal" density="compact" class="mt-3">
@@ -938,6 +938,9 @@ import {
   preferredPaymentCategory,
   resolveSavedContractTemplateId,
   selectAutoPaymentTemplate,
+  selectCategoryTemplate,
+  formatTemplateBuyerType,
+  compareBuyerSpecificity,
 } from '@/utils/paymentTemplateMatch';
 import { getUnitDealParkings } from '@/utils/salesStatusGroups';
 import { normalizeReferralFees, normalizeGifts } from '@/utils/unitFeeGifts';
@@ -1174,7 +1177,7 @@ async function loadTemplates() {
 const autoConditionText = computed(() => {
   const c = unitCtx.value;
   const buyerType = c.isFirstTimeBuyer ? '首購' : '非首購';
-  const category = c.usePreferredPayment ? '優付期款' : '一般期款';
+  const category = manualCategory.value || preferredPaymentCategory(c.usePreferredPayment);
   return `${category}／${c.propertyType || '住家'}／${buyerType}／基準 ${formatNumber(mainBase.value)} 萬`;
 });
 
@@ -1190,6 +1193,7 @@ function templateCondition(totalPrice) {
 const autoTemplate = computed(() => {
   const c = unitCtx.value;
   const cond = templateCondition(mainBase.value);
+  if (manualCategory.value) return selectCategoryTemplate(templates.value, manualCategory.value, cond);
   const saved = templates.value.find(t => t.id === savedAutoTemplateId.value);
   if (saved && saved.paymentCategory === preferredPaymentCategory(c.usePreferredPayment) && isTemplateMatched(saved, cond)) return saved;
   return selectAutoPaymentTemplate(templates.value, c.usePreferredPayment, cond);
@@ -1216,9 +1220,8 @@ const categoryModel = computed({
   get: () => manualCategory.value || activeTemplate.value?.paymentCategory || null,
   set: (value) => {
     manualCategory.value = value;
-    const candidates = templates.value.filter(t => t.paymentCategory === value);
-    manualTemplateId.value = candidates.length === 1 ? candidates[0].id : null;
-    if (manualTemplateId.value) retainedSource.value = null;
+    manualTemplateId.value = null;
+    if (autoTemplate.value) retainedSource.value = null;
   },
 });
 
@@ -1226,7 +1229,7 @@ function templateSubtitle(t) {
   const range = (t.minPrice || t.maxPrice)
     ? `${t.minPrice ? `${t.minPrice}萬` : '0'}~${t.maxPrice ? `${t.maxPrice}萬` : '無上限'}`
     : '不限總價';
-  return `${t.propertyType || '住家'}｜${t.buyerType || '非首購'}｜${range}`;
+  return `${t.propertyType || '住家'}｜${formatTemplateBuyerType(t)}｜${range}`;
 }
 
 const templateOptions = computed(() => {
@@ -1234,6 +1237,7 @@ const templateOptions = computed(() => {
   if (!category) return [];
   return templates.value
     .filter(t => t.paymentCategory === category)
+    .sort(compareBuyerSpecificity)
     .map(t => ({ id: t.id, templateName: t.templateName, subtitle: templateSubtitle(t) }));
 });
 
@@ -1246,6 +1250,7 @@ const templateIdModel = computed({
 });
 
 function resetToAuto() {
+  savedAutoTemplateId.value = null;
   retainedSource.value = null;
   manualCategory.value = null;
   manualTemplateId.value = null;
@@ -1312,10 +1317,10 @@ const decoAutoTemplate = computed(() => {
   if (!list.length) return null;
   // 範本適用區間以「配套總價」比對（同付款表配套頁邏輯 PaymentSchedulePreviewDialog:777）
   const cond = templateCondition(mainBase.value);
-  // 條件不中時退而求其次：只要有配套期款範本就取第一個（配套範本通常僅一套）；存檔時用的若是這個退路，也不換掉
+  // 保留舊存檔曾採用的第一筆配套範本。新合約只自動套用符合條件的範本。
   const saved = list.find(t => t.id === decoSavedAutoTemplateId.value);
   if (saved && (isTemplateMatched(saved, cond) || saved === list[0])) return saved;
-  return list.find(t => isTemplateMatched(t, cond)) || list[0];
+  return selectCategoryTemplate(list, '配套期款', cond);
 });
 
 const decoActiveTemplate = computed(() => {
@@ -1328,7 +1333,7 @@ const decoIsAutoSelected = computed(() => !decoManualTemplateId.value && !decoRe
 const decoRowsSourceId = computed(() => decoRetainedSource.value?.id || decoActiveTemplate.value?.id || null);
 
 const decoTemplateOptions = computed(() =>
-  decoTemplates.value.map(t => ({ id: t.id, templateName: t.templateName, subtitle: templateSubtitle(t) })));
+  [...decoTemplates.value].sort(compareBuyerSpecificity).map(t => ({ id: t.id, templateName: t.templateName, subtitle: templateSubtitle(t) })));
 
 const decoTemplateIdModel = computed({
   get: () => decoManualTemplateId.value || decoActiveTemplate.value?.id || null,
@@ -1341,10 +1346,11 @@ const decoTemplateIdModel = computed({
 const decoAutoConditionText = computed(() => {
   const c = unitCtx.value;
   const buyerType = c.isFirstTimeBuyer ? '首購' : '非首購';
-  return `配套期款／${c.propertyType || '住家'}／${buyerType}／基準 ${formatNumber(decorationBase.value)} 萬`;
+  return `配套期款／${c.propertyType || '住家'}／${buyerType}／基準 ${formatNumber(mainBase.value)} 萬`;
 });
 
 function decoResetToAuto() {
+  decoSavedAutoTemplateId.value = null;
   decoRetainedSource.value = null;
   decoManualTemplateId.value = null;
 }

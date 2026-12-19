@@ -4,7 +4,7 @@
  * 比對規則對齊 api.selectApplicableTemplates：
  *  - 物件類型須相同（範本/戶別缺欄位皆視為「住家」）
  *  - minPrice 空/0 視為無下限、maxPrice 空/0 視為無上限
- *  - buyerType（首購/非首購）須相同（範本缺欄位視為「非首購」）
+ *  - buyerType 單選沿用原字串，複選存陣列。缺欄位沿用「非首購」。
  */
 
 import { getProjectQuoteDefaults } from './quoteFieldVisibility.js';
@@ -12,6 +12,30 @@ import { getProjectQuoteDefaults } from './quoteFieldVisibility.js';
 /** 既有範本沒有 enabled 欄位，只有明確停用才從選單及自動判斷排除。 */
 export function isPaymentTemplateEnabled(template) {
     return !!template && template.enabled !== false;
+}
+
+export const BUYER_TYPES = Object.freeze(['首購', '非首購']);
+
+/** 回傳獨立的勾選清單，避免編輯時改到原範本。 */
+export function templateBuyerTypes(template) {
+    const raw = template?.buyerType || '非首購';
+    const values = Array.isArray(raw) ? raw : [raw];
+    return BUYER_TYPES.filter(type => values.includes(type));
+}
+
+export function formatTemplateBuyerType(template) {
+    const types = templateBuyerTypes(template);
+    return types.length === BUYER_TYPES.length ? '通用' : types[0] || '未設定';
+}
+
+/** 同物件、同類別，且至少一種買家與總價區間有交集。上下限均含端點。 */
+export function paymentTemplatesOverlap(a, b) {
+    if (!isPaymentTemplateEnabled(a) || !isPaymentTemplateEnabled(b)) return false;
+    if ((a.propertyType || '住家') !== (b.propertyType || '住家') || a.paymentCategory !== b.paymentCategory) return false;
+    const types = templateBuyerTypes(b);
+    return templateBuyerTypes(a).some(type => types.includes(type))
+        && (Number(a.minPrice) || 0) <= (Number(b.maxPrice) || Infinity)
+        && (Number(b.minPrice) || 0) <= (Number(a.maxPrice) || Infinity);
 }
 
 /**
@@ -42,9 +66,9 @@ export function getTemplateMismatchReasons(template, cond) {
         reasons.push({ key: 'price', text: `總價不符（此戶：${totalPrice.toLocaleString()}萬）` });
     }
     const buyerType = cond.buyerType || '非首購';
-    const templateBuyerType = template.buyerType || '非首購';
-    if (templateBuyerType !== buyerType) {
-        reasons.push({ key: 'buyerType', text: `限${templateBuyerType}（此戶：${buyerType}）` });
+    const types = templateBuyerTypes(template);
+    if (!types.includes(buyerType)) {
+        reasons.push({ key: 'buyerType', text: `${types.length ? '限' + types.join('、') : '未設定買家類型'}（此戶：${buyerType}）` });
     }
     return reasons;
 }
@@ -52,6 +76,25 @@ export function getTemplateMismatchReasons(template, cond) {
 /** 範本是否符合條件 */
 export function isTemplateMatched(template, cond) {
     return isPaymentTemplateEnabled(template) && getTemplateMismatchReasons(template, cond).length === 0;
+}
+
+/** 專屬範本排在通用範本前面，同順位沿用原順序。 */
+export function compareBuyerSpecificity(a, b) {
+    return templateBuyerTypes(a).length - templateBuyerTypes(b).length;
+}
+
+export function matchingPaymentTemplates(templates, cond) {
+    return (templates || []).filter(t => isTemplateMatched(t, cond)).sort(compareBuyerSpecificity);
+}
+
+/** 報價單的優付配套只在相同買家順位內優先採用名稱含「優付」的範本。 */
+export function selectCategoryTemplate(templates, category, cond, preferPackage = false) {
+    const matches = matchingPaymentTemplates((templates || []).filter(t => t.paymentCategory === category), cond);
+    const first = matches[0];
+    if (first && category === '配套期款' && preferPackage) {
+        return matches.find(t => compareBuyerSpecificity(t, first) === 0 && t.templateName?.includes('優付')) || first;
+    }
+    return first || null;
 }
 
 /**
@@ -106,7 +149,7 @@ export function resolveSavedContractTemplateId(saved, templates, usePreferredPay
 
 /**
  * 自動判斷總價期款範本（付款表第 1 頁、合約製作共用）：
- * 依是否優付決定類別，取該類別第一個符合條件的範本。
+ * 依是否優付決定類別，該類別沒有適用的專屬範本時才使用通用範本。
  * 找不到回傳 null，不退回其他類別，由呼叫端提示並讓使用者手動選。
  * @param {Object[]} templates
  * @param {boolean} usePreferredPayment
@@ -114,8 +157,7 @@ export function resolveSavedContractTemplateId(saved, templates, usePreferredPay
  * @returns {Object|null}
  */
 export function selectAutoPaymentTemplate(templates, usePreferredPayment, cond) {
-    const category = preferredPaymentCategory(usePreferredPayment);
-    return (templates || []).find(t => t.paymentCategory === category && isTemplateMatched(t, cond)) || null;
+    return selectCategoryTemplate(templates, preferredPaymentCategory(usePreferredPayment), cond);
 }
 
 /** 原因清單 → 顯示文字 */
@@ -153,7 +195,7 @@ export function buildTemplateOptionList(templates, opts) {
             id: t.id,
             templateName: t.templateName,
             propertyType: t.propertyType || '住家',
-            buyerType: t.buyerType || '非首購',
+            buyerType: formatTemplateBuyerType(t),
             priceRange: formatTemplatePriceRange(t),
             itemCount: Array.isArray(t.items) ? t.items.length : 0,
             reasons,
@@ -167,8 +209,7 @@ export function buildTemplateOptionList(templates, opts) {
 
     const eligible = [];
     const mismatched = [];
-    (templates || []).forEach(t => {
-        if (!isPaymentTemplateEnabled(t)) return;
+    (templates || []).filter(isPaymentTemplateEnabled).sort(compareBuyerSpecificity).forEach(t => {
         const option = toOption(t);
         (option.reasons.length === 0 ? eligible : mismatched).push(option);
     });
