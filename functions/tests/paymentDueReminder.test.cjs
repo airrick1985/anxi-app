@@ -18,6 +18,7 @@ const {
   paymentDueReminder, LEASE_MS, RUN_INTERRUPTED_MESSAGE, isValidDocumentId, fetchByDocumentIds, loadRecipientContext,
   loadHouseholds, createDigestSender,
   taipeiHour, isWithinSendWindow, runLogId, isHouseholdEligible, collectReminderItems,
+  collectPlannedItems, dealTotalWan, formatContractDate,
   resolveRecipients, planDeliveries, itemsForRecipient, summarizeRecipientReach,
   runProjectReminder, runScheduledReminders, handleListDue, handleBatchAddPlans,
   handlePreviewRecipients, handleSendTest, handleListLogs, handleRunNow, getProjectAccess,
@@ -1794,4 +1795,119 @@ test('預計日留空：不發提醒，到期清單列在最後並標示未定�
   const result = await handleListDue({ db: createFakeDb(), projectId: PROJECT, access: manageAccess, now: NOW, deps: makeDeps({ households }) });
   assert.deepEqual(result.items.map(i => [i.recordId, i.expectedDate]), [['d', '2026-12-20'], ['u', '']]);
   assert.deepEqual([result.items[1].state, result.items[1].label, result.items[1].daysLeft], ['undated', '未定日期', null]);
+});
+
+// ── 通知內容：成交總價、簽約日期、已繳金額、銷售 ──
+const flexTexts = (node, out = []) => {
+  if (Array.isArray(node)) node.forEach(child => flexTexts(child, out));
+  else if (node && typeof node === 'object') {
+    if (node.type === 'text') out.push(node.text);
+    Object.values(node).forEach(child => flexTexts(child, out));
+  }
+  return out;
+};
+
+test('成交總價：房屋成交價加上 salesParkings 的成交車位，不讀戶別上的車位快照', () => {
+  const household = { unitId: 'D-10', salesStatus_backend: '簽約', price_transaction_house: 3498, price_transaction_total: 9999, 持有車位: [{ price_transaction: 111 }] };
+  const parkings = [
+    { buyerUnitId: 'D-10', status_backend: '簽約', price_transaction: 270 },
+    { buyerUnitId: 'D-10', status_backend: '保留', price_transaction: 500 }, // 準備購買，不計入
+    { buyerUnitId: 'D-11', status_backend: '簽約', price_transaction: 300 },
+  ];
+  assert.equal(dealTotalWan(household, parkings), 3768);
+  assert.equal(dealTotalWan(household, []), 3498);
+  assert.equal(dealTotalWan({ unitId: 'X', price_transaction_total: 1200 }, parkings), 1200);
+  assert.equal(dealTotalWan({ unitId: 'X' }, []), 0);
+  assert.equal(dealTotalWan({ unitId: 'X', price_transaction_house: 1000.1 }, [{ buyerUnitId: 'X', status_backend: '簽約', price_transaction: 200.2 }]), 1200.3);
+});
+
+test('簽約日期：Timestamp 以台北日期呈現，字串補零，無法判讀為空', () => {
+  // 2026-09-12T16:00:00Z ＝ 台北 2026-09-13 00:00
+  assert.equal(formatContractDate({ seconds: 1789228800, nanoseconds: 0 }), '2026/09/13');
+  assert.equal(formatContractDate({ toDate: () => new Date('2026-09-12T16:00:00Z') }), '2026/09/13');
+  assert.equal(formatContractDate(new Date('2026-09-12T15:59:00Z')), '2026/09/12');
+  assert.equal(formatContractDate('2026-9-3'), '2026/09/03');
+  assert.equal(formatContractDate('2026/09/13'), '2026/09/13');
+  for (const value of ['', null, undefined, 'abc', {}, new Date('x')]) assert.equal(formatContractDate(value), '');
+});
+
+test('到期項目帶出戶別的成交總價、簽約日期、已繳金額；預計金額不算已繳', () => {
+  const household = unit('D-10', [
+    { id: 'a', date: '2026-09-13', amount: 100000 },
+    { id: 'b', date: '2026-10-12', amount: 2400000 },
+    plan('c', TODAY, { expectedAmount: 670000 }),
+    plan('d', '2026-12-30'),
+  ], { dealTotalWan: 3768, payment_contract_date: { seconds: 1789228800 } });
+  const items = collectPlannedItems([household], TODAY);
+  assert.equal(items.length, 2);
+  for (const item of items) {
+    assert.equal(item.dealTotalWan, 3768);
+    assert.equal(item.contractDate, '2026/09/13');
+    assert.equal(item.paidYuan, 2500000);
+    assert.deepEqual(item.salesperson, ['銷售甲']);
+  }
+  // 沒有經過 loadHouseholds 的資料（沒有 dealTotalWan）退回房屋成交價
+  const [bare] = collectPlannedItems([unit('E-1', [plan('a', TODAY)], { price_transaction_house: 800 })], TODAY);
+  assert.equal(bare.dealTotalWan, 800);
+  assert.equal(bare.contractDate, '');
+  assert.equal(bare.paidYuan, 0);
+});
+
+test('loadHouseholds：每戶附上含成交車位的成交總價', async () => {
+  const db = createFakeDb({
+    'salesHouseholds/p1_A1': { projectId: 'p1', unitId: 'A1', salesStatus_backend: '簽約', price_transaction_house: 1000 },
+    'salesHouseholds/p1_B2': { projectId: 'p1', salesStatus_backend: '簽約', price_transaction_house: 900 },
+    'salesParkings/p1_P1': { projectId: 'p1', buyerUnitId: 'A1', status_backend: '簽約', price_transaction: 150 },
+    'salesParkings/p1_P2': { projectId: 'p1', buyerUnitId: 'B2', status_backend: '簽約', price_transaction: 120 },
+    'salesParkings/p2_P1': { projectId: 'p2', buyerUnitId: 'A1', status_backend: '簽約', price_transaction: 999 },
+  });
+  const households = await loadHouseholds(db, 'p1');
+  const total = Object.fromEntries(households.map(h => [h.unitId, h.dealTotalWan]));
+  assert.deepEqual(total, { A1: 1150, B2: 1020 });
+});
+
+test('Flex：每筆顯示應繳金額、成交總價、簽約日期、已繳金額與比例、銷售', () => {
+  const item = sampleItem(1, {
+    expectedAmount: 670000, dealTotalWan: 3768, contractDate: '2026/09/13', paidYuan: 3100000, salesperson: ['王智慧', '李小美'],
+  });
+  const flex = buildLineFlex({ projectId: PROJECT, projectName: '富宇首馥', items: [item] });
+  const texts = flexTexts(flex.contents);
+  for (const text of ['應繳', '670,000 元', '成交總價', '3,768 萬', '簽約日期', '2026/09/13', '已繳金額', '310 萬（8.2%）', '銷售', '王智慧、李小美', '買方']) {
+    assert.ok(texts.includes(text), `缺少「${text}」`);
+  }
+  // 應繳金額是每筆裡最大的字
+  const amount = flex.contents.body.contents[2].contents[1].contents[1];
+  assert.equal(amount.contents[0].text, '670,000');
+  assert.equal(amount.contents[0].size, 'xxl');
+  assert.ok(JSON.stringify(flex.contents).includes('tel:0912345678'));
+});
+
+test('Flex：缺成交總價、簽約日期、銷售時顯示「—」，已繳金額不顯示比例', () => {
+  const flex = buildLineFlex({ projectId: PROJECT, projectName: 'x', items: [sampleItem(1, { expectedAmount: null, paidYuan: 123456 })] });
+  const texts = flexTexts(flex.contents);
+  assert.equal(texts.filter(text => text === '—').length, 3);
+  assert.ok(texts.includes('12.35 萬'));
+  assert.ok(texts.includes('金額未填'));
+  assert.ok(texts.every(text => typeof text === 'string' && text.trim().length > 0));
+});
+
+test('Flex：10 筆且銷售、買方、期別都極長時仍在 30KB 上限內', () => {
+  const items = Array.from({ length: 10 }, (_, i) => sampleItem(i, {
+    unitId: '戶'.repeat(100), note: '期'.repeat(200), period: '別'.repeat(200), buyerName: '買'.repeat(200), buyerPhone: '0'.repeat(200),
+    salesperson: Array.from({ length: 20 }, () => '銷售人員姓名'), dealTotalWan: 123456789.12, contractDate: '2026/09/13', paidYuan: 987654321098,
+    expectedAmount: 999999999999, state: 'overdue', label: '逾期 365 天', mine: true,
+  }));
+  const flex = buildLineFlex({ projectId: PROJECT, projectName: '建案'.repeat(20), items });
+  assert.ok(Buffer.byteLength(JSON.stringify(flex.contents), 'utf8') < 30000);
+});
+
+test('測試通知的範例資料含新欄位', async () => {
+  const deps = makeDeps({ households: [] });
+  const db = createFakeDb({});
+  await handleSendTest({ db, projectId: PROJECT, projectName: '森之樹', access: { ...contact('mgr1'), canManage: true }, channels: ['line'], now: NOW, deps });
+  const [item] = deps.sent[0].items;
+  assert.equal(item.dealTotalWan, 1680);
+  assert.equal(item.contractDate, '2026/01/15');
+  assert.equal(item.paidYuan, 1680000);
+  assert.deepEqual(item.salesperson, ['範例銷售']);
 });

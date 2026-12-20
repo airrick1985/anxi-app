@@ -22,7 +22,7 @@ const {
   normalizePaymentReminderSettings,
   shouldRemind,
 } = require('./utils/paymentRecordStatus');
-const { classifySalesStatus } = require('./utils/salesStatusGroups');
+const { classifySalesStatus, getUnitDealParkings } = require('./utils/salesStatusGroups');
 const { normalizeSalespersons } = require('./utils/salesperson');
 const { SHEET_SYNC_SKIP_FIELD, newSheetSyncBatchId } = require('./utils/sheetSyncSkip');
 const { shouldBlockOutbound } = require('./utils/trialGuard');
@@ -73,13 +73,43 @@ function sortDueItems(items) {
   ));
 }
 
+// 成交總價（萬）＝房屋成交價＋成交車位。車位以 salesParkings 為準：戶別上的「持有車位」與
+// price_transaction_total 都是儲存當下的快照，可能過時；兩者皆無值時才退回儲存的總價
+function dealTotalWan(household, parkings) {
+  const house = Number(household?.price_transaction_house) || 0;
+  const parking = getUnitDealParkings(household?.unitId, parkings, household?.salesStatus_backend)
+    .reduce((sum, spot) => sum + (Number(spot.price_transaction) || 0), 0);
+  const total = house > 0 || parking > 0 ? house + parking : (Number(household?.price_transaction_total) || 0);
+  return Math.round(total * 100) / 100;
+}
+
+// 簽約日期可能是 Timestamp、Date 或字串，一律轉成台北日期 YYYY/MM/DD；無法判讀回傳空字串
+function formatContractDate(value) {
+  if (!value) return '';
+  if (typeof value === 'string') {
+    const match = value.trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    return match ? `${match[1]}/${match[2].padStart(2, '0')}/${match[3].padStart(2, '0')}` : '';
+  }
+  const seconds = value.seconds ?? value._seconds;
+  const date = typeof value.toDate === 'function' ? value.toDate() : (seconds !== undefined ? new Date(seconds * 1000) : value);
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
+  return taipeiToday(date).replace(/-/g, '/');
+}
+
 function collectPlannedItems(households, today) {
   const items = [];
   (households || []).forEach(household => {
     if (!isHouseholdEligible(household)) return;
     const salesKeys = normalizeSalespersons(household.salespersonUserKey);
     const salesperson = normalizeSalespersons(household.salesperson);
-    splitPaymentRecords(household.paymentRecords).planned.forEach(record => {
+    const { planned, paid } = splitPaymentRecords(household.paymentRecords);
+    // 通知用的戶別資訊：同一戶的每筆預計繳款都相同
+    const unitInfo = {
+      dealTotalWan: household.dealTotalWan ?? dealTotalWan(household, []),
+      contractDate: formatContractDate(household.payment_contract_date),
+      paidYuan: paid.reduce((sum, record) => sum + (Number(record.amount) || 0), 0),
+    };
+    planned.forEach(record => {
       const due = recordDueState(record, today);
       items.push({
         unitId: household.unitId,
@@ -93,6 +123,7 @@ function collectPlannedItems(households, today) {
         label: due.label,
         buyerName: household.buyerName ? String(household.buyerName) : '',
         buyerPhone: household.buyerPhone ? String(household.buyerPhone) : '',
+        ...unitInfo,
         salesperson,
         salesKeys,
       });
@@ -294,11 +325,15 @@ async function fetchByDocumentIds(db, collectionName, keys) {
   return result;
 }
 
+// 每戶附上即時計算的成交總價 dealTotalWan（通知顯示用）
 async function loadHouseholds(db, projectId) {
-  const snap = await db.collection('salesHouseholds').where('projectId', '==', projectId).get();
+  const byProject = name => db.collection(name).where('projectId', '==', projectId).get();
+  const [snap, parkingSnap] = await Promise.all([byProject('salesHouseholds'), byProject('salesParkings')]);
+  const parkings = parkingSnap.docs.map(doc => doc.data() || {});
   return snap.docs.map(doc => {
     const data = doc.data() || {};
-    return { ...data, unitId: data.unitId || doc.id.slice(projectId.length + 1) };
+    const household = { ...data, unitId: data.unitId || doc.id.slice(projectId.length + 1) };
+    return { ...household, dealTotalWan: dealTotalWan(household, parkings) };
   });
 }
 
@@ -728,7 +763,10 @@ function sampleItems(today) {
     label: '今天到期',
     buyerName: '範例買方',
     buyerPhone: '0900000000',
-    salesperson: [],
+    dealTotalWan: 1680,
+    contractDate: `${today.slice(0, 4)}/01/15`,
+    paidYuan: 1680000,
+    salesperson: ['範例銷售'],
     salesKeys: [],
     mine: false,
   }];
@@ -901,6 +939,8 @@ module.exports = {
   isWithinSendWindow,
   runLogId,
   isHouseholdEligible,
+  dealTotalWan,
+  formatContractDate,
   collectPlannedItems,
   collectReminderItems,
   resolveRecipients,

@@ -15,6 +15,7 @@ const WEB_ORIGIN = 'https://anxismart.com';
 const MAX_FLEX_ITEMS = 10;
 const MAX_NOTE_LENGTH = 40;
 const MAX_BUYER_LENGTH = 30;
+const MAX_SALES_LENGTH = 30;
 const MAX_UNIT_LENGTH = 30;
 const MAX_PROJECT_NAME_LENGTH = 60;
 const MAX_ALT_TEXT_LENGTH = 400;
@@ -25,6 +26,8 @@ const COLOR_OVERDUE = '#d62d20';
 const COLOR_SOON = '#c27400';
 const COLOR_NORMAL = '#0071e3';
 const COLOR_MUTED = '#6e6e73';
+const COLOR_TEXT = '#1d1d1f';
+const COLOR_PANEL = '#f5f5f7';
 
 const STATE_COLORS = { overdue: COLOR_OVERDUE, today: COLOR_SOON, soon: COLOR_SOON, upcoming: COLOR_MUTED };
 
@@ -46,6 +49,18 @@ function clip(value, max) {
 function formatAmount(value) {
   const n = Number(value);
   return n > 0 ? `${n.toLocaleString('en-US')} 元` : '金額未填';
+}
+
+function formatWan(value) {
+  return `${(Number(value) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} 萬`;
+}
+
+// 已繳金額與占成交總價的比例（算法同繳款紀錄面板）；沒有成交總價時不顯示比例
+function formatPaid(paidYuan, dealTotalWan) {
+  const paid = Number(paidYuan) || 0;
+  const total = Number(dealTotalWan) || 0;
+  const ratio = total > 0 ? `（${((paid / (total * 10000)) * 100).toFixed(1)}%）` : '';
+  return `${formatWan(paid / 10000)}${ratio}`;
 }
 
 // 依固定內容算出 UUID 格式的 LINE 重試金鑰：回應逾時但其實已送達時，重送會收到 409 而不會重複推播
@@ -75,13 +90,49 @@ function digestTitle(projectName, isTest) {
   return `[${projectName}] 繳款提醒${isTest ? '（測試）' : ''}`;
 }
 
+// 應繳金額放大：數字用大字、單位用小字
+function buildAmountRow(item) {
+  const amount = Number(item.expectedAmount);
+  const hasAmount = amount > 0;
+  const value = hasAmount
+    ? {
+      type: 'text',
+      text: formatAmount(amount),
+      contents: [
+        { type: 'span', text: amount.toLocaleString('en-US'), size: 'xxl', weight: 'bold', color: COLOR_TEXT },
+        { type: 'span', text: ' 元', size: 'sm', weight: 'bold', color: COLOR_TEXT },
+      ],
+      flex: 1,
+      wrap: true,
+    }
+    : { type: 'text', text: '金額未填', size: 'md', weight: 'bold', color: COLOR_MUTED, flex: 1, wrap: true };
+  return {
+    type: 'box',
+    layout: 'baseline',
+    spacing: 'sm',
+    contents: [{ type: 'text', text: '應繳', size: 'sm', color: COLOR_MUTED, flex: 0 }, value],
+  };
+}
+
+// 標籤與值用固定比例分欄，各列的值才會對齊；標籤最多 4 個字，不會換行
+function buildDetailRow(label, value, action) {
+  const valueText = { type: 'text', text: value || '—', size: 'sm', color: COLOR_TEXT, flex: 5, wrap: true };
+  if (action) valueText.action = action;
+  return {
+    type: 'box',
+    layout: 'baseline',
+    spacing: 'md',
+    contents: [{ type: 'text', text: label, size: 'sm', color: COLOR_MUTED, flex: 2 }, valueText],
+  };
+}
+
 function buildFlexItem(item) {
   const buyer = [clip(item.buyerName, MAX_BUYER_LENGTH) || '買方未填', clip(item.buyerPhone, MAX_BUYER_LENGTH)]
     .filter(Boolean)
     .join('　');
   const tel = telUri(item.buyerPhone);
-  const buyerText = { type: 'text', text: buyer, size: 'sm', color: '#1d1d1f', wrap: true };
-  if (tel) buyerText.action = { type: 'uri', label: '撥打電話', uri: tel };
+  const sales = clip((Array.isArray(item.salesperson) ? item.salesperson : []).filter(Boolean).join('、'), MAX_SALES_LENGTH);
+  const period = clip(paymentPeriodLabel(item), MAX_NOTE_LENGTH) || '未填期別';
 
   return {
     type: 'box',
@@ -93,13 +144,37 @@ function buildFlexItem(item) {
         type: 'box',
         layout: 'baseline',
         contents: [
-          { type: 'text', text: `${clip(item.unitId, MAX_UNIT_LENGTH)}${item.mine ? '（我的）' : ''}`, weight: 'bold', size: 'md', color: '#1d1d1f', flex: 3, wrap: true },
+          { type: 'text', text: `${clip(item.unitId, MAX_UNIT_LENGTH)}${item.mine ? '（我的）' : ''}`, weight: 'bold', size: 'md', color: COLOR_TEXT, flex: 3, wrap: true },
           { type: 'text', text: item.label, weight: 'bold', size: 'sm', color: STATE_COLORS[item.state] || COLOR_MUTED, flex: 2, align: 'end', wrap: true },
         ],
       },
-      { type: 'text', text: clip(paymentPeriodLabel(item), MAX_NOTE_LENGTH) || '未填期別', size: 'sm', color: '#1d1d1f', wrap: true },
-      { type: 'text', text: `預計 ${formatMonthDay(item.expectedDate)}・${formatAmount(item.expectedAmount)}`, size: 'sm', color: COLOR_MUTED, wrap: true },
-      buyerText,
+      buildAmountRow(item),
+      {
+        type: 'text',
+        text: `${period}　預計 ${formatMonthDay(item.expectedDate)}`,
+        contents: [
+          { type: 'span', text: period, color: COLOR_TEXT },
+          { type: 'span', text: `　預計 ${formatMonthDay(item.expectedDate)}`, color: COLOR_MUTED },
+        ],
+        size: 'sm',
+        wrap: true,
+      },
+      {
+        type: 'box',
+        layout: 'vertical',
+        margin: 'md',
+        spacing: 'xs',
+        paddingAll: 'md',
+        cornerRadius: 'md',
+        backgroundColor: COLOR_PANEL,
+        contents: [
+          buildDetailRow('成交總價', Number(item.dealTotalWan) > 0 ? formatWan(item.dealTotalWan) : ''),
+          buildDetailRow('簽約日期', item.contractDate),
+          buildDetailRow('已繳金額', formatPaid(item.paidYuan, item.dealTotalWan)),
+          buildDetailRow('買方', buyer, tel ? { type: 'uri', label: '撥打電話', uri: tel } : null),
+          buildDetailRow('銷售', sales),
+        ],
+      },
     ],
   };
 }
@@ -111,7 +186,7 @@ function buildLineFlex({ projectId, projectName, items, isTest = false }) {
   const title = digestTitle(clip(projectName, MAX_PROJECT_NAME_LENGTH), isTest);
 
   const bodyContents = [
-    { type: 'text', text: summaryText(summary), size: 'sm', weight: 'bold', color: '#1d1d1f', wrap: true },
+    { type: 'text', text: summaryText(summary), size: 'sm', weight: 'bold', color: COLOR_TEXT, wrap: true },
   ];
   shown.forEach(item => {
     bodyContents.push({ type: 'separator', margin: 'md' }, buildFlexItem(item));
