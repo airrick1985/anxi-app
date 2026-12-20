@@ -3,7 +3,7 @@
  *
  * 每個模板定義：
  *  - slots：文件上的資料槽（key、顯示名稱、自動比對用的欄位名稱別名、預設來源）
- *  - buildHtml(values)：產生 A4 版面的 HTML（供預覽與 html2canvas 轉 PDF）
+ *  - buildHtml(values)：產生 A4 版面的 HTML（供預覽與 html2canvas 轉 PDF）；字型用網頁標楷體（utils/kaiWebFont）
  *  - buildDocx(values)：產生 docx Document（供匯出 Word）
  *  - fileName(values)：預設檔名（不含副檔名）
  *
@@ -17,6 +17,7 @@ import {
 } from 'docx';
 import { collection, query, where, getDocs, doc, getDoc, limit } from 'firebase/firestore';
 import { db } from '@/firebase';
+import { KAI_FONT_STACK } from '@/utils/kaiWebFont';
 
 export interface ExportSlot {
   key: string;
@@ -25,10 +26,14 @@ export interface ExportSlot {
   defaultSource?: 'projectName' | 'unitId' | 'today' | 'literal';
   defaultLiteral?: string; // defaultSource === 'literal' 時的預設文字
   multiline?: boolean;
+  /** 可複選多個來源，各來源的值合併顯示 */
+  multiple?: boolean;
   /** 預設智慧來源（smartSources 的 key） */
   smartDefault?: string;
   /** beforeField：智慧來源優先於表單欄位比對（系統資料為權威）；afterField：先比對表單欄位，沒有才用智慧來源 */
   smartPriority?: 'beforeField' | 'afterField';
+  /** 這一格優先列出的智慧來源（smartSources 的 key，依序排在選單最前面） */
+  sourceOptions?: string[];
 }
 
 export interface FormExportTemplate {
@@ -141,6 +146,53 @@ const calcAge = (birth: Date): number => {
   return age;
 };
 
+/** 讀取銷控該戶資料：先以 docId 規則直接讀取，失敗再用 unitId 欄位查詢（相容舊資料） */
+const loadSalesHousehold = async (ctx: SmartSourceContext): Promise<any> => {
+  if (!ctx.projectId || !ctx.unitId) return null;
+  const direct = await getDoc(doc(db, 'salesHouseholds', `${ctx.projectId}_${ctx.unitId}`));
+  if (direct.exists()) return direct.data();
+  const snapshot = await getDocs(query(
+    collection(db, 'salesHouseholds'),
+    where('projectId', '==', ctx.projectId),
+    where('unitId', '==', ctx.unitId),
+    limit(1),
+  ));
+  return snapshot.empty ? null : snapshot.docs[0].data();
+};
+
+const TAIPEI_DATE: Intl.DateTimeFormatOptions = { timeZone: 'Asia/Taipei' };
+
+/** 今天（台北），格式同瀏覽器的 zh-TW 日期：2026/12/20 */
+export const todayText = (): string => new Date().toLocaleDateString('zh-TW', TAIPEI_DATE);
+
+/** 舊版把「今天」存成當下的日期文字（如 2026/7/24），儲存後日期就固定不動；用來辨識這種值 */
+export const isDateLiteral = (val: any): boolean =>
+  typeof val === 'string' && /^\d{4}\/\d{1,2}\/\d{1,2}$/.test(val.trim());
+
+/** 銷控日期欄位（Timestamp／Date／字串）轉成與「今天」相同的格式；無法判讀回傳空字串 */
+export const formatSalesDate = (val: any): string => {
+  if (!val) return '';
+  if (typeof val === 'string') {
+    // 純日期字串直接取年月日，避免經過時區換算差一天
+    const match = val.trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    return match ? `${Number(match[1])}/${Number(match[2])}/${Number(match[3])}` : '';
+  }
+  const seconds = val.seconds ?? val._seconds;
+  const date = typeof val.toDate === 'function' ? val.toDate() : (seconds !== undefined ? new Date(seconds * 1000) : val);
+  if (!(date instanceof Date) || isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('zh-TW', TAIPEI_DATE);
+};
+
+/** 銷控日期的智慧來源（小訂／補足／簽約） */
+const salesDateSource = (key: string, field: string, label: string): SmartSource => ({
+  key,
+  token: `⚙ ${label}（銷控戶別）`,
+  description: `依此筆資料的戶別，讀取銷控系統該戶的${label}。`,
+  async resolve(ctx) {
+    return formatSalesDate((await loadSalesHousehold(ctx))?.[field]);
+  },
+});
+
 export const smartSources: SmartSource[] = [
   {
     key: 'ageFromBirthday',
@@ -180,21 +232,7 @@ export const smartSources: SmartSource[] = [
     token: '⚙ 目前銷售人員（銷控戶別）',
     description: '依此筆資料的戶別，讀取銷控系統該戶目前的銷售人員。',
     async resolve(ctx) {
-      if (!ctx.projectId || !ctx.unitId) return '';
-      // 先以 docId 規則直接讀取，失敗再用 unitId 欄位查詢（相容舊資料）
-      let data: any = null;
-      const direct = await getDoc(doc(db, 'salesHouseholds', `${ctx.projectId}_${ctx.unitId}`));
-      if (direct.exists()) {
-        data = direct.data();
-      } else {
-        const snapshot = await getDocs(query(
-          collection(db, 'salesHouseholds'),
-          where('projectId', '==', ctx.projectId),
-          where('unitId', '==', ctx.unitId),
-          limit(1),
-        ));
-        if (!snapshot.empty) data = snapshot.docs[0].data();
-      }
+      const data = await loadSalesHousehold(ctx);
       if (!data) return '';
       // salesperson 為姓名陣列；相容舊版單一字串／逗號分隔字串
       const raw = data.salesperson;
@@ -206,6 +244,17 @@ export const smartSources: SmartSource[] = [
         .join('、');
     },
   },
+  {
+    key: 'today',
+    token: '⚙ 今天',
+    description: '匯出當天的日期。',
+    async resolve() {
+      return todayText();
+    },
+  },
+  salesDateSource('depositDate', 'payment_deposit_date', '小訂日期'),
+  salesDateSource('supplementDate', 'payment_supplement_date', '補足日期'),
+  salesDateSource('contractDate', 'payment_contract_date', '簽約日期'),
 ];
 
 export const isSmartToken = (v: any): boolean => typeof v === 'string' && v.startsWith('⚙');
@@ -219,14 +268,19 @@ export const getSmartSourceByKey = (key: string): SmartSource | undefined =>
 const CUSTOMER_CARD_SLOTS: ExportSlot[] = [
   { key: 'caseName', name: '案名', defaultSource: 'projectName', aliases: ['案名', '建案名稱'] },
   { key: 'unitId', name: '戶別', defaultSource: 'unitId', aliases: ['戶別', '戶號'] },
-  { key: 'date', name: '日期', defaultSource: 'today', aliases: ['日期', '填表日期'] },
+  // 預設「今天」（匯出當天），也可改選銷控的小訂／補足／簽約日期
+  {
+    key: 'date', name: '日期', defaultSource: 'today', aliases: ['日期', '填表日期'],
+    smartDefault: 'today', smartPriority: 'beforeField',
+    sourceOptions: ['today', 'depositDate', 'supplementDate', 'contractDate'],
+  },
   { key: 'customerName', name: '客戶姓名', aliases: ['客戶姓名', '買方姓名', '姓名'] },
   // 表單有「年齡」欄位就用欄位值；沒有才改用出生日期自動計算
   { key: 'age', name: '年齡', aliases: ['年齡'], smartDefault: 'ageFromBirthday', smartPriority: 'afterField' },
   { key: 'gender', name: '性別', aliases: ['性別'] },
   { key: 'marital', name: '婚姻狀況', aliases: ['婚姻狀況', '婚姻', '已婚未婚'] },
-  { key: 'occupation', name: '職業', aliases: ['職業', '行業別'] },
-  { key: 'jobTitle', name: '職務', aliases: ['職務', '職稱'] },
+  { key: 'occupation', name: '職業', aliases: ['職業', '行業別'], multiple: true },
+  { key: 'jobTitle', name: '職務', aliases: ['職務', '職稱'], multiple: true },
   { key: 'phoneHome', name: '電話(H)', aliases: ['電話H', '住家電話', '家用電話'] },
   { key: 'phoneOffice', name: '電話(O)', aliases: ['電話O', '公司電話', '辦公電話'] },
   { key: 'address', name: '通訊地址', aliases: ['通訊地址', '地址', '買方地址', '戶籍地址'] },
@@ -255,7 +309,7 @@ const buildCustomerCardHtml = (v: Record<string, string>): string => {
   const cellV = 'border:1px solid #000;padding:6px 8px;text-align:center;vertical-align:middle;';
   const inline = 'border:1px solid #000;padding:6px 10px;text-align:left;vertical-align:middle;';
   return `
-<div style="width:794px;min-height:1123px;background:#fff;box-sizing:border-box;padding:48px 56px;font-family:'PMingLiU','MingLiU','Noto Serif TC',serif;color:#000;font-size:14px;line-height:1.5;">
+<div style="width:794px;min-height:1123px;background:#fff;box-sizing:border-box;padding:48px 56px;font-family:${KAI_FONT_STACK};color:#000;font-size:14px;line-height:1.5;">
   <div style="text-align:center;font-size:24px;font-weight:bold;letter-spacing:10px;text-decoration:underline;text-underline-offset:6px;margin-bottom:18px;">客戶資料卡</div>
   <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:8px;">
     <div>案名：　${esc(v.caseName)}　　　　戶別：　${esc(v.unitId)}</div>
@@ -263,8 +317,8 @@ const buildCustomerCardHtml = (v: Record<string, string>): string => {
   </div>
   <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
     <colgroup>
-      <col style="width:14%"><col style="width:15%"><col style="width:10%"><col style="width:11%">
-      <col style="width:12%"><col style="width:19%"><col style="width:19%">
+      <col style="width:12%"><col style="width:18%"><col style="width:9%"><col style="width:14%">
+      <col style="width:12%"><col style="width:17.5%"><col style="width:17.5%">
     </colgroup>
     <tr>
       <td style="${cellL}">客戶姓名</td><td style="${cellV}">${esc(v.customerName)}</td>
@@ -406,7 +460,7 @@ const buildCustomerCardDocx = (v: Record<string, string>): Document => {
         }),
         new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
-          columnWidths: [1330, 1420, 950, 1040, 1140, 1800, 1800],
+          columnWidths: [1140, 1705, 855, 1325, 1140, 1657, 1658], // 比例同 HTML 預覽的欄寬
           borders: {
             top: { style: BorderStyle.SINGLE, size: 6 },
             bottom: { style: BorderStyle.SINGLE, size: 6 },

@@ -40,8 +40,11 @@
                 v-for="slot in template?.slots || []"
                 :key="slot.key"
                 v-model="mapping[slot.key]"
-                :items="mappingOptions"
-                :label="slot.name"
+                :items="optionsForSlot(slot)"
+                :label="slot.multiple ? `${slot.name}（可複選）` : slot.name"
+                :multiple="slot.multiple"
+                :chips="slot.multiple"
+                :closable-chips="slot.multiple"
                 variant="outlined"
                 density="compact"
                 hide-details
@@ -50,12 +53,12 @@
               >
                 <template #append-inner>
                   <v-progress-circular
-                    v-if="isSmartMapped(slot.key) && smartLoading[mapping[slot.key]]"
+                    v-if="isSmartLoading(slot.key)"
                     indeterminate size="14" width="2" color="deep-purple"
                   />
                   <v-icon v-else-if="isSmartMapped(slot.key)" size="16" color="deep-purple" title="智慧來源（系統自動查詢／計算）">mdi-cog-outline</v-icon>
                   <v-icon v-else-if="isFieldMapped(slot.key)" size="16" color="success" title="已對應表單欄位">mdi-link-variant</v-icon>
-                  <v-icon v-else-if="mapping[slot.key]" size="16" color="warning" title="固定文字">mdi-format-text</v-icon>
+                  <v-icon v-else-if="slotSources(slot.key).length" size="16" color="warning" title="固定文字">mdi-format-text</v-icon>
                 </template>
               </v-combobox>
             </div>
@@ -118,8 +121,9 @@ import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import {
   formExportTemplates, normalizeLabel, formatSlotValue, Packer,
-  smartSources, isSmartToken, getSmartSourceByToken, getSmartSourceByKey, findBirthdayLabel,
+  smartSources, isSmartToken, getSmartSourceByToken, getSmartSourceByKey, findBirthdayLabel, todayText, isDateLiteral,
 } from '@/utils/formExportTemplates';
+import { ensureKaiWebFont, loadKaiGlyphs } from '@/utils/kaiWebFont';
 
 // 觸發瀏覽器下載 Blob
 const downloadBlob = (blob: Blob, fileName: string) => {
@@ -152,7 +156,8 @@ const selectedTemplateKey = ref(formExportTemplates[0]?.key || '');
 const templateOptions = formExportTemplates.map(t => ({ key: t.key, name: t.name }));
 const template = computed(() => formExportTemplates.find(t => t.key === selectedTemplateKey.value));
 
-const mapping = ref<Record<string, string>>({});
+// 每個資料槽的來源；可複選的資料槽（slot.multiple）存陣列，其餘存字串
+const mapping = ref<Record<string, string | string[]>>({});
 const savingMapping = ref(false);
 const exportingPdf = ref(false);
 const exportingWord = ref(false);
@@ -178,9 +183,29 @@ const mappingOptions = computed(() => [
   ...fieldLabelOptions.value,
 ]);
 
+const toSources = (value: any): string[] =>
+  (Array.isArray(value) ? value : [value]).map(v => String(v ?? '')).filter(v => v.trim());
+const slotSources = (slotKey: string): string[] => toSources(mapping.value[slotKey]);
+const allSources = (): string[] => Object.values(mapping.value).flatMap(toSources);
+// 依資料槽型態整理來源：可複選存不重複的陣列，其餘存單一字串（舊的單選對應、複選改回單選都相容）
+const toSlotMapping = (slot: any, value: any): string | string[] => {
+  if (slot.multiple) return Array.from(new Set(toSources(value)));
+  return Array.isArray(value) ? (toSources(value)[0] || '') : (value ?? '');
+};
+
+// 這一格指定的智慧來源排最前面（例：日期 → 今天、小訂、補足、簽約），其餘順序不變
+const optionsForSlot = (slot: any): string[] => {
+  const preferred = (slot.sourceOptions || [])
+    .map((key: string) => getSmartSourceByKey(key)?.token)
+    .filter(Boolean) as string[];
+  if (preferred.length === 0) return mappingOptions.value;
+  return [...preferred, ...mappingOptions.value.filter(option => !preferred.includes(option))];
+};
+
 const isFieldMapped = (slotKey: string) =>
-  !!mapping.value[slotKey] && fieldLabelOptions.value.includes(mapping.value[slotKey]);
-const isSmartMapped = (slotKey: string) => isSmartToken(mapping.value[slotKey]);
+  slotSources(slotKey).some(m => fieldLabelOptions.value.includes(m));
+const isSmartMapped = (slotKey: string) => slotSources(slotKey).some(m => isSmartToken(m));
+const isSmartLoading = (slotKey: string) => slotSources(slotKey).some(m => isSmartToken(m) && smartLoading.value[m]);
 
 // --- 智慧來源解析（非同步，依 token 快取）---
 const smartValues = ref<Record<string, string>>({});
@@ -215,7 +240,7 @@ watch([mapping, () => props.item], ([, newItem], old) => {
     smartValues.value = {};
     smartLoading.value = {};
   }
-  Object.values(mapping.value).forEach(m => {
+  allSources().forEach(m => {
     if (isSmartToken(m) && smartValues.value[m] === undefined) {
       resolveSmartToken(m);
     }
@@ -239,14 +264,14 @@ const defaultForSlot = (slot: any): string => {
   switch (slot.defaultSource) {
     case 'projectName': return props.projectName || '';
     case 'unitId': return props.item?._unitId || '';
-    case 'today': return new Date().toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
+    case 'today': return todayText();
     case 'literal': return slot.defaultLiteral || '';
     default: return '';
   }
 };
 
 const autoMapAll = () => {
-  const map: Record<string, string> = {};
+  const map: Record<string, string | string[]> = {};
   (template.value?.slots || []).forEach(slot => {
     const smartToken = slot.smartDefault ? (getSmartSourceByKey(slot.smartDefault)?.token || '') : '';
     const fieldMatch = autoMatchSlot(slot);
@@ -266,6 +291,7 @@ const autoMapAll = () => {
     } else {
       map[slot.key] = defaultForSlot(slot);
     }
+    map[slot.key] = toSlotMapping(slot, map[slot.key]);
   });
   mapping.value = map;
 };
@@ -274,9 +300,12 @@ const autoMapAll = () => {
 const initMapping = () => {
   const saved = props.form?.exportMappings?.[selectedTemplateKey.value];
   if (saved && typeof saved === 'object') {
-    const map: Record<string, string> = {};
+    const map: Record<string, string | string[]> = {};
     (template.value?.slots || []).forEach(slot => {
-      map[slot.key] = saved[slot.key] ?? (autoMatchSlot(slot) || defaultForSlot(slot));
+      const todayToken = slot.smartDefault === 'today' ? getSmartSourceByKey('today')?.token : '';
+      // 舊版存下的固定日期其實是「今天」，改回每次匯出當天
+      const value = todayToken && isDateLiteral(saved[slot.key]) ? todayToken : saved[slot.key];
+      map[slot.key] = toSlotMapping(slot, value ?? (autoMatchSlot(slot) || defaultForSlot(slot)));
     });
     mapping.value = map;
   } else {
@@ -284,33 +313,38 @@ const initMapping = () => {
   }
 };
 watch(() => [props.modelValue, selectedTemplateKey.value], ([open]) => {
-  if (open) initMapping();
+  if (!open) return;
+  initMapping();
+  // 預覽用網頁標楷體；載入失敗時預覽退回系統字型，匯出時會再試一次
+  ensureKaiWebFont().catch(() => {});
 }, { immediate: true });
 
 // --- 解析每個 slot 的實際值 ---
+const resolveSource = (m: string): string => {
+  if (!m) return '';
+  // 智慧來源 → 取非同步解析結果（解析中顯示佔位）
+  if (isSmartToken(m)) return smartLoading.value[m] ? '…' : (smartValues.value[m] ?? '');
+  // 對應到表單欄位 → 取該筆回覆的值
+  if (fieldLabelOptions.value.includes(m)) return formatSlotValue(props.item?.[m]);
+  // 非欄位名稱 → 視為固定文字
+  return m;
+};
+
 const resolvedValues = computed<Record<string, string>>(() => {
   const out: Record<string, string> = {};
   (template.value?.slots || []).forEach(slot => {
-    const m = mapping.value[slot.key] || '';
-    if (!m) {
-      out[slot.key] = '';
-    } else if (isSmartToken(m)) {
-      // 智慧來源 → 取非同步解析結果（解析中顯示佔位）
-      out[slot.key] = smartLoading.value[m] ? '…' : (smartValues.value[m] ?? '');
-    } else if (fieldLabelOptions.value.includes(m)) {
-      // 對應到表單欄位 → 取該筆回覆的值
-      out[slot.key] = formatSlotValue(props.item?.[m]);
-    } else {
-      // 非欄位名稱 → 視為固定文字
-      out[slot.key] = m;
-    }
+    const sources = slotSources(slot.key);
+    // 可複選：各來源的值合併顯示，空值與重複的值略過
+    out[slot.key] = slot.multiple
+      ? Array.from(new Set(sources.map(resolveSource).filter(v => v.trim()))).join('、')
+      : resolveSource(sources[0] || '');
   });
   return out;
 });
 
 /** 匯出前確保智慧來源已全部解析完成 */
 const waitSmartResolved = async () => {
-  const tokens = Object.values(mapping.value).filter(m => isSmartToken(m));
+  const tokens = Array.from(new Set(allSources().filter(m => isSmartToken(m))));
   await Promise.all(tokens.map(t => smartValues.value[t] === undefined ? resolveSmartToken(t) : Promise.resolve()));
   // 等待進行中的解析結束
   while (Object.values(smartLoading.value).some(Boolean)) {
@@ -325,12 +359,17 @@ const saveMapping = async () => {
   if (!props.form?.id || !template.value) return;
   savingMapping.value = true;
   try {
+    const slots = template.value.slots;
+    const plainMapping = () => Object.fromEntries(slots.map(slot => {
+      const value = toSlotMapping(slot, mapping.value[slot.key]);
+      return [slot.key, Array.isArray(value) ? [...value] : value];
+    }));
     await updateDoc(doc(db, 'customFormTemplates', props.form.id), {
-      [`exportMappings.${template.value.key}`]: { ...mapping.value },
+      [`exportMappings.${template.value.key}`]: plainMapping(),
     });
     // 同步本地 form 物件，避免重開 dialog 讀到舊值
     if (!props.form.exportMappings) props.form.exportMappings = {};
-    props.form.exportMappings[template.value.key] = { ...mapping.value };
+    props.form.exportMappings[template.value.key] = plainMapping();
     toast.success('欄位對應已儲存');
   } catch (err: any) {
     console.error('儲存欄位對應失敗:', err);
@@ -348,6 +387,13 @@ const exportPdf = async () => {
     await waitSmartResolved();
     await new Promise(r => setTimeout(r, 50)); // 等待預覽 DOM 更新
     const target = previewEl.value.firstElementChild as HTMLElement;
+    // 等標楷體下載完成再截圖，否則會截到系統的備援字型
+    try {
+      await loadKaiGlyphs(target.innerText);
+    } catch (err) {
+      console.warn('標楷體字型載入失敗，改用系統字型:', err);
+      toast.warning('標楷體載入失敗，改用系統字型');
+    }
     const canvas = await html2canvas(target, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
     const pageW = pdf.internal.pageSize.getWidth();
