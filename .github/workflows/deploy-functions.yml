@@ -1,0 +1,105 @@
+# 自動部署 Cloud Functions
+#
+# 只部署指定的函數，不會整批重新部署，也不會刪除任何雲端上的函數。
+# 指定方式（擇一）：
+#   1. 推送到 main 且有改到 functions/ 時，在 commit 訊息加上
+#        [deploy-functions: 函數A,函數B]      （或 [deploy-functions: all] 部署全部）
+#      commit 訊息沒有這個標記就不部署。
+#   2. 在 GitHub「Actions → Deploy Cloud Functions → Run workflow」手動輸入函數名稱。
+#
+# 需要先在 GitHub「Settings → Secrets and variables → Actions」新增
+#   FIREBASE_SERVICE_ACCOUNT：Google Cloud 服務帳號的 JSON 金鑰內容。
+# 尚未設定時會略過部署（顯示警告，不算失敗）；設定好後到該次執行按「Re-run all jobs」即可補部署。
+
+name: Deploy Cloud Functions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'functions/**'
+  workflow_dispatch:
+    inputs:
+      functions:
+        description: '要部署的函數名稱，用逗號分隔（例：inspectionCalendarApi,adminBookingApi）；填 all 部署全部'
+        required: true
+
+concurrency:
+  group: deploy-functions
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FIREBASE_PROJECT: apps-script-api-443402
+      HAS_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+    steps:
+      - name: 決定要部署的函數
+        id: targets
+        env:
+          INPUT_FUNCTIONS: ${{ github.event.inputs.functions }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            list="$INPUT_FUNCTIONS"
+          else
+            list=$(printf '%s' "$COMMIT_MSG" | grep -oE '\[deploy-functions:[^]]*\]' | tail -n 1 | sed -E 's/^\[deploy-functions:[[:space:]]*//; s/\]$//' || true)
+          fi
+          list=$(printf '%s' "$list" | tr -d '[:space:]')
+          if [ -z "$list" ]; then
+            echo "commit 訊息沒有 [deploy-functions: ...]，這次不部署。"
+            echo "only=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$list" = "all" ]; then
+            only="functions"
+          else
+            only=""
+            IFS=',' read -ra names <<< "$list"
+            for name in "${names[@]}"; do
+              [ -z "$name" ] && continue
+              if ! [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]]; then
+                echo "::error::函數名稱不合法：$name"
+                exit 1
+              fi
+              only="${only:+$only,}functions:$name"
+            done
+          fi
+          echo "要部署：$only"
+          echo "only=$only" >> "$GITHUB_OUTPUT"
+
+      - name: 尚未設定金鑰，略過部署
+        if: steps.targets.outputs.only != '' && env.HAS_KEY != 'true'
+        run: echo "::warning::尚未設定 FIREBASE_SERVICE_ACCOUNT，略過部署。設定好後按 Re-run all jobs 即可補部署。"
+
+      - uses: actions/checkout@v4
+        if: steps.targets.outputs.only != '' && env.HAS_KEY == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.targets.outputs.only != '' && env.HAS_KEY == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: 安裝 functions 套件
+        if: steps.targets.outputs.only != '' && env.HAS_KEY == 'true'
+        working-directory: functions
+        run: npm ci
+
+      - name: 登入 Google Cloud
+        if: steps.targets.outputs.only != '' && env.HAS_KEY == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: 部署
+        if: steps.targets.outputs.only != '' && env.HAS_KEY == 'true'
+        env:
+          ONLY: ${{ steps.targets.outputs.only }}
+        run: npx --yes firebase-tools@latest deploy --only "$ONLY" --project "$FIREBASE_PROJECT" --non-interactive
