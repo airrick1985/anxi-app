@@ -244,7 +244,23 @@
         
         <v-expansion-panels v-model="panels" multiple variant="accordion">
           <v-expansion-panel v-for="panel in displayPanels" :key="panel.title">
-            <template v-if="panel.isHistoryPanel">
+            <template v-if="panel.isSchedulePanel">
+              <v-expansion-panel-title class="font-weight-bold">
+                <v-icon start color="grey-darken-1">mdi-calendar-refresh-outline</v-icon>
+                改期紀錄
+                <v-chip size="small" color="blue-grey" class="ml-2">{{ appointment.scheduleHistory.length }}</v-chip>
+              </v-expansion-panel-title>
+              <v-expansion-panel-text>
+                <BookingScheduleHistory
+                  :history="appointment.scheduleHistory"
+                  :date="appointment.appointmentDate"
+                  :time-slot="appointment.appointmentTimeSlot"
+                  :can-restore="canEdit && !isEditMode && appointment.status !== '取消'"
+                  @restore="entry => scheduleRestoreRef.open(restoreTarget(entry))"
+                />
+              </v-expansion-panel-text>
+            </template>
+            <template v-else-if="panel.isHistoryPanel">
               <v-expansion-panel-title class="font-weight-bold">
                 <v-icon start color="grey-darken-1">mdi-history</v-icon>
                 歷次預約紀錄
@@ -493,6 +509,8 @@
     @submit="onNotifySubmit"
   />
 
+  <BookingScheduleRestore ref="scheduleRestoreRef" @restored="payload => emit('save', payload)" />
+
 </template>
 
 <script setup>
@@ -502,6 +520,8 @@ import { format } from 'date-fns';
 import { getSlotsForAdmin, fetchProjectConfig,updateAppointment } from '@/api';
 import { useUserStore } from '@/store/user';
 import BookingChangeNotifyDialog from '@/components/BookingChangeNotifyDialog.vue';
+import BookingScheduleHistory from '@/components/BookingScheduleHistory.vue';
+import BookingScheduleRestore from '@/components/BookingScheduleRestore.vue';
 import { buildBookingChanges, isForceableBookingError, bookingSaveMessage } from '@/utils/bookingChanges';
 import { vDraggableDialog } from '@/directives/vDraggableDialog';
 import { LEAVE_TYPE_LABELS, getLeaveTypeForSlot, extractStartTime } from '@/utils/inspectorLeaveUtils';
@@ -654,6 +674,9 @@ const displayPanels = computed(() => {
   const panels = [...fieldConfig];
   if (props.bookingHistory && props.bookingHistory.length > 0) {
     panels.push({ title: '歷次預約紀錄', isHistoryPanel: true });
+  }
+  if (props.appointment?.scheduleHistory?.length > 0) {
+    panels.push({ title: '改期紀錄', isSchedulePanel: true });
   }
   return panels;
 });
@@ -845,6 +868,24 @@ const allFieldKeys = fieldConfig.flatMap(panel => panel.fields.map(field => fiel
 const notifyDialog = reactive({ show: false, saving: false, groups: [], blockMessage: '', errorMessage: '' });
 let pendingSave = null;
 
+// --- 改期還原：entry 為要還原的那筆紀錄；date／timeSlot 為目前的日期時段 ---
+const scheduleRestoreRef = ref(null);
+function restoreTarget(entry, { date, timeSlot, bookingPayload = {} } = {}) {
+  const appt = props.appointment;
+  return {
+    appointmentId: appt.id,
+    projectId: appt.projectId,
+    householdDocId: appt.householdDocId || `${appt.projectId}_${appt.unitId}`,
+    unitId: appt.unitId,
+    bookingType: bookingPayload.bookingType || appt.bookingType,
+    bookerName: bookingPayload.bookerName ?? appt.bookerName ?? '',
+    bookerEmail: bookingPayload.bookerEmail ?? appt.bookerEmail ?? '',
+    date: date ?? appt.appointmentDate,
+    timeSlot: timeSlot ?? appt.appointmentTimeSlot,
+    entry,
+  };
+}
+
 async function requestSave({ bookingPayload, householdPayload }) {
   const appt = props.appointment;
   if (!appt?.id) return;
@@ -889,7 +930,10 @@ async function performSave(notify, force) {
     notifyDialog.show = false;
     isEditMode.value = false;
     pendingSave = null;
-    emit('save', { ...job, message: bookingSaveMessage(result, !!notify) }); // 已寫入，父層只需重新整理
+    // 已寫入，父層只需重新整理；有改期時附上 undo，由父層以 BookingScheduleRestore.offer 提供「復原」
+    const change = result?.scheduleChange;
+    const undo = change ? restoreTarget(change, { date: change.toDate, timeSlot: change.toTime, bookingPayload }) : null;
+    emit('save', { ...job, message: bookingSaveMessage(result, !!notify), undo });
   } catch (error) {
     const msg = error.message || '儲存失敗';
     console.error('儲存預約失敗:', msg);

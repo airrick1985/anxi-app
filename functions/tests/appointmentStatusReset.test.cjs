@@ -76,6 +76,38 @@ test('原本就是預約中的預約改日期 → 仍是預約中', async () => 
   assert.equal(statusNow(), '預約中');
 });
 
+test('預約中的預約改到過去日期 → 自動改為已完成', async () => {
+  reset('預約中', 5);
+  await edit({ appointmentDate: dayStr(-5) });
+  assert.equal(dateNow(), dayStr(-5));
+  assert.equal(statusNow(), '已完成');
+});
+
+test('已完成 → 誤改到未來 → 手動改回原日期 → 回到已完成', async () => {
+  reset('已完成');
+  await edit({ appointmentDate: dayStr(9) });
+  assert.equal(statusNow(), '預約中');
+  await edit({ appointmentDate: dayStr(-30) }, true); // 原日期不在批次內，後台確認後強制儲存
+  assert.equal(dateNow(), dayStr(-30));
+  assert.equal(statusNow(), '已完成');
+});
+
+test('預約中 → 誤改到過去 → 手動改回未來 → 回到預約中', async () => {
+  reset('預約中', 5);
+  await edit({ appointmentDate: dayStr(-5) });
+  await edit({ appointmentDate: dayStr(5) });
+  assert.equal(statusNow(), '預約中');
+});
+
+test('過去的預約中只改時段、已取消的改日期 → 狀態不變', async () => {
+  reset('預約中', -5);
+  await edit({ appointmentTimeSlot: '11:00' }, true);
+  assert.equal(statusNow(), '預約中');
+  reset('取消', 5);
+  await edit({ appointmentDate: dayStr(-5) }, true);
+  assert.equal(statusNow(), '取消');
+});
+
 test('強制儲存（force）也會改回預約中', async () => {
   reset('已完成');
   await edit({ appointmentDate: dayStr(5) }, true);

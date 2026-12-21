@@ -6,7 +6,8 @@
         <v-icon size="18" class="qe-toolbar-icon">mdi-file-document-edit-outline</v-icon>
         <div class="qe-title">
           <span class="qe-title-main">{{ quoteTitle(draft) }}</span>
-          <span class="qe-title-sub">{{ subscription.projectName }} · {{ subscription.systemFunction }}</span>
+          <span class="qe-title-sub">{{ titleSub }}</span>
+          <span v-if="draft.no" class="qe-badge">{{ draft.no }}</span>
           <span class="qe-badge">v{{ draft.version }}</span>
         </div>
         <span class="mac-spacer"></span>
@@ -69,6 +70,11 @@
                 >{{ t }}</button>
               </div>
             </div>
+            <label class="mac-form-row">
+              <span class="mac-form-row-label">編號</span>
+              <input v-model="draft.no" class="mac-form-input" :class="{ 'is-invalid': noError }" placeholder="自動編號" maxlength="40" autocomplete="off" />
+            </label>
+            <div v-if="noError" class="mac-form-row qe-no-error">{{ noError }}</div>
             <label class="mac-form-row">
               <span class="mac-form-row-label">日期</span>
               <input v-model="draft.date" type="date" class="mac-form-input" />
@@ -163,12 +169,12 @@
           <div class="mac-form-label">
             付款條件
             <span class="mac-spacer"></span>
-            <v-menu v-if="settings.planTemplates?.length">
+            <v-menu v-if="planTemplates.length">
               <template v-slot:activator="{ props: menuProps }">
                 <button v-bind="menuProps" type="button" class="mac-btn mac-btn--sm"><v-icon size="14">mdi-format-list-bulleted</v-icon><span>範本</span></button>
               </template>
               <v-list density="compact">
-                <v-list-item v-for="(t, i) in settings.planTemplates" :key="i" :title="t.name" @click="applyTemplate(t)"></v-list-item>
+                <v-list-item v-for="(t, i) in planTemplates" :key="i" :title="t.name" @click="applyTemplate(t)"></v-list-item>
               </v-list>
             </v-menu>
             <button type="button" class="mac-btn mac-btn--sm" @click="openTemplateDialog('plan')"><v-icon size="14">mdi-content-save-outline</v-icon><span>存範本</span></button>
@@ -197,7 +203,7 @@
               </div>
               <div class="qe-plan-row" :class="p.base === 'date' ? 'is-date' : 'is-base'">
                 <select v-model="p.base" class="mac-form-input mac-form-select">
-                  <option v-for="b in PLAN_BASES" :key="b.value" :value="b.value">{{ b.title }}</option>
+                  <option v-for="b in planBases" :key="b.value" :value="b.value">{{ b.title }}</option>
                 </select>
                 <input v-if="p.base === 'date'" v-model="p.fixedDate" type="date" class="mac-form-input" />
                 <template v-else>
@@ -296,9 +302,9 @@ import { jsPDF } from 'jspdf';
 import QuoteSheet from './QuoteSheet.vue';
 import QuoteImageLibrary from './QuoteImageLibrary.vue';
 import BillToSuggest from './BillToSuggest.vue';
-import { quoteTotals, buildInstallments, PLAN_BASES } from '@/utils/subscriptionPipeline';
+import { quoteTotals, buildInstallments, planBasesOf } from '@/utils/subscriptionPipeline';
 import { printImage } from '@/utils/printImageA3';
-import { quoteFileBase, quoteTitle, QUOTE_TITLES } from './quoteDefaults';
+import { quoteFileBase, quoteTitle, QUOTE_TITLES, kindOf, caseTitle, planFitsKind, adaptPlan } from './quoteDefaults';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -307,7 +313,8 @@ const props = defineProps({
   settings: { type: Object, required: true },
   copySources: { type: Array, default: () => [] },
   billToHistory: { type: Array, default: () => [] },
-  onSave: { type: Function, required: true },          // async (quote)
+  takenNos: { type: Array, default: () => [] },        // 其他報價單已使用的編號
+  onSave: { type: Function, required: true },          // async (quote) => 已儲存的報價（含編號）
   onAttachPdf: { type: Function, required: true },     // async (blob, fileName, quote)
   onSaveTemplate: { type: Function, required: true },  // async (kind: 'plan'|'notes', name, value)
 });
@@ -335,16 +342,32 @@ const sheetHeight = ref(1123);
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
-// 版本判斷只看內容欄位
+// 專案服務與訂閱的付款條件基準不同，範本只列適用的
+const kind = computed(() => kindOf(props.subscription));
+const planBases = computed(() => planBasesOf(kind.value));
+const planTemplates = computed(() => (props.settings.planTemplates || []).filter(t => planFitsKind(t.plan, kind.value)));
+const titleSub = computed(() => (
+  kind.value === 'service'
+    ? [caseTitle(props.subscription), props.subscription.billTo?.name].filter(Boolean).join(' · ')
+    : `${props.subscription.projectName} · ${props.subscription.systemFunction}`
+));
+
+// 版本判斷只看內容欄位（編號可手動修改，也算內容）
 function contentOf(q) {
   const { version, pdfVersion, ...rest } = q;
-  return JSON.stringify(rest);
+  return JSON.stringify({ ...rest, no: (rest.no || '').trim() });
 }
+
+const noError = computed(() => {
+  const no = (draft.value?.no || '').trim();
+  return no && props.takenNos.includes(no) ? `編號 ${no} 已被其他報價單使用` : '';
+});
 
 watch(() => props.modelValue, (open) => {
   previewSheet.value?.select(null);
   if (!open) return;
   draft.value = clone(props.quote);
+  draft.value.no = draft.value.no || '';
   if (!Array.isArray(draft.value.images)) draft.value.images = [];
   appliedTemplate.value = { notes: '', plan: '' };
   savedSnapshot.value = contentOf(draft.value);
@@ -390,7 +413,8 @@ function moveItem(i) {
 
 function addPlanRow() {
   const n = draft.value.plan.length + 1;
-  draft.value.plan.push({ label: `第${n}期`, mode: 'percent', value: 0, base: 'activated', offset: 0, offsetUnit: 'day', fixedDate: '' });
+  const base = kind.value === 'service' ? 'delivered' : 'activated';
+  draft.value.plan.push({ label: `第${n}期`, mode: 'percent', value: 0, base, offset: 0, offsetUnit: 'day', fixedDate: '' });
 }
 
 function applyTemplate(t) {
@@ -403,7 +427,7 @@ function applyCopy(src) {
   const q = src.quote;
   draft.value.items = clone(q.items || []);
   draft.value.notes = q.notes || '';
-  draft.value.plan = clone(q.plan || []);
+  draft.value.plan = adaptPlan(q.plan, kind.value);
   draft.value.discountedTotal = q.discountedTotal || 0;
   draft.value.images = clone(q.images || []);
 }
@@ -500,14 +524,21 @@ onBeforeUnmount(() => resizeObserver?.disconnect());
 
 // --- 儲存 / 匯出 ---
 async function persistIfDirty() {
+  if (noError.value) throw new Error(noError.value);
+  draft.value.no = (draft.value.no || '').trim();
   const content = contentOf(draft.value);
-  if (content === savedSnapshot.value) return;
-  // 已存過 PDF 的版本被修改 → 新版號
-  const bumped = draft.value.pdfVersion > 0 && draft.value.pdfVersion === draft.value.version;
+  // 尚未取號（或清空編號要重新取號）的報價單即使沒改內容也要先存，匯出的檔案才有編號
+  if (content === savedSnapshot.value && draft.value.no) return;
+  // 已存過 PDF 的版本被修改（內容變動，或把既有編號改掉）→ 新版號；原本沒編號、這次才取號不算
+  const before = JSON.parse(savedSnapshot.value);
+  const changed = contentOf({ ...draft.value, no: '' }) !== contentOf({ ...before, no: '' }) || (!!before.no && before.no !== draft.value.no);
+  const bumped = changed && draft.value.pdfVersion > 0 && draft.value.pdfVersion === draft.value.version;
   const next = { ...clone(draft.value), version: draft.value.version + (bumped ? 1 : 0) };
-  await props.onSave(next);
+  const saved = await props.onSave(next);
   draft.value.version = next.version;
-  savedSnapshot.value = content;
+  if (saved?.no) draft.value.no = saved.no;
+  savedSnapshot.value = contentOf(draft.value);
+  await nextTick();
 }
 
 async function save() {
@@ -799,6 +830,16 @@ function close() {
 }
 .qe-plan-row.is-date {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.qe-no-error {
+  color: #d32f2f;
+  font-size: 12px;
+  min-height: 0;
+  padding-top: 4px;
+  padding-bottom: 6px;
+}
+.mac-form-input.is-invalid {
+  border-color: #d32f2f;
 }
 .qe-warning {
   margin: 6px 4px 0;

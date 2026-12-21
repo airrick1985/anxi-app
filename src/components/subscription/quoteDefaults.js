@@ -1,5 +1,5 @@
 // 報價單設定預設值與新報價單產生（訂閱管理）
-import { taiwanToday } from '@/utils/subscriptionPipeline';
+import { taiwanToday, planBasesOf } from '@/utils/subscriptionPipeline';
 
 export const DEFAULT_QUOTE_SETTINGS = {
   companyName: '安熙智慧有限公司',
@@ -37,7 +37,33 @@ export const DEFAULT_PLAN = [
   { label: '第1期', mode: 'percent', value: 100, base: 'activated', offset: 0, offsetUnit: 'day', fixedDate: '' },
 ];
 
+// 專案服務預設：交付後一次付清
+export const DEFAULT_SERVICE_PLAN = [
+  { label: '第1期', mode: 'percent', value: 100, base: 'delivered', offset: 0, offsetUnit: 'day', fixedDate: '' },
+];
+
 const clone = (v) => JSON.parse(JSON.stringify(v));
+
+export const kindOf = (sub) => (sub?.kind === 'service' ? 'service' : 'subscription');
+
+// 案件名稱：訂閱「系統(建案)」、專案服務用服務名稱
+export function caseTitle(sub) {
+  if (kindOf(sub) === 'service') return sub.serviceName || '';
+  return `${sub?.systemFunction || ''}(${sub?.projectName || ''})`;
+}
+
+// 付款條件可否用在這類案件（訂閱沒有「交付後」，專案服務沒有「啟用後／首次有效預約後」）
+export function planFitsKind(plan, kind) {
+  const bases = planBasesOf(kind).map(b => b.value);
+  return (plan || []).every(p => bases.includes(p.base));
+}
+
+// 複製其他類型案件的付款條件時，把不適用的基準換成本類型的「完成點」
+export function adaptPlan(plan, kind) {
+  const bases = planBasesOf(kind).map(b => b.value);
+  const fallback = kind === 'service' ? 'delivered' : 'activated';
+  return clone(plan || []).map(p => (bases.includes(p.base) ? p : { ...p, base: fallback }));
+}
 
 export function mergeQuoteSettings(saved) {
   const { updatedAt, ...s } = saved || {};
@@ -52,9 +78,11 @@ export function mergeQuoteSettings(saved) {
   };
 }
 
-// 新報價：續約時沿用上一輪的標題、品項、備註、付款條件
+// 新報價：續約時沿用上一輪的標題、品項、備註、付款條件；專案服務「從舊案複製」時沿用來源報價（sub.quoteSeed）
 export function newQuote(sub, settings, prevQuote = null) {
   const billTo = sub.billTo || {};
+  const kind = kindOf(sub);
+  prevQuote = prevQuote || sub.quoteSeed || null;
   const base = {
     version: 1,
     pdfVersion: 0,
@@ -77,8 +105,18 @@ export function newQuote(sub, settings, prevQuote = null) {
       items: clone(prevQuote.items || []),
       discountedTotal: prevQuote.discountedTotal || 0,
       notes: prevQuote.notes || '',
-      plan: clone(prevQuote.plan || DEFAULT_PLAN),
+      plan: adaptPlan(prevQuote.plan || DEFAULT_PLAN, kind),
       images: clone(prevQuote.images || []),
+    };
+  }
+  if (kind === 'service') {
+    return {
+      ...base,
+      items: [{ name: sub.serviceName || '', desc: '', amount: 0 }],
+      discountedTotal: 0,
+      notes: '',
+      plan: clone(DEFAULT_SERVICE_PLAN),
+      images: [],
     };
   }
   return {
@@ -94,9 +132,10 @@ export function newQuote(sub, settings, prevQuote = null) {
   };
 }
 
-// 檔名：{買受人}-{第一品項}-{報價單|請款單}-{日期}
+// 檔名：{買受人}-{第一品項}-{報價單|請款單}-{日期}-{編號}
 export function quoteFileBase(quote, sub) {
   const who = quote.billTo?.name || sub.projectName || '報價';
-  const what = quote.items?.[0]?.name || `${sub.systemFunction}(${sub.projectName})`;
-  return `${who}-${what}-${quoteTitle(quote)}-${quote.date}`.replace(/[\\/:*?"<>|]/g, '_');
+  const what = quote.items?.[0]?.name || caseTitle(sub);
+  const no = quote.no ? `-${quote.no}` : '';
+  return `${who}-${what}-${quoteTitle(quote)}-${quote.date}${no}`.replace(/[\\/:*?"<>|]/g, '_');
 }

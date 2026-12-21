@@ -15,11 +15,34 @@
           <v-icon :start="!mobile">mdi-cog-outline</v-icon>
           <span v-if="!mobile">報價單設定</span>
         </v-btn>
-        <v-btn color="white" :icon="mobile" @click="openEditDialog()">
-          <v-icon :start="!mobile">mdi-plus</v-icon>
-          <span v-if="!mobile">新增訂閱</span>
-        </v-btn>
+        <v-menu>
+          <template v-slot:activator="{ props: menuProps }">
+            <v-btn v-bind="menuProps" color="white" :icon="mobile">
+              <v-icon :start="!mobile">mdi-plus</v-icon>
+              <span v-if="!mobile">新增</span>
+            </v-btn>
+          </template>
+          <v-list density="compact">
+            <v-list-item title="訂閱" prepend-icon="mdi-calendar-star" @click="openEditDialog()"></v-list-item>
+            <v-list-item title="專案服務" prepend-icon="mdi-briefcase-outline" @click="openServiceDialog()"></v-list-item>
+          </v-list>
+        </v-menu>
       </v-toolbar>
+
+      <v-tabs v-model="pageTab" density="compact" color="primary">
+        <v-tab value="cases">案件</v-tab>
+        <v-tab value="quotes">報價單紀錄</v-tab>
+      </v-tabs>
+      <v-divider></v-divider>
+
+      <QuoteRecordList v-if="pageTab === 'quotes'" :records="quoteRecords" :loading="loading" @open="openQuoteRecord" />
+
+      <div v-show="pageTab === 'cases'">
+      <div class="kind-bar">
+        <v-btn-toggle v-model="kindFilter" mandatory density="compact" color="primary" variant="outlined" divided>
+          <v-btn v-for="k in KIND_TABS" :key="k.value" :value="k.value" size="small">{{ k.title }}</v-btn>
+        </v-btn-toggle>
+      </div>
 
       <!-- 階段卡 -->
       <div class="stage-cards">
@@ -45,7 +68,7 @@
           <v-col cols="12" md="4">
             <v-text-field
               v-model="search"
-              label="搜尋建案、系統、買受人、聯絡人或發票號碼..."
+              label="搜尋建案、服務、買受人、聯絡人或發票號碼..."
               prepend-inner-icon="mdi-magnify"
               variant="outlined"
               density="compact"
@@ -53,7 +76,7 @@
               clearable
             ></v-text-field>
           </v-col>
-          <v-col cols="6" sm="4" md="3">
+          <v-col v-if="kindFilter !== 'service'" cols="6" sm="4" md="3">
             <v-select
               v-model="statusFilter"
               :items="statusFilterOptions"
@@ -67,7 +90,7 @@
               closable-chips
             ></v-select>
           </v-col>
-          <v-col cols="6" sm="4" md="3">
+          <v-col v-if="kindFilter !== 'service'" cols="6" sm="4" md="3">
             <v-select
               v-model="systemFilter"
               :items="masterData.systemFunctions"
@@ -110,12 +133,18 @@
         @click:row="(e, { item }) => openDrawer(item)"
       >
         <template v-slot:item.status="{ item }">
-          <v-chip :color="item.color" size="small" label>{{ item.status }}</v-chip>
+          <v-chip v-if="item.kind !== 'service'" :color="item.color" size="small" label>{{ item.status }}</v-chip>
+          <span v-else class="text-grey">—</span>
         </template>
 
-        <template v-slot:item.projectName="{ item }">
-          <div class="font-weight-medium">{{ item.projectName }}</div>
-          <div v-if="item.billTo?.name" class="text-caption text-grey text-no-wrap">{{ item.billTo.name }}</div>
+        <template v-slot:item.displayName="{ item }">
+          <div class="font-weight-medium">{{ item.displayName }}</div>
+          <div v-if="item.displaySub" class="text-caption text-grey text-no-wrap">{{ item.displaySub }}</div>
+        </template>
+
+        <template v-slot:item.systemFunction="{ item }">
+          <v-chip v-if="item.kind === 'service'" color="deep-purple" size="small" label variant="tonal">專案服務</v-chip>
+          <template v-else>{{ item.systemFunction }}</template>
         </template>
 
         <template v-slot:item.stageRank="{ item }">
@@ -126,7 +155,7 @@
             <span v-if="item.cycles.length > 1" class="text-caption text-grey">第{{ item.cycles[item.cycles.length - 1].no }}輪</span>
             <span v-if="item.pipeline.installmentCount > 1" class="text-caption text-grey">{{ item.pipeline.installmentNo }}/{{ item.pipeline.installmentCount }} 期</span>
           </div>
-          <div class="progress-bar mt-1" :title="PROGRESS_LABELS.join(' → ')">
+          <div class="progress-bar mt-1" :title="(item.kind === 'service' ? SERVICE_PROGRESS_LABELS : PROGRESS_LABELS).join(' → ')">
             <span
               v-for="(label, i) in PROGRESS_LABELS"
               :key="i"
@@ -226,10 +255,11 @@
         </template>
         <template v-slot:no-data>
           <div class="pa-4 text-center">
-            <p>目前沒有任何訂閱紀錄</p>
+            <p>目前沒有任何紀錄</p>
           </div>
         </template>
       </v-data-table>
+      </div>
     </v-card>
 
     <!-- 訂閱資料 -->
@@ -362,13 +392,21 @@
       <v-card>
         <v-card-title class="text-h6 d-flex align-center bg-red-lighten-4">
           <v-icon start color="red-darken-2">mdi-alert-circle-outline</v-icon>
-          確認刪除訂閱
+          {{ itemToDelete.kind === 'service' ? '確認刪除專案服務' : '確認刪除訂閱' }}
         </v-card-title>
         <v-card-text>
-          您確定要刪除這筆訂閱紀錄嗎？<br>
-          <br>
-          <strong>建案:</strong> {{ itemToDelete.projectName }} <br>
-          <strong>系統:</strong> {{ itemToDelete.systemFunction }} <br>
+          <template v-if="itemToDelete.kind === 'service'">
+            您確定要刪除這筆專案服務嗎？<br>
+            <br>
+            <strong>服務:</strong> {{ itemToDelete.serviceName }} <br>
+            <strong>買受人:</strong> {{ itemToDelete.billTo?.name || '—' }} <br>
+          </template>
+          <template v-else>
+            您確定要刪除這筆訂閱紀錄嗎？<br>
+            <br>
+            <strong>建案:</strong> {{ itemToDelete.projectName }} <br>
+            <strong>系統:</strong> {{ itemToDelete.systemFunction }} <br>
+          </template>
           <br>
           此操作無法復原。
         </v-card-text>
@@ -383,10 +421,12 @@
     <PipelineDrawer
       v-model="drawerOpen"
       :subscription="drawerSub"
+      :initial-cycle-no="drawerCycleNo"
       :first-appointment-date="drawerSub ? earliestAppointmentMap[drawerSub.projectId] || '' : ''"
       :settings="quoteSettings"
       :copy-sources="copySources"
       :bill-to-history="billToHistory"
+      :quote-nos="quoteNos"
       :user="currentUser"
       :admin-key="adminKey"
       :project-id-validator="(id, s) => projectIdError(id, s.projectName, s.id, true)"
@@ -394,6 +434,18 @@
       @updated="loadData"
       @edit="openEditDialog"
       @settings-saved="quoteSettings = mergeQuoteSettings($event)"
+    />
+
+    <ServiceCaseDialog
+      v-model="serviceDialog"
+      :item="serviceItem"
+      :project-names="masterData.projectNames"
+      :resolve-project-id="(name) => knownProjectByName(name)?.id || ''"
+      :copy-sources="copySources"
+      :bill-to-history="billToHistory"
+      :user="currentUser"
+      :admin-key="adminKey"
+      @saved="onServiceSaved"
     />
 
     <QuoteSettingsDialog
@@ -411,6 +463,8 @@ import { useDisplay } from 'vuetify';
 import { useUserStore } from '@/store/user';
 import {
   fetchAllSubscriptions,
+  fetchAllServiceProjects,
+  deleteServiceProject,
   fetchMasterDataForSubscriptionForm,
   fetchEarliestValidAppointmentDates,
   fetchSubscriptionQuoteSettings,
@@ -422,10 +476,12 @@ import {
   updateProjectSalesSettings,
 } from '@/api.js';
 import {
-  STAGES, PROGRESS_LABELS, legacyToCycles, currentCycleOf, cycleSummary, createCycle,
-  taiwanToday, diffDays,
+  STAGES, PROGRESS_LABELS, SERVICE_PROGRESS_LABELS, legacyToCycles, normalizeCycle, currentCycleOf, cycleSummary, createCycle,
+  quoteTotals, quoteStatusOf, taiwanToday, diffDays,
 } from '@/utils/subscriptionPipeline';
 import PipelineDrawer from '@/components/subscription/PipelineDrawer.vue';
+import ServiceCaseDialog from '@/components/subscription/ServiceCaseDialog.vue';
+import QuoteRecordList from '@/components/subscription/QuoteRecordList.vue';
 import QuoteSettingsDialog from '@/components/subscription/QuoteSettingsDialog.vue';
 import AttachmentField from '@/components/subscription/AttachmentField.vue';
 import UploadDropZone from '@/components/subscription/UploadDropZone.vue';
@@ -442,6 +498,10 @@ const loading = ref(true);
 const saving = ref(false);
 const search = ref('');
 const subscriptions = ref([]);
+// 專案服務：不需訂閱的客製服務，與訂閱共用報價單與請款流程
+const services = ref([]);
+const cases = computed(() => [...subscriptions.value, ...services.value]);
+const pageTab = ref('cases');
 const masterData = ref({ projectNames: [], systemFunctions: [] });
 const projects = ref([]);
 const quoteSettings = ref(mergeQuoteSettings(null));
@@ -450,18 +510,36 @@ const quoteSettings = ref(mergeQuoteSettings(null));
 const statusFilter = ref([]);
 const systemFilter = ref([]);
 const stageFilter = ref('all');
+const kindFilter = ref('all');
+const KIND_TABS = [
+  { value: 'all', title: '全部' },
+  { value: 'subscription', title: '訂閱' },
+  { value: 'service', title: '專案服務' },
+];
 const statusFilterOptions = ['啟用中', '即將到期', '已到期', '尚未啟用', '未啟用'];
 
 const hasActiveFilters = computed(() =>
-  statusFilter.value.length > 0 || systemFilter.value.length > 0 || !!search.value || stageFilter.value !== 'all'
+  statusFilter.value.length > 0 || systemFilter.value.length > 0 || !!search.value || stageFilter.value !== 'all' || kindFilter.value !== 'all'
 );
 
 function clearFilters() {
   statusFilter.value = [];
   systemFilter.value = [];
   stageFilter.value = 'all';
+  kindFilter.value = 'all';
   search.value = '';
 }
+
+// 訂閱狀態／系統功能只適用訂閱
+watch(kindFilter, (kind) => {
+  if (kind === 'service') {
+    statusFilter.value = [];
+    systemFilter.value = [];
+  }
+  if ((kind === 'service' && stageFilter.value === 'activated') || (kind === 'subscription' && stageFilter.value === 'delivered')) {
+    stageFilter.value = 'all';
+  }
+});
 
 function stageMeta(key) {
   return STAGES.find(s => s.key === key) || STAGES[0];
@@ -505,23 +583,28 @@ function shownInvoices(item) {
   return list.slice(0, INVOICE_SHOWN);
 }
 
-const rows = computed(() => subscriptions.value.map(sub => {
-  const pipeline = cycleSummary(currentCycleOf(sub.cycles), { firstAppointmentDate: earliestAppointmentMap.value[sub.projectId] || '' });
+const rows = computed(() => cases.value.map(sub => {
+  const service = sub.kind === 'service';
+  const earliest = service ? '' : earliestAppointmentMap.value[sub.projectId] || '';
+  const pipeline = cycleSummary(currentCycleOf(sub.cycles), { firstAppointmentDate: earliest });
   return {
     ...sub,
     pipeline,
     stageRank: STAGES.findIndex(s => s.key === pipeline.stage),
     nextDate: pipeline.date,
-    earliestAppointmentDate: earliestAppointmentMap.value[sub.projectId] || '',
+    earliestAppointmentDate: earliest,
     invoices: invoicesOf(sub.cycles),
+    displayName: service ? sub.serviceName : sub.projectName,
+    displaySub: service ? [sub.billTo?.name, sub.projectName].filter(Boolean).join(' · ') : sub.billTo?.name || '',
   };
 }));
 
 const baseFilteredRows = computed(() => {
   const keyword = (search.value || '').trim().toLowerCase();
   return rows.value.filter(item => {
+    if (kindFilter.value !== 'all' && item.kind !== kindFilter.value) return false;
     if (keyword) {
-      const text = [item.projectName, item.systemFunction, item.contactName, item.contactPhone, item.billTo?.name, item.remarks]
+      const text = [item.projectName, item.serviceName, item.systemFunction, item.contactName, item.contactPhone, item.billTo?.name, item.remarks]
         .filter(Boolean).join(' ').toLowerCase();
       if (!text.includes(keyword) && !item.invoices.some(invoiceMatched)) return false;
     }
@@ -536,17 +619,24 @@ const baseFilteredRows = computed(() => {
   });
 });
 
+// 未成交只在點「未成交」階段卡時列出，不計入「全部」
 const filteredRows = computed(() => (
   stageFilter.value === 'all'
-    ? baseFilteredRows.value
+    ? baseFilteredRows.value.filter(r => r.pipeline.stage !== 'lost')
     : baseFilteredRows.value.filter(r => r.pipeline.stage === stageFilter.value)
 ));
 
+// 「待啟用」只有訂閱、「待交付」只有專案服務
+const shownStages = computed(() => STAGES.filter(s => !(
+  (kindFilter.value === 'service' && s.key === 'activated') || (kindFilter.value === 'subscription' && s.key === 'delivered')
+)));
+
 const stageCards = computed(() => {
   const list = baseFilteredRows.value;
+  const active = list.filter(r => r.pipeline.stage !== 'lost');
   return [
-    { key: 'all', label: '全部', color: '', count: list.length, overdue: list.filter(r => r.pipeline.overdue).length },
-    ...STAGES.map(s => {
+    { key: 'all', label: '全部', color: '', count: active.length, overdue: active.filter(r => r.pipeline.overdue).length },
+    ...shownStages.value.map(s => {
       const inStage = list.filter(r => r.pipeline.stage === s.key);
       return { ...s, count: inStage.length, overdue: inStage.filter(r => r.pipeline.overdue).length };
     }),
@@ -571,9 +661,15 @@ function statusRank(item) {
   return 5;
 }
 
-const headers = [
+// 只看專案服務時，隱藏訂閱專用的欄位
+const SUBSCRIPTION_ONLY_COLUMNS = ['status', 'systemFunction', 'currentUserLimit', 'endDate', 'earliestAppointmentDate'];
+const headers = computed(() => ALL_HEADERS
+  .filter(h => kindFilter.value !== 'service' || !SUBSCRIPTION_ONLY_COLUMNS.includes(h.key))
+  .map(h => (h.key === 'displayName' ? { ...h, title: kindFilter.value === 'subscription' ? '建案名稱' : (kindFilter.value === 'service' ? '服務名稱' : '案件') } : h)));
+
+const ALL_HEADERS = [
   { title: '狀態', key: 'status', width: 110, sortRaw: (a, b) => (statusRank(a) - statusRank(b)) || compareDatesEmptyLast(a.endDate, b.endDate) },
-  { title: '建案名稱', key: 'projectName', minWidth: 130 },
+  { title: '案件', key: 'displayName', minWidth: 130 },
   { title: '系統功能', key: 'systemFunction', minWidth: 100 },
   { title: '進度', key: 'stageRank', minWidth: 150, sortRaw: (a, b) => (a.stageRank - b.stageRank) || compareDatesEmptyLast(a.nextDate, b.nextDate) },
   { title: '下一步', key: 'nextDate', minWidth: 170, sort: compareDatesEmptyLast },
@@ -621,30 +717,97 @@ function earliestVsDueText(item) {
 // --- 抽屜 ---
 const drawerOpen = ref(false);
 const drawerSubId = ref(null);
+const drawerCycleNo = ref(null);
 const drawerSub = computed(() => rows.value.find(r => r.id === drawerSubId.value) || null);
 
-function openDrawer(item) {
+function openDrawer(item, cycleNo = null) {
   drawerSubId.value = item.id;
+  drawerCycleNo.value = cycleNo;
   drawerOpen.value = true;
 }
 
 // 報價單「從其他報價複製」來源
 const copySources = computed(() => {
   const list = [];
-  subscriptions.value.forEach(s => {
+  cases.value.forEach(s => {
     s.cycles.forEach(c => {
-      if (c.quote) {
-        list.push({ title: `${s.projectName} · ${s.systemFunction} · 第${c.no}輪 · ${c.quote.date}`, quote: c.quote });
-      }
+      if (!c.quote) return;
+      const name = s.kind === 'service'
+        ? [s.serviceName, s.billTo?.name].filter(Boolean).join(' · ')
+        : `${s.projectName} · ${s.systemFunction} · 第${c.no}輪`;
+      list.push({ title: `${name} · ${c.quote.date}`, quote: c.quote, sub: s });
     });
   });
   return list.sort((a, b) => (b.quote.date || '').localeCompare(a.quote.date || ''));
 });
 
+// --- 報價單紀錄：訂閱各輪與專案服務，一張報價單一列 ---
+const isPdf = (att) => /pdf/i.test(att.contentType || '') || /\.pdf$/i.test(att.name || '');
+
+const quoteRecords = computed(() => {
+  const list = [];
+  rows.value.forEach(r => {
+    const service = r.kind === 'service';
+    r.cycles.forEach(c => {
+      if (!c.quote) return;
+      const q = c.quote;
+      const pdfs = (c.steps.quote.attachments || []).filter(isPdf);
+      list.push({
+        key: `${r.id}-${c.id}`,
+        caseId: r.id,
+        kind: r.kind,
+        cycleNo: c.no,
+        no: q.no || '',
+        billToName: q.billTo?.name || r.billTo?.name || '',
+        caseName: r.displayName,
+        caseSub: service ? r.projectName || '' : `${r.systemFunction}${r.cycles.length > 1 ? ` · 第${c.no}輪` : ''}`,
+        firstItem: q.items?.[0]?.name || '',
+        amount: quoteTotals(q).finalAmount,
+        version: q.version,
+        date: q.date || '',
+        status: quoteStatusOf(c, { firstAppointmentDate: r.earliestAppointmentDate }),
+        pdf: pdfs[pdfs.length - 1] || null,
+      });
+    });
+  });
+  return list;
+});
+
+// 報價單編號可手動修改，存檔前檢查是否與其他報價單重複
+const quoteNos = computed(() => {
+  const list = [];
+  cases.value.forEach(s => s.cycles.forEach(c => {
+    if (c.quote?.no) list.push({ no: c.quote.no, caseId: s.id, cycleId: c.id });
+  }));
+  return list;
+});
+
+function openQuoteRecord(record) {
+  openDrawer({ id: record.caseId }, record.cycleNo);
+}
+
+// --- 專案服務 ---
+const serviceDialog = ref(false);
+const serviceItem = ref(null);
+
+function openServiceDialog(item = null) {
+  serviceItem.value = item;
+  serviceDialog.value = true;
+}
+
+async function onServiceSaved({ id, isNew }) {
+  await loadData();
+  if (isNew) {
+    kindFilter.value = kindFilter.value === 'subscription' ? 'all' : kindFilter.value;
+    pageTab.value = 'cases';
+    openDrawer({ id });
+  }
+}
+
 // 歷史買受人：同公司名稱＋統編合併為一筆
 const billToHistory = computed(() => {
   const map = new Map();
-  subscriptions.value.forEach(s => {
+  cases.value.forEach(s => {
     const name = (s.billTo?.name || '').trim();
     if (!name) return;
     const taxId = (s.billTo.taxId || '').trim();
@@ -682,17 +845,35 @@ async function loadData() {
   }
   if (subscriptions.value.length === 0) loading.value = true;
   try {
-    const [subs, mData, settings] = await Promise.all([
+    const [subs, mData, settings, svcs] = await Promise.all([
       fetchAllSubscriptions(adminKey.value),
       fetchMasterDataForSubscriptionForm(adminKey.value),
       fetchSubscriptionQuoteSettings().catch(() => null),
+      fetchAllServiceProjects(adminKey.value).catch((e) => {
+        console.warn('載入專案服務失敗:', e);
+        return [];
+      }),
     ]);
+
+    services.value = svcs.map(svc => {
+      const cycles = (svc.cycles || []).map(c => normalizeCycle({ ...c, kind: 'service' })).sort((a, b) => a.no - b.no);
+      return {
+        ...svc,
+        kind: 'service',
+        serviceName: svc.serviceName || '',
+        projectName: svc.projectName || '',
+        projectId: svc.projectId || '',
+        billTo: { name: '', taxId: '', ...(svc.billTo || {}) },
+        cycles: cycles.length ? cycles : [{ ...createCycle(1, 'service'), id: 'CYC-1' }],
+      };
+    });
 
     subscriptions.value = subs.map(sub => {
       const cycles = legacyToCycles(sub);
       const days = sub.startDate && sub.endDate ? (diffDays(sub.endDate, sub.startDate) + 1) : null;
       return {
         ...sub,
+        kind: 'subscription',
         billTo: { name: '', taxId: '', ...(sub.billTo || {}) },
         // 無任何紀錄的訂閱給一個固定 id 的第 1 輪，首次操作時寫入
         cycles: cycles.length ? cycles : [{ ...createCycle(1), id: 'CYC-1' }],
@@ -832,6 +1013,10 @@ watch(() => editedItem.value.projectName, (newName) => {
 });
 
 function openEditDialog(item) {
+  if (item?.kind === 'service') {
+    openServiceDialog(item);
+    return;
+  }
   isEditing.value = !!item;
   fileToUpload.value = null;
   if (newIconPreview.value) {
@@ -906,6 +1091,7 @@ const fileToBase64 = (file) => new Promise((resolve, reject) => {
 const DERIVED_FIELDS = [
   'pipeline', 'stageRank', 'nextDate', 'earliestAppointmentDate', 'nextAgreedDate',
   'status', 'color', 'durationDays', 'currentUserLimit', 'iconUrl', 'cycles', 'invoices',
+  'kind', 'displayName', 'displaySub',
 ];
 
 async function save() {
@@ -991,7 +1177,8 @@ async function save() {
 async function confirmDelete() {
   saving.value = true;
   try {
-    await deleteSubscription(itemToDelete.value.id, adminKey.value);
+    if (itemToDelete.value.kind === 'service') await deleteServiceProject(itemToDelete.value.id, adminKey.value);
+    else await deleteSubscription(itemToDelete.value.id, adminKey.value);
     if (drawerSubId.value === itemToDelete.value.id) drawerOpen.value = false;
     closeDeleteDialog();
     await loadData();
@@ -1023,6 +1210,15 @@ async function confirmDelete() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 類型切換 */
+.kind-bar {
+  padding: 12px 16px 0;
+}
+.kind-bar :deep(.v-btn) {
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 /* 階段卡 */

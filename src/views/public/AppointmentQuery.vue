@@ -136,6 +136,8 @@
       </v-card>
     </v-dialog>
 
+    <BookingScheduleRestore ref="scheduleUndoRef" @restored="handleSaveAppointment" />
+
     <v-snackbar v-model="snackbar.visible" :timeout="3000" :color="snackbar.color" location="top">
       {{ snackbar.text }}
     </v-snackbar>
@@ -159,6 +161,7 @@ import { useDate } from 'vuetify';
 // ✓ 新增：引入 userStore
 import { useUserStore } from '@/store/user';
 import AppointmentDetailsDialog from '@/components/AppointmentDetailsDialog.vue';
+import BookingScheduleRestore from '@/components/BookingScheduleRestore.vue';
 
 const dateAdapter = useDate();
 // ✓ 新增：建立 userStore 實例
@@ -330,9 +333,11 @@ watch(isDialogVisible, (visible) => {
 });
 
 // 對話框已寫入並處理修改通知，這裡只重新查詢
+const scheduleUndoRef = ref(null); // 改期後的「復原」提示
 async function handleSaveAppointment(payload) {
   isDialogVisible.value = false;
-  showSnackbar(payload?.message?.text || '儲存成功！', payload?.message?.color || 'success');
+  if (payload?.undo) scheduleUndoRef.value?.offer(payload.message, payload.undo);
+  else showSnackbar(payload?.message?.text || '儲存成功！', payload?.message?.color || 'success');
   await handleSearch();
 }
 

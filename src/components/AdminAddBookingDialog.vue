@@ -510,6 +510,7 @@
       @save="handleSaveChangesFromDialog"
       @cancel-appointment="promptCancelBooking"
     />
+    <BookingScheduleRestore ref="scheduleUndoRef" @restored="handleSaveChangesFromDialog" />
 
     <v-dialog v-model="isOverbookingConfirmDialogVisible" max-width="500px" persistent>
         <v-card>
@@ -634,6 +635,7 @@ import '@vuepic/vue-datepicker/dist/main.css';      // ✓ 新增
 import { format, parseISO } from 'date-fns';
 
 import AppointmentDetailsDialog from '@/components/AppointmentDetailsDialog.vue';
+import BookingScheduleRestore from '@/components/BookingScheduleRestore.vue';
 import DynamicFormRenderer from '@/components/DynamicFormRenderer.vue';
 import { useUserStore } from '@/store/user';
 import { useProjectStore } from '@/store/projectStore';
@@ -824,8 +826,10 @@ const completedAppointmentDetails = ref(null); // 用來儲存已完成的預約
 const errorAlert = reactive({ show: false, type: 'error', text: '' });
 
 // 對話框已寫入並處理修改通知，這裡只重新載入戶別資料
-async function handleSaveChangesFromDialog() {
+const scheduleUndoRef = ref(null); // 改期後的「復原」提示
+async function handleSaveChangesFromDialog(payload) {
     isDetailsDialogVisible.value = false;
+    if (payload?.undo) scheduleUndoRef.value?.offer(payload.message, payload.undo);
     await onUnitChange(formStep1.unitId);
 }
 

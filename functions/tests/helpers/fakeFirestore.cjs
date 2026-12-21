@@ -11,6 +11,12 @@ const validateWrite = (path, data, merge) => {
 
 const getPath = (data, segments) => segments.reduce((value, key) => (value == null ? value : value[key]), data);
 
+// Timestamp／Date 依時間值比對（與正式 Firestore 相同），其餘用嚴格相等
+const comparable = (value) => {
+  if (value && typeof value.toMillis === 'function') return `ts:${value.toMillis()}`;
+  return value instanceof Date ? `ts:${value.getTime()}` : value;
+};
+
 function matches(doc, { field, op, value }) {
   const isPathObject = field instanceof FieldPath;
   if (isPathObject && field.isEqual(FieldPath.documentId())) {
@@ -21,7 +27,7 @@ function matches(doc, { field, op, value }) {
   if (op === 'in') return value.includes(actual);
   if (op === 'array-contains') return Array.isArray(actual) && actual.includes(value);
   if (op === 'array-contains-any') return Array.isArray(actual) && actual.some(item => value.includes(item));
-  if (op === '==') return actual === value;
+  if (op === '==') return comparable(actual) === comparable(value);
   throw new Error(`假 Firestore 不支援查詢條件: ${op}`);
 }
 

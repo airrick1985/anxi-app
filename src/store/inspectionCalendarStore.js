@@ -300,7 +300,6 @@ export const useInspectionCalendarStore = defineStore('inspectionCalendar', () =
       if (import.meta.env.DEV) console.warn(`[inspectionCalendarStore] prefetch ${label} 失敗（忽略）:`, e?.message || e);
     };
     getProjectConfig(projectId).catch(swallow('config'));
-    getAppointmentDateRange(projectId).catch(swallow('range'));
     if (start && end) {
       try { subscribeAppointments(projectId, start, end).ready.catch(swallow('appointments')); } catch (e) { swallow('appointments')(e); }
     }

@@ -73,6 +73,7 @@
           <v-btn variant="tonal" :disabled="saving" @click="submit('draft')">暫存</v-btn>
           <v-btn color="primary" variant="flat" :loading="saving" @click="submit('complete')">完成</v-btn>
         </template>
+        <v-btn v-else-if="mode === 'backfill'" color="primary" variant="flat" :loading="saving" @click="submit('complete')">完成</v-btn>
         <v-btn v-else color="primary" variant="flat" :loading="saving" @click="submit('update')">儲存</v-btn>
       </v-card-actions>
     </v-card>
@@ -89,7 +90,7 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   stepKey: { type: String, default: '' },
   step: { type: Object, default: null },
-  mode: { type: String, default: 'complete' }, // complete | edit | skip
+  mode: { type: String, default: 'complete' }, // complete | backfill（略過後補登，無暫存） | edit | skip
   suffix: { type: String, default: '' },
   expectedAmount: { type: Number, default: 0 },
   pathPrefix: { type: String, default: 'subscriptions/misc' },
@@ -107,16 +108,18 @@ let initialPaths = new Set();
 const DATE_LABELS = {
   quote: '報價日期',
   signed: '回簽日期',
+  delivered: '交付日期',
   invoice: '發票日期',
   submitted: '送件日期',
   cashed: '兌現日期',
 };
 
 const title = computed(() => {
-  const verb = props.mode === 'skip' ? '略過' : props.mode === 'edit' ? '編輯' : '';
+  const verb = { skip: '略過', edit: '編輯', backfill: '補登' }[props.mode] || '';
   return `${verb}${STEP_LABELS[props.stepKey] || ''}${props.suffix ? ` · ${props.suffix}` : ''}`;
 });
-const dateLabel = computed(() => `${DATE_LABELS[props.stepKey] || '日期'}${props.mode === 'complete' ? '*' : ''}`);
+const filling = computed(() => props.mode === 'complete' || props.mode === 'backfill');
+const dateLabel = computed(() => `${DATE_LABELS[props.stepKey] || '日期'}${filling.value ? '*' : ''}`);
 const amountDiff = computed(() => {
   if (!form.value || props.stepKey !== 'cashed' || !props.expectedAmount) return 0;
   return (Number(form.value.receivedAmount) || 0) - props.expectedAmount;
@@ -128,7 +131,7 @@ watch(() => props.modelValue, (open) => {
   const f = JSON.parse(JSON.stringify(props.step || {}));
   f.attachments = f.attachments || [];
   f.projectId = '';
-  if (props.mode === 'complete') {
+  if (filling.value) {
     const today = taiwanToday();
     if (!f.date) f.date = today;
     if (props.stepKey === 'activated') {

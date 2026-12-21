@@ -22,27 +22,7 @@
         dense
       >
         <v-col cols="12">
-          <VueDatePicker
-            v-model="dateRange"
-            range
-            :enable-time-picker="false"
-            format="yyyy/MM/dd"
-            :min-date="minSelectableDate"
-            :max-date="maxSelectableDate"
-            locale="zh-TW"
-            auto-apply
-            :close-on-auto-apply="true"
-            teleport
-          >
-            <template #trigger>
-              <div class="range-trigger">
-                <v-icon size="18" color="primary" class="flex-shrink-0">mdi-calendar-range</v-icon>
-                <span class="range-part"><span class="range-tag">起</span>{{ rangeStartLabel }}</span>
-                <v-icon size="16" color="grey" class="flex-shrink-0">mdi-arrow-right-thin</v-icon>
-                <span class="range-part"><span class="range-tag range-tag--end">迄</span>{{ rangeEndLabel }}</span>
-              </div>
-            </template>
-          </VueDatePicker>
+          <InspectionDateRangePicker v-model="dateRange" />
         </v-col>
         <v-col cols="12" class="d-flex align-center">
           <v-autocomplete
@@ -123,29 +103,7 @@
        <v-row id="filter-panel" class="mb-4 align-center bg-grey-lighten-4 pa-3 rounded d-none d-md-flex" dense>
   
   <v-col cols="12" sm="8" md="4">
-    <VueDatePicker
-      v-model="dateRange"
-      range
-      :enable-time-picker="false"
-      format="yyyy/MM/dd"
-      :min-date="minSelectableDate"
-      :max-date="maxSelectableDate"
-      locale="zh-TW"
-      auto-apply
-      :close-on-auto-apply="true"
-      teleport
-      multi-calendars
-      :preset-dates="datePresets"
-    >
-      <template #trigger>
-        <div class="range-trigger">
-          <v-icon size="18" color="primary" class="flex-shrink-0">mdi-calendar-range</v-icon>
-          <span class="range-part"><span class="range-tag">起</span>{{ rangeStartLabel }}</span>
-          <v-icon size="16" color="grey" class="flex-shrink-0">mdi-arrow-right-thin</v-icon>
-          <span class="range-part"><span class="range-tag range-tag--end">迄</span>{{ rangeEndLabel }}</span>
-        </div>
-      </template>
-    </VueDatePicker>
+    <InspectionDateRangePicker v-model="dateRange" multi-calendars />
   </v-col>
   
   <v-col cols="12" sm="5" md="4" class="d-flex align-center">
@@ -972,6 +930,8 @@
       @update-inspectors="handleUpdateInspectorsFromDialog"
       @request-calendar-data="handleRequestCalendarData"
     />
+
+      <BookingScheduleRestore ref="scheduleUndoRef" @restored="handleSaveChangesFromDialog" />
 
        <AdminAddBookingDialog
       v-if="isAdminAddDialogVisible"
@@ -2002,6 +1962,7 @@ import { defineAsyncComponent } from 'vue';
 const AppointmentDetailsDialog = defineAsyncComponent(() => import('@/components/AppointmentDetailsDialog.vue'));
 const AdminAddBookingDialog = defineAsyncComponent(() => import('@/components/AdminAddBookingDialog.vue'));
 import CancelNotifyPicker from '@/components/CancelNotifyPicker.vue';
+import BookingScheduleRestore from '@/components/BookingScheduleRestore.vue';
 import BookingGuideButton from '@/components/BookingGuideButton.vue';
 const ScheduleListExportDialog = defineAsyncComponent(() => import('@/components/ScheduleListExportDialog.vue'));
 const InspectionPivotDialog = defineAsyncComponent(() => import('@/components/InspectionPivotDialog.vue'));
@@ -2012,8 +1973,7 @@ import { useInspectionCalendarStore } from '@/store/inspectionCalendarStore';
 import { buildLeaveMap, annotateInspectorPersons, getLeaveTypeForSlot, LEAVE_TYPE_LABELS } from '@/utils/inspectorLeaveUtils';
 import { buildCalendarNoteMap, getNoteColor } from '@/utils/calendarNoteUtils';
 
-import VueDatePicker from '@vuepic/vue-datepicker';
-import '@vuepic/vue-datepicker/dist/main.css';
+import InspectionDateRangePicker from '@/components/InspectionDateRangePicker.vue';
 
 
 import { usePageContextStore } from '@/store/pageContextStore';
@@ -2036,7 +1996,7 @@ import { functions } from '@/firebase';
 
 
 import { useDisplay } from 'vuetify';
-import { format, startOfWeek, endOfWeek, addDays, isToday, isSaturday, isSunday, eachDayOfInterval, parseISO, startOfMonth, endOfMonth, addMonths } from 'date-fns';
+import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, addDays, isToday, isSaturday, isSunday, eachDayOfInterval, parseISO, startOfMonth, endOfMonth, addMonths } from 'date-fns';
 import { zhTW } from 'date-fns/locale';
 // ✅ [效能] xlsx-js-style（EXCEL 下載，1.3MB）只在使用者按下載時才動態載入；
 // PNG 由 utils/htmlToPng 以瀏覽器原生排版產生（html2canvas 僅作備援、同樣動態載入）。
@@ -2241,10 +2201,10 @@ const autocompleteItems = computed(() => {
 const startDate = ref(startOfWeek(new Date(), { weekStartsOn: 1 }));
 const endDate = ref(endOfWeek(new Date(), { weekStartsOn: 1 }));
 
-const minSelectableDate = ref(null);
-const maxSelectableDate = ref(null);
-// 新增一個 ref 來管理日期區間，它會是一個包含兩個日期的陣列
-const dateRange = ref([]);
+const dateRange = computed({
+  get: () => [startDate.value, endDate.value],
+  set: ([start, end]) => setRange(start, end),
+});
 
 const isCancelConfirmDialogVisible = ref(false);
 const eventToCancel = ref(null);
@@ -3071,21 +3031,9 @@ const convertFirestoreTimestampsToDates = (obj) => {
 };
 
 // ✅ 新增：用於 Dialog 標題的日期區間格式化
-const formattedDateRangeTitle = computed(() => {
-  // 優先使用 dateRange (篩選器) 的值
-  if (dateRange.value && dateRange.value.length === 2 && dateRange.value[0] && dateRange.value[1]) {
-    const start = format(dateRange.value[0], 'MM/dd');
-    const end = format(dateRange.value[1], 'MM/dd');
-    return `${start} - ${end}`;
-  }
-  // 如果篩選器為空，則使用總表的起訖日期作為備案
-  if (minSelectableDate.value && maxSelectableDate.value) {
-    const start = format(new Date(minSelectableDate.value), 'MM/dd');
-    const end = format(new Date(maxSelectableDate.value), 'MM/dd');
-    return `${start} - ${end}`;
-  }
-  return '日期區間'; // 最終備案
-});
+const formattedDateRangeTitle = computed(() =>
+  `${format(startDate.value, 'MM/dd')} - ${format(endDate.value, 'MM/dd')}`
+);
 
 // 以台灣時間 (Asia/Taipei) 取得 yyyy-MM-dd 日期字串：
 // 預約日期的「屬於哪一天」一律以台灣時間為準，不受瀏覽器所在時區影響
@@ -3430,45 +3378,9 @@ const mobileTotalCount = computed(() =>
 const mobileViewMode = ref('day'); // day | week | month
 
 function setRange(start, end) {
-  dateRange.value = [start, end]; // watch(dateRange) 會同步 startDate / endDate 並觸發抓資料
+  startDate.value = startOfDay(start);
+  endDate.value = endOfDay(end);
 }
-
-// --- 日期選擇器：起/迄顯示標籤與快速區間 ---
-function formatRangeLabel(d) {
-  if (!d) return '選擇日期';
-  const date = d instanceof Date ? d : new Date(d);
-  if (isNaN(date.getTime())) return '選擇日期';
-  return `${format(date, 'yyyy/MM/dd')}（${format(date, 'EEEEE', { locale: zhTW })}）`;
-}
-const rangeStartLabel = computed(() => formatRangeLabel(dateRange.value?.[0]));
-const rangeEndLabel = computed(() => formatRangeLabel(dateRange.value?.[1] ?? dateRange.value?.[0]));
-// 快速區間：超出可選範圍的部分自動夾在 min/max 內；完全超出者不顯示
-function clampPresetRange(start, end) {
-  const min = minSelectableDate.value ? new Date(minSelectableDate.value) : null;
-  const max = maxSelectableDate.value ? new Date(maxSelectableDate.value) : null;
-  let s = start, e = end;
-  if (min && e < min) return null;
-  if (max && s > max) return null;
-  if (min && s < min) s = min;
-  if (max && e > max) e = max;
-  return [s, e];
-}
-const datePresets = computed(() => {
-  const today = new Date();
-  const raw = [
-    { label: '今天', range: [today, today] },
-    { label: '本週', range: [startOfWeek(today, { weekStartsOn: 1 }), endOfWeek(today, { weekStartsOn: 1 })] },
-    { label: '下週', range: [startOfWeek(addDays(today, 7), { weekStartsOn: 1 }), endOfWeek(addDays(today, 7), { weekStartsOn: 1 })] },
-    { label: '本月', range: [startOfMonth(today), endOfMonth(today)] },
-    { label: '下月', range: [startOfMonth(addMonths(today, 1)), endOfMonth(addMonths(today, 1))] },
-  ];
-  return raw
-    .map(p => {
-      const clamped = clampPresetRange(p.range[0], p.range[1]);
-      return clamped ? { label: p.label, value: clamped } : null;
-    })
-    .filter(Boolean);
-});
 
 function mobileAnchorDate() {
   if (selectedMobileDate.value) {
@@ -3898,9 +3810,11 @@ watch(isDialogVisible, (visible) => {
 });
 
 // 對話框已寫入並處理修改通知，這裡只重新整理（戶別由監聽器自動更新）
+const scheduleUndoRef = ref(null); // 改期後的「復原」提示
 async function handleSaveChangesFromDialog(payload) {
   isDialogVisible.value = false;
-  showSnackbar(payload?.message?.text || '儲存成功！', payload?.message?.color || 'success');
+  if (payload?.undo) scheduleUndoRef.value?.offer(payload.message, payload.undo);
+  else showSnackbar(payload?.message?.text || '儲存成功！', payload?.message?.color || 'success');
   await fetchData();
 }
 
@@ -4148,14 +4062,6 @@ watchDebounced(searchQuery, async (newQuery) => {
 /* 移除舊版 watchDebounced 同步 backend 的邏輯，因為已經由 useStorage 管理自動寫入 localStorage */
 
 
-// (watch dateRange 函數保持不變)
-watch(dateRange, (newRange) => {
-  if (newRange && newRange.length === 2 && newRange[0] && newRange[1]) {
-    startDate.value = newRange[0];
-    endDate.value = newRange[1];
-  }
-});
-
 // (watch [startDate, endDate] 函數保持不變)
 watch([startDate, endDate], async ([newStart, newEnd], [oldStart, oldEnd]) => {
   const hasChanged = !oldStart || !oldEnd || newStart.getTime() !== oldStart.getTime() || newEnd.getTime() !== oldEnd.getTime();
@@ -4188,8 +4094,7 @@ function handleSearchResultSelection(selectedItem) {
   const newStartDate = startOfWeek(targetDate, { weekStartsOn: 1 });
   const newEndDate = endOfWeek(targetDate, { weekStartsOn: 1 });
 
-  startDate.value = newStartDate;
-  endDate.value = newEndDate;
+  setRange(newStartDate, newEndDate);
   selectedMobileDate.value = format(targetDate, 'yyyy-MM-dd'); // 手機視圖同步跳到該日期
 
   nextTick(() => {
@@ -4341,7 +4246,7 @@ onMounted(async () => {
 
     // ✅ [效能] 拆掉原本「偏好 → 設定 → 戶別 → 預約」的等待鏈，全部同時發出：
     //   - 戶別監聽（Firestore）與目前區間預約（store，直讀/即時監聽）立刻開始，兩者都到即關 loading
-    //   - 使用者偏好、建案設定、日期範圍、靜態資料並行；建案設定與日期範圍走 store（直讀 + 快取，入口頁已預載）
+    //   - 使用者偏好、建案設定、靜態資料並行；建案設定走 store（直讀 + 快取，入口頁已預載）
     householdsReady.value = false;
     appointmentsReady.value = false;
     startHouseholdListener();
@@ -4352,9 +4257,8 @@ onMounted(async () => {
       .catch(e => console.warn('同步使用者偏好設定失敗:', e?.message || e));
 
     // 1. 獲取靜態設定 (不包含 households)
-    const [projectConfig, dateRangeData] = await Promise.all([
+    const [projectConfig] = await Promise.all([
       inspectionCalendarStore.getProjectConfig(projectId.value),
-      inspectionCalendarStore.getAppointmentDateRange(projectId.value),
       projectStore.fetchProjectStaticData(projectId.value),
       prefsPromise,
     ]);
@@ -4368,10 +4272,6 @@ onMounted(async () => {
       inspectionStaff: Array.isArray(projectConfig?.inspectionStaff) ? projectConfig.inspectionStaff : bookingOptions.value.inspectionStaff,
     };
     syncColorSettingsFromProject(); // 由建案設定載入共用的事件顏色
-    minSelectableDate.value = dateRangeData.minDate;
-    maxSelectableDate.value = dateRangeData.maxDate; // ✅ 修正了這裡的變數名稱
-    dateRange.value = [startDate.value, endDate.value];
-
   } catch (err) {
     console.error('初始化頁面失敗:', err);
     error.value = `無法載入預約資料：${err.message}`;
@@ -5414,50 +5314,6 @@ function navigateToHouseholdGrid() {
   }
 }
 
-/* --- 日期區間選擇器：起/迄 觸發器 --- */
-.range-trigger {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 38px;
-  padding: 4px 12px;
-  background-color: #fff;
-  border: 1px solid #c4c9cf;
-  border-radius: 8px;
-  cursor: pointer;
-  user-select: none;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-.range-trigger:hover {
-  border-color: #1867c0;
-  box-shadow: 0 0 0 1px rgba(24, 103, 192, 0.2);
-}
-.range-part {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.875rem;
-  color: #212121;
-  white-space: nowrap;
-}
-.range-tag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border-radius: 4px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  background-color: #e3f2fd;
-  color: #1565c0;
-}
-.range-tag--end {
-  background-color: #fff3e0;
-  color: #e65100;
-}
 /* teleport 到 body 的日期選單置頂，避免被其他元素遮住 */
 .dp__outer_menu_wrap {
   z-index: 3000 !important;

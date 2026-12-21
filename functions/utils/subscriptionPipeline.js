@@ -51,18 +51,30 @@ const STEP_LABELS = {
   quote: '報價',
   signed: '客戶回簽',
   activated: '系統啟用',
+  delivered: '交付驗收',
   invoice: '開立發票',
   submitted: '請款送件',
   cashed: '款項兌現',
 };
 
 const CYCLE_STEP_KEYS = ['quote', 'signed', 'activated'];
+// 專案服務（不需訂閱的客製服務）：沒有系統啟用，改為交付驗收
+const SERVICE_CYCLE_STEP_KEYS = ['quote', 'signed', 'delivered'];
+
+function isService(cycle) {
+  return !!cycle && cycle.kind === 'service';
+}
+
+function cycleStepKeys(cycle) {
+  return isService(cycle) ? SERVICE_CYCLE_STEP_KEYS : CYCLE_STEP_KEYS;
+}
 const INSTALLMENT_STEP_KEYS = ['invoice', 'submitted', 'cashed'];
 
 const STEP_EXTRAS = {
   quote: {},
   signed: {},
   activated: { startDate: '', endDate: '', userCount: 0 },
+  delivered: {},
   invoice: { invoiceNo: '', invoiceAmount: 0 },
   submitted: { expectedPayDate: '' },
   cashed: { method: '', chequeNo: '', chequeDueDate: '', receivedAmount: 0 },
@@ -73,11 +85,13 @@ const STAGES = [
   { key: 'quote', label: '報價中', color: 'blue-grey' },
   { key: 'signed', label: '待回簽', color: 'indigo' },
   { key: 'activated', label: '待啟用', color: 'purple' },
+  { key: 'delivered', label: '待交付', color: 'deep-purple' },
   { key: 'request', label: '待請款', color: 'cyan-darken-2' },
   { key: 'invoice', label: '待開票', color: 'orange-darken-2' },
   { key: 'submitted', label: '待送件', color: 'deep-orange' },
   { key: 'cashed', label: '待兌現', color: 'teal' },
   { key: 'done', label: '已結清', color: 'green' },
+  { key: 'lost', label: '未成交', color: 'grey' },
 ];
 
 // 款項階段：待請款（未到請款日）→ 待開票 → 待送件 → 待兌現 → 已結清
@@ -85,6 +99,7 @@ const INSTALLMENT_STAGE_KEYS = ['request', 'invoice', 'submitted', 'cashed', 'do
 
 // 進度條 7 格；「請款日」於到達請款日（或已提早開票）時亮起
 const PROGRESS_LABELS = ['報價', '回簽', '啟用', '請款日', '開票', '送件', '兌現'];
+const SERVICE_PROGRESS_LABELS = ['報價', '回簽', '交付', '請款日', '開票', '送件', '兌現'];
 
 const PAYMENT_METHODS = ['匯款', '支票', '現金'];
 
@@ -94,6 +109,16 @@ const PLAN_BASES = [
   { value: 'firstAppointment', title: '首次有效預約後' },
   { value: 'date', title: '指定日期' },
 ];
+
+const SERVICE_PLAN_BASES = [
+  { value: 'signed', title: '回簽後' },
+  { value: 'delivered', title: '交付後' },
+  { value: 'date', title: '指定日期' },
+];
+
+function planBasesOf(kind) {
+  return kind === 'service' ? SERVICE_PLAN_BASES : PLAN_BASES;
+}
 
 function newStep(key) {
   return {
@@ -118,16 +143,24 @@ function normalizeStep(key, step) {
 }
 
 // --- 輪次 / 款項 ---
-function createCycle(no) {
-  return {
+function createCycle(no, kind = '') {
+  const cycle = {
     id: `CYC-${Date.now()}-${no}`,
     no,
     createdAt: new Date().toISOString(),
-    steps: { quote: newStep('quote'), signed: newStep('signed'), activated: newStep('activated') },
+    steps: { quote: newStep('quote'), signed: newStep('signed') },
     quote: null,
     installments: [],
+    lost: null,
     reminders: { unsigned: '', renewal: { d60: '', d30: '' } },
   };
+  if (kind === 'service') {
+    cycle.kind = 'service';
+    cycle.steps.delivered = newStep('delivered');
+  } else {
+    cycle.steps.activated = newStep('activated');
+  }
+  return cycle;
 }
 
 function createInstallment(index, fields = {}) {
@@ -171,14 +204,16 @@ function normalizeInstallment(inst, index) {
 function normalizeCycle(cycle) {
   const steps = cycle.steps || {};
   const reminders = cycle.reminders || {};
+  const lastKey = isService(cycle) ? 'delivered' : 'activated';
   return {
     ...cycle,
     steps: {
       quote: normalizeStep('quote', steps.quote),
       signed: normalizeStep('signed', steps.signed),
-      activated: normalizeStep('activated', steps.activated),
+      [lastKey]: normalizeStep(lastKey, steps[lastKey]),
     },
     quote: cycle.quote || null,
+    lost: cycle.lost || null,
     installments: (cycle.installments || []).map(normalizeInstallment).sort((a, b) => a.no - b.no),
     reminders: {
       unsigned: reminders.unsigned || '',
@@ -270,7 +305,7 @@ function buildInstallments(plan, finalAmount) {
 
 function planText(inst) {
   if (inst.base === 'date') return inst.fixedDate ? `指定 ${inst.fixedDate}` : '指定日期';
-  const base = (PLAN_BASES.find(b => b.value === inst.base) || PLAN_BASES[1]).title;
+  const base = ([...PLAN_BASES, ...SERVICE_PLAN_BASES].find(b => b.value === inst.base) || PLAN_BASES[1]).title;
   const n = Number(inst.offset) || 0;
   if (!n) return base.replace('後', '當日');
   return `${base} ${n} ${inst.offsetUnit === 'month' ? '個月' : '天'}`;
@@ -285,6 +320,8 @@ function baseDateOf(inst, cycle, ctx = {}) {
       return isClosed(steps.signed) ? steps.signed.date || '' : '';
     case 'activated':
       return isClosed(steps.activated) ? steps.activated.startDate || steps.activated.date || '' : '';
+    case 'delivered':
+      return isClosed(steps.delivered) ? steps.delivered.date || '' : '';
     case 'firstAppointment':
       return ctx.firstAppointmentDate || '';
     case 'date':
@@ -375,6 +412,9 @@ function cycleSummary(cycle, ctx = {}, today = taiwanToday()) {
     return { ...base, stage: 'quote', progress: 0, action: '製作報價', hint: '尚未開始' };
   }
   const s = cycle.steps;
+  if (cycle.lost) {
+    return { ...base, stage: 'lost', progress: 1, action: '', hint: [cycle.lost.date, cycle.lost.reason].filter(Boolean).join(' · ') };
+  }
   if (!isClosed(s.quote)) {
     return { ...base, stage: 'quote', progress: 0, action: '製作報價', hint: cycle.quote ? '報價單草稿' : '尚未報價' };
   }
@@ -386,12 +426,18 @@ function cycleSummary(cycle, ctx = {}, today = taiwanToday()) {
       hint: d !== null ? `已報價 ${d} 天` : '', tone: overdue ? 'red' : 'grey', overdue,
     };
   }
-  if (!isClosed(s.activated)) {
+  const list = cycle.installments;
+  const current = list.find(i => !isClosed(i.steps.cashed));
+  if (isService(cycle)) {
+    // 交付前只有「回簽後／指定日期」的款項可以先請款
+    if (!isClosed(s.delivered) && (!current || current.base === 'delivered')) {
+      const d = s.signed.date ? diffDays(today, s.signed.date) : null;
+      return { ...base, stage: 'delivered', progress: 2, action: '交付驗收', hint: d !== null ? `已回簽 ${d} 天` : '' };
+    }
+  } else if (!isClosed(s.activated)) {
     const d = s.signed.date ? diffDays(today, s.signed.date) : null;
     return { ...base, stage: 'activated', progress: 2, action: '系統啟用', hint: d !== null ? `已回簽 ${d} 天` : '' };
   }
-  const list = cycle.installments;
-  const current = list.find(i => !isClosed(i.steps.cashed));
   if (!current) {
     return { ...base, stage: 'done', progress: 7, action: '', hint: list.length ? `${list.length} 期已結清` : '無款項紀錄' };
   }
@@ -413,10 +459,16 @@ function cycleSummary(cycle, ctx = {}, today = taiwanToday()) {
 // 可否完成某步驟（依序規則）
 function canOperate(cycle, stepKey, inst = null) {
   const s = cycle.steps;
+  if (cycle.lost) return false;
   if (stepKey === 'quote') return true;
   if (stepKey === 'signed') return isClosed(s.quote);
-  if (stepKey === 'activated') return isClosed(s.signed);
-  if (!isClosed(s.activated) || !inst) return false;
+  if (stepKey === 'activated' || stepKey === 'delivered') return isClosed(s.signed);
+  if (!inst) return false;
+  if (isService(cycle)) {
+    if (!isClosed(s.signed) || (inst.base === 'delivered' && !isClosed(s.delivered))) return false;
+  } else if (!isClosed(s.activated)) {
+    return false;
+  }
   const idx = INSTALLMENT_STEP_KEYS.indexOf(stepKey);
   return idx === 0 || isClosed(inst.steps[INSTALLMENT_STEP_KEYS[idx - 1]]);
 }
@@ -424,11 +476,14 @@ function canOperate(cycle, stepKey, inst = null) {
 // 可否撤銷：其後步驟皆未完成
 function canUndo(cycle, stepKey, inst = null) {
   const s = cycle.steps;
+  if (cycle.lost) return false;
+  const progressed = (i) => INSTALLMENT_STEP_KEYS.some(k => isClosed(i.steps[k]));
   if (stepKey === 'quote') return !isClosed(s.signed);
-  if (stepKey === 'signed') return !isClosed(s.activated);
-  if (stepKey === 'activated') {
-    return !cycle.installments.some(i => INSTALLMENT_STEP_KEYS.some(k => isClosed(i.steps[k])));
+  if (stepKey === 'signed') {
+    return isService(cycle) ? !isClosed(s.delivered) && !cycle.installments.some(progressed) : !isClosed(s.activated);
   }
+  if (stepKey === 'activated') return !cycle.installments.some(progressed);
+  if (stepKey === 'delivered') return !cycle.installments.some(i => i.base === 'delivered' && progressed(i));
   if (!inst) return false;
   const idx = INSTALLMENT_STEP_KEYS.indexOf(stepKey);
   return INSTALLMENT_STEP_KEYS.slice(idx + 1).every(k => !isClosed(inst.steps[k]));
@@ -436,6 +491,43 @@ function canUndo(cycle, stepKey, inst = null) {
 
 function hasInstallmentProgress(cycle) {
   return cycle.installments.some(i => INSTALLMENT_STEP_KEYS.some(k => isClosed(i.steps[k])));
+}
+
+// --- 未成交 ---
+// 已報價、客戶尚未回簽時才可標記
+function canMarkLost(cycle) {
+  return !!cycle && !cycle.lost && isClosed(cycle.steps.quote) && !isClosed(cycle.steps.signed);
+}
+
+// --- 報價單紀錄 ---
+const QUOTE_STATUSES = [
+  { key: 'draft', label: '草稿', color: 'blue-grey' },
+  { key: 'pending', label: '待回簽', color: 'indigo' },
+  { key: 'won', label: '已成交', color: 'teal' },
+  { key: 'done', label: '已結清', color: 'green' },
+  { key: 'lost', label: '未成交', color: 'grey' },
+];
+
+function quoteStatusOf(cycle, ctx = {}, today = taiwanToday()) {
+  if (cycle.lost) return 'lost';
+  if (!isClosed(cycle.steps.quote)) return 'draft';
+  if (!isClosed(cycle.steps.signed)) return 'pending';
+  return cycleSummary(cycle, ctx, today).stage === 'done' ? 'done' : 'won';
+}
+
+// 報價單編號：Q-年月-流水號（每月從 001 起）
+function quoteNoMonth(date) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date.slice(0, 7).replace('-', '') : '';
+}
+
+function formatQuoteNo(month, seq) {
+  return `Q-${month}-${String(seq).padStart(3, '0')}`;
+}
+
+// 編號可手動修改成任意文字；符合 Q-年月-流水號時回傳 { month, seq }，否則 null
+function parseQuoteNo(no) {
+  const m = /^Q-(\d{6})-(\d+)$/.exec(no || '');
+  return m ? { month: m[1], seq: Number(m[2]) } : null;
 }
 
 // 依各輪「系統啟用」重算訂閱期間
@@ -458,12 +550,18 @@ module.exports = {
   diffDays,
   STEP_LABELS,
   CYCLE_STEP_KEYS,
+  SERVICE_CYCLE_STEP_KEYS,
+  isService,
+  cycleStepKeys,
   INSTALLMENT_STEP_KEYS,
   STAGES,
   INSTALLMENT_STAGE_KEYS,
   PROGRESS_LABELS,
+  SERVICE_PROGRESS_LABELS,
   PAYMENT_METHODS,
   PLAN_BASES,
+  SERVICE_PLAN_BASES,
+  planBasesOf,
   newStep,
   isClosed,
   createCycle,
@@ -484,5 +582,11 @@ module.exports = {
   canOperate,
   canUndo,
   hasInstallmentProgress,
+  canMarkLost,
+  QUOTE_STATUSES,
+  quoteStatusOf,
+  quoteNoMonth,
+  formatQuoteNo,
+  parseQuoteNo,
   subscriptionPeriodFromCycles,
 };

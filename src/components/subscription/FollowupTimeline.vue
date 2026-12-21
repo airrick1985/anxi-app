@@ -46,7 +46,7 @@
       >
         <div class="d-flex align-center flex-wrap ga-2">
           <span class="text-body-2 font-weight-bold">{{ f.type }}</span>
-          <span v-if="f.cycleNo" class="text-caption text-grey">第{{ f.cycleNo }}輪</span>
+          <span v-if="f.cycleNo && subscription.kind !== 'service'" class="text-caption text-grey">第{{ f.cycleNo }}輪</span>
           <span class="text-caption text-grey">{{ f.createdByName || f.createdBy }} · {{ formatTime(f.createdAt) }}</span>
           <v-chip v-if="f.nextFollowUpDate" size="x-small" color="orange" label>下次 {{ f.nextFollowUpDate }}</v-chip>
           <v-spacer></v-spacer>
@@ -75,7 +75,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
 import AttachmentField from './AttachmentField.vue';
-import { fetchSubscriptionFollowups, addSubscriptionFollowup, deleteSubscriptionFollowup } from '@/api.js';
+import { fetchSubscriptionFollowups, addSubscriptionFollowup, deleteSubscriptionFollowup, SERVICE_PROJECTS } from '@/api.js';
 
 const props = defineProps({
   subscription: { type: Object, required: true },
@@ -99,13 +99,15 @@ const list = ref([]);
 const loading = ref(false);
 const saving = ref(false);
 const pathPrefix = computed(() => `subscriptions/${props.subscription.projectId || 'misc'}/${props.subscription.id}`);
+// 專案服務的跟進紀錄存在 serviceProjects/{id}/followups
+const coll = computed(() => (props.subscription.kind === 'service' ? SERVICE_PROJECTS : 'subscriptions'));
 const blankForm = () => ({ type: '電話', content: '', attachments: [], nextFollowUpDate: '' });
 const form = ref(blankForm());
 
 async function load() {
   loading.value = true;
   try {
-    list.value = await fetchSubscriptionFollowups(props.subscription.id);
+    list.value = await fetchSubscriptionFollowups(props.subscription.id, coll.value);
   } catch (e) {
     console.error('載入跟進紀錄失敗:', e);
   } finally {
@@ -129,7 +131,7 @@ async function add() {
       cycleNo: props.cycleNo,
       createdBy: props.user.key || '',
       createdByName: props.user.name || '',
-    });
+    }, coll.value);
     form.value = blankForm();
     await load();
     emit('changed');
@@ -143,7 +145,7 @@ async function add() {
 async function remove(f) {
   if (!confirm('刪除這筆跟進紀錄？')) return;
   try {
-    await deleteSubscriptionFollowup(props.subscription.id, f.id);
+    await deleteSubscriptionFollowup(props.subscription.id, f.id, coll.value);
     await load();
     emit('changed');
   } catch (e) {

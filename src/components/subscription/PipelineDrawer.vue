@@ -11,22 +11,23 @@
       <div class="pd-header">
         <div class="d-flex align-center">
           <div class="flex-grow-1" style="min-width: 0;">
-            <div class="text-subtitle-1 font-weight-bold text-truncate">{{ sub.projectName }}</div>
-            <div class="text-caption text-grey-darken-1">{{ sub.systemFunction }}</div>
+            <div class="text-subtitle-1 font-weight-bold text-truncate">{{ service ? sub.serviceName : sub.projectName }}</div>
+            <div class="text-caption text-grey-darken-1">{{ service ? serviceSubtitle : sub.systemFunction }}</div>
           </div>
           <v-btn
-            v-if="sub.projectId"
+            v-if="!service && sub.projectId"
             icon="mdi-chart-box-outline"
             variant="text"
             size="small"
             title="使用報表"
             :to="{ name: 'SubscriptionUsageReport', query: { projectId: sub.projectId, system: [].concat(sub.systemFunction || [])[0] } }"
           ></v-btn>
-          <v-btn icon="mdi-pencil-outline" variant="text" size="small" title="訂閱資料" @click="emit('edit', sub)"></v-btn>
+          <v-btn icon="mdi-pencil-outline" variant="text" size="small" :title="service ? '案件資料' : '訂閱資料'" @click="emit('edit', sub)"></v-btn>
           <v-btn icon="mdi-close" variant="text" size="small" @click="emit('update:modelValue', false)"></v-btn>
         </div>
         <div class="d-flex flex-wrap align-center ga-2 mt-1">
-          <v-chip :color="sub.color" size="x-small" label>{{ sub.status }}</v-chip>
+          <v-chip v-if="service" color="deep-purple" size="x-small" label variant="tonal">專案服務</v-chip>
+          <v-chip v-else :color="sub.color" size="x-small" label>{{ sub.status }}</v-chip>
           <v-chip :color="stageMeta(currentSummary.stage).color" size="x-small" label variant="flat">{{ stageMeta(currentSummary.stage).label }}</v-chip>
           <span v-if="sub.startDate" class="text-caption text-grey-darken-1">{{ sub.startDate }} ～ {{ sub.endDate }}</span>
           <v-chip v-if="sub.nextFollowUpDate" size="x-small" color="orange" variant="tonal" label>
@@ -45,7 +46,7 @@
         <!-- ===== 流程 ===== -->
         <v-window-item value="flow">
           <div class="pa-4">
-            <div class="d-flex align-center flex-wrap ga-2 mb-3">
+            <div v-if="!service" class="d-flex align-center flex-wrap ga-2 mb-3">
               <v-chip
                 v-for="c in cycles"
                 :key="c.id"
@@ -66,12 +67,22 @@
               >開新一輪</v-btn>
             </div>
 
+            <div v-if="cycle.lost" class="pd-lost">
+              <v-icon size="18" class="me-2">mdi-close-circle-outline</v-icon>
+              <div class="flex-grow-1" style="min-width: 0;">
+                <div class="font-weight-bold">未成交 <span class="font-weight-regular">{{ cycle.lost.date }}</span></div>
+                <div class="text-body-2">{{ cycle.lost.reason }}</div>
+                <div v-if="cycle.lost.by" class="text-caption text-grey">{{ cycle.lost.byName || cycle.lost.by }} · {{ formatTime(cycle.lost.at) }}</div>
+              </div>
+              <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-undo" :loading="saving" @click="restoreLost">復原</v-btn>
+            </div>
+
             <!-- 輪次步驟 -->
-            <div v-for="key in CYCLE_STEP_KEYS" :key="key" class="pd-step" :class="`is-${cycleStepState(key)}`">
+            <div v-for="key in stepKeys" :key="key" class="pd-step" :class="`is-${cycleStepState(key)}`">
               <div class="pd-dot">
                 <v-icon v-if="cycleStepState(key) === 'done'" size="18" color="white">mdi-check</v-icon>
                 <v-icon v-else-if="cycleStepState(key) === 'skipped'" size="18" color="white">mdi-debug-step-over</v-icon>
-                <span v-else>{{ CYCLE_STEP_KEYS.indexOf(key) + 1 }}</span>
+                <span v-else>{{ stepKeys.indexOf(key) + 1 }}</span>
               </div>
               <div class="flex-grow-1" style="min-width: 0;">
                 <div class="d-flex align-center flex-wrap ga-2">
@@ -99,6 +110,13 @@
                   @click="openQuote"
                 >{{ quoteTitle(cycle.quote) }}</v-btn>
                 <v-btn
+                  v-if="key === 'signed' && canMarkLost(cycle)"
+                  size="small"
+                  variant="text"
+                  color="grey-darken-1"
+                  @click="openLost"
+                >未成交</v-btn>
+                <v-btn
                   v-if="cycleStepState(key) === 'current'"
                   size="small"
                   color="primary"
@@ -111,9 +129,10 @@
                   </template>
                   <v-list density="compact">
                     <v-list-item v-if="cycleStepState(key) === 'current'" title="略過" prepend-icon="mdi-debug-step-over" @click="openStep(key, 'skip')"></v-list-item>
+                    <v-list-item v-if="cycle.steps[key].status === 'skipped'" title="補登" prepend-icon="mdi-check-circle-outline" @click="openStep(key, 'backfill')"></v-list-item>
                     <v-list-item v-if="isClosed(cycle.steps[key])" title="編輯" prepend-icon="mdi-pencil-outline" @click="openStep(key, 'edit')"></v-list-item>
                     <v-list-item v-if="isClosed(cycle.steps[key]) && canUndo(cycle, key)" title="撤銷" prepend-icon="mdi-undo" @click="undo(key)"></v-list-item>
-                    <v-list-item v-if="cycleStepState(key) === 'future'" title="需先完成前一步" disabled></v-list-item>
+                    <v-list-item v-if="cycleStepState(key) === 'future'" :title="cycle.lost ? '已標記未成交' : '需先完成前一步'" disabled></v-list-item>
                   </v-list>
                 </v-menu>
               </div>
@@ -188,6 +207,7 @@
                         <v-list-item title="略過" prepend-icon="mdi-debug-step-over" @click="openStep(key, 'skip', inst)"></v-list-item>
                       </template>
                       <template v-else>
+                        <v-list-item v-if="instStepState(inst, key) === 'skipped'" title="補登" prepend-icon="mdi-check-circle-outline" @click="openStep(key, 'backfill', inst)"></v-list-item>
                         <v-list-item title="編輯" prepend-icon="mdi-pencil-outline" @click="openStep(key, 'edit', inst)"></v-list-item>
                         <v-list-item v-if="canUndo(cycle, key, inst)" title="撤銷" prepend-icon="mdi-undo" @click="undo(key, inst)"></v-list-item>
                       </template>
@@ -229,6 +249,27 @@
       </v-window>
     </template>
 
+    <v-dialog v-model="lostDialog.open" max-width="440" persistent>
+      <v-card title="未成交">
+        <v-card-text>
+          <v-row dense>
+            <v-col cols="12">
+              <div class="text-caption text-medium-emphasis mb-1">日期</div>
+              <MacDateInput v-model="lostDialog.date" aria-label="未成交日期" />
+            </v-col>
+            <v-col cols="12">
+              <v-textarea v-model="lostDialog.reason" label="原因*" rows="2" auto-grow variant="outlined" density="compact" hide-details autofocus></v-textarea>
+            </v-col>
+          </v-row>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer></v-spacer>
+          <v-btn variant="text" :disabled="saving" @click="lostDialog.open = false">取消</v-btn>
+          <v-btn color="grey-darken-2" variant="flat" :loading="saving" :disabled="!lostDialog.reason.trim() || !lostDialog.date" @click="saveLost">標記未成交</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <StepDialog
       v-model="stepDialog.open"
       :step-key="stepDialog.stepKey"
@@ -252,6 +293,7 @@
       :settings="settings"
       :copy-sources="copySources"
       :bill-to-history="billToHistory"
+      :taken-nos="takenNos"
       :on-save="onSaveQuote"
       :on-attach-pdf="onAttachPdf"
       :on-save-template="onSaveTemplate"
@@ -284,28 +326,35 @@ import AttachmentField from './AttachmentField.vue';
 import StepDialog from './StepDialog.vue';
 import QuoteEditorDialog from './QuoteEditorDialog.vue';
 import FollowupTimeline from './FollowupTimeline.vue';
-import { newQuote, quoteTitle } from './quoteDefaults';
+import MacDateInput from '@/components/MacDateInput.vue';
+import { newQuote, quoteTitle, kindOf } from './quoteDefaults';
 import {
   saveSubscriptionFields,
   addSubscriptionFollowup,
   uploadSubscriptionFile,
   ensureSubscriptionProject,
   saveSubscriptionQuoteSettings,
+  allocateQuoteSeq,
+  reserveQuoteSeq,
+  SERVICE_PROJECTS,
 } from '@/api.js';
 import {
-  STAGES, STEP_LABELS, CYCLE_STEP_KEYS, INSTALLMENT_STEP_KEYS,
-  isClosed, canOperate, canUndo, cycleSummary, createCycle, createInstallment,
+  STAGES, STEP_LABELS, INSTALLMENT_STEP_KEYS, cycleStepKeys,
+  isClosed, canOperate, canUndo, canMarkLost, cycleSummary, createCycle, createInstallment,
   quoteTotals, buildInstallments, hasInstallmentProgress, computeDueDate, resolveDueDates,
   subscriptionPeriodFromCycles, planText, installmentTiming,
+  taiwanToday, quoteNoMonth, formatQuoteNo, parseQuoteNo,
 } from '@/utils/subscriptionPipeline';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  subscription: { type: Object, default: null },
+  subscription: { type: Object, default: null },   // 訂閱，或 kind: 'service' 的專案服務
+  initialCycleNo: { type: Number, default: null },  // 開啟時選取的輪次（報價單紀錄點進來）
   firstAppointmentDate: { type: String, default: '' },
   settings: { type: Object, required: true },
   copySources: { type: Array, default: () => [] },
   billToHistory: { type: Array, default: () => [] },
+  quoteNos: { type: Array, default: () => [] },     // 所有報價單的編號 [{ no, caseId, cycleId }]，檢查重複用
   user: { type: Object, default: () => ({}) },
   adminKey: { type: String, default: '' },
   projectIdValidator: { type: Function, default: () => '' },  // (id, sub) => 錯誤訊息
@@ -331,6 +380,10 @@ watch(() => props.subscription, () => { localPatch.value = null; });
 const sub = computed(() => (props.subscription ? { ...props.subscription, ...(localPatch.value || {}) } : null));
 const cycles = computed(() => sub.value?.cycles || []);
 const cycle = computed(() => cycles.value.find(c => c.no === selectedNo.value) || cycles.value[cycles.value.length - 1] || null);
+const service = computed(() => kindOf(sub.value) === 'service');
+const coll = computed(() => (service.value ? SERVICE_PROJECTS : 'subscriptions'));
+const stepKeys = computed(() => cycleStepKeys(cycle.value));
+const serviceSubtitle = computed(() => [sub.value?.billTo?.name, sub.value?.projectName].filter(Boolean).join(' · '));
 const ctx = computed(() => ({ firstAppointmentDate: props.firstAppointmentDate }));
 const currentSummary = computed(() => cycleSummary(cycles.value[cycles.value.length - 1], ctx.value));
 const pathPrefix = computed(() => `subscriptions/${sub.value?.projectId || 'misc'}/${sub.value?.id}/c${cycle.value?.no || 1}`);
@@ -341,13 +394,14 @@ const timings = computed(() => Object.fromEntries(
 const installmentTotal = computed(() => (cycle.value?.installments || []).reduce((s, i) => s + (Number(i.amount) || 0), 0));
 const canStartNewCycle = computed(() => {
   const last = cycles.value[cycles.value.length - 1];
-  return !!last && isClosed(last.steps.activated);
+  return !!last && (isClosed(last.steps.activated) || !!last.lost);
 });
 
 watch(() => [props.modelValue, sub.value?.id], ([open]) => {
   if (!open) return;
   tab.value = 'flow';
-  selectedNo.value = cycles.value.length ? cycles.value[cycles.value.length - 1].no : null;
+  const wanted = cycles.value.find(c => c.no === props.initialCycleNo);
+  selectedNo.value = wanted ? wanted.no : (cycles.value.length ? cycles.value[cycles.value.length - 1].no : null);
 });
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -428,7 +482,7 @@ async function persist(newCycles, extraFields = {}, logText = '') {
   saving.value = true;
   try {
     const resolved = clone(newCycles.map(c => resolveDueDates(c, ctx.value).cycle));
-    await saveSubscriptionFields(sub.value.id, { cycles: resolved, ...extraFields }, props.adminKey);
+    await saveSubscriptionFields(sub.value.id, { cycles: resolved, ...extraFields }, props.adminKey, coll.value);
     localPatch.value = { ...(localPatch.value || {}), cycles: resolved, ...extraFields };
     if (logText) {
       await addSubscriptionFollowup(sub.value.id, {
@@ -437,7 +491,7 @@ async function persist(newCycles, extraFields = {}, logText = '') {
         cycleNo: cycle.value?.no || null,
         createdBy: props.user.key || '',
         createdByName: props.user.name || '',
-      });
+      }, coll.value);
       followupRefresh.value += 1;
     }
     emit('updated');
@@ -450,7 +504,7 @@ function withCycle(cycleId, fn) {
   return cycles.value.map(c => (c.id === cycleId ? fn(clone(c)) : c));
 }
 
-// 回簽／啟用日期變動：重算以該步驟為基準、尚無進度、未手動指定的預計請款日
+// 回簽／啟用／交付日期變動：重算以該步驟為基準、尚無進度、未手動指定的預計請款日
 function recomputeDueDates(c, baseKey, clear = false) {
   c.installments = c.installments.map(inst => {
     if (inst.base !== baseKey || inst.dueDateManual || INSTALLMENT_STEP_KEYS.some(k => isClosed(inst.steps[k]))) return inst;
@@ -471,15 +525,21 @@ function activationFields(newCycles, cycleId) {
 }
 
 // --- 步驟 ---
+// 款項請款日可設為這些步驟完成後 N 天
+const DUE_BASE_STEPS = ['signed', 'activated', 'delivered'];
+// 專案服務只有一輪，不顯示輪次
+const cycleSuffix = computed(() => (service.value ? '' : `第${cycle.value.no}輪`));
 const stepDialog = ref({ open: false, stepKey: '', mode: 'complete', step: null, suffix: '', expectedAmount: 0, instId: null });
 
+// mode：complete 完成、backfill 補登（略過 → 完成，不受其後步驟限制）、edit 編輯、skip 略過
 function openStep(stepKey, mode, inst = null) {
   const step = clone(inst ? inst.steps[stepKey] : cycle.value.steps[stepKey]);
-  if (stepKey === 'activated' && mode === 'complete' && !step.userCount) {
+  const filling = mode === 'complete' || mode === 'backfill';
+  if (stepKey === 'activated' && filling && !step.userCount) {
     const prev = cycles.value.filter(c => c.no < cycle.value.no && c.steps.activated.userCount).pop();
     step.userCount = prev?.steps.activated.userCount || 0;
   }
-  if (stepKey === 'quote' && mode === 'complete' && !step.date && cycle.value.quote) {
+  if (stepKey === 'quote' && filling && !step.date && cycle.value.quote) {
     step.date = cycle.value.quote.date;
   }
   stepDialog.value = {
@@ -487,14 +547,14 @@ function openStep(stepKey, mode, inst = null) {
     stepKey,
     mode,
     step,
-    suffix: inst ? inst.label : `第${cycle.value.no}輪`,
+    suffix: inst ? inst.label : cycleSuffix.value,
     expectedAmount: inst ? Number(inst.amount) || 0 : 0,
     instId: inst ? inst.id : null,
   };
 }
 
 async function onStepSubmit({ step, action, projectId: enteredProjectId }) {
-  const { stepKey, instId, suffix } = stepDialog.value;
+  const { stepKey, instId, suffix, mode } = stepDialog.value;
   const cycleId = cycle.value.id;
   const meta = { by: props.user.key || '', byName: props.user.name || '', at: new Date().toISOString() };
   const original = instId
@@ -512,7 +572,7 @@ async function onStepSubmit({ step, action, projectId: enteredProjectId }) {
       c.installments = c.installments.map(i => (i.id === instId ? { ...i, steps: { ...i.steps, [stepKey]: next } } : i));
     } else {
       c.steps[stepKey] = next;
-      if ((stepKey === 'signed' || stepKey === 'activated') && next.status === 'done') recomputeDueDates(c, stepKey);
+      if (DUE_BASE_STEPS.includes(stepKey) && next.status === 'done') recomputeDueDates(c, stepKey);
     }
     return c;
   });
@@ -527,7 +587,9 @@ async function onStepSubmit({ step, action, projectId: enteredProjectId }) {
   }
 
   const label = STEP_LABELS[stepKey];
-  const logText = action === 'complete' ? `完成「${label}」${suffix}`
+  const backfilled = mode === 'backfill' && action === 'complete';
+  const logText = backfilled ? `補登「${label}」${suffix}${original.skipReason ? `（原略過：${original.skipReason}）` : ''}`
+    : action === 'complete' ? `完成「${label}」${suffix}`
     : action === 'skip' ? `略過「${label}」${suffix}：${next.skipReason}`
       : '';
   try {
@@ -552,13 +614,13 @@ async function undo(stepKey, inst = null) {
       c.installments = c.installments.map(i => (i.id === inst.id ? { ...i, steps: { ...i.steps, [stepKey]: reset(i.steps[stepKey]) } } : i));
     } else {
       c.steps[stepKey] = reset(c.steps[stepKey]);
-      if (stepKey === 'signed' || stepKey === 'activated') recomputeDueDates(c, stepKey, true);
+      if (DUE_BASE_STEPS.includes(stepKey)) recomputeDueDates(c, stepKey, true);
     }
     return c;
   });
   const extra = stepKey === 'activated' ? activationFields(newCycles, cycleId) : {};
   try {
-    await persist(newCycles, extra, `撤銷「${label}」${inst ? inst.label : `第${cycle.value.no}輪`}`);
+    await persist(newCycles, extra, `撤銷「${label}」${inst ? inst.label : cycleSuffix.value}`);
   } catch (e) {
     alert('撤銷失敗：' + e.message);
   }
@@ -599,17 +661,47 @@ function applyQuote(c, quote) {
   return c;
 }
 
-async function onSaveQuote(quote) {
-  const cycleId = quoteEditor.value.cycleId;
-  const before = cycles.value.find(c => c.id === cycleId)?.quote;
-  const newCycles = withCycle(cycleId, c => applyQuote(c, quote));
-  const isNewVersion = !before || before.version !== quote.version;
-  const logText = isNewVersion ? `${quoteTitle(quote)} v${quote.version}（${money(quoteTotals(quote).finalAmount)}）` : '';
-  await persist(newCycles, { billTo: { ...quote.billTo } }, logText);
+// 其他報價單（不含編輯中的這張）已使用的編號
+const takenNos = computed(() => props.quoteNos
+  .filter(q => q.no && !(q.caseId === sub.value?.id && q.cycleId === quoteEditor.value.cycleId))
+  .map(q => q.no));
+
+// 編號留空時自動取號（Q-年月-流水號，年月取報價日期）；可手動改成任意文字，改版不換號
+async function withQuoteNo(quote) {
+  const no = (quote.no || '').trim();
+  if (no) {
+    if (takenNos.value.includes(no)) throw new Error(`編號 ${no} 已被其他報價單使用`);
+    // 手動編號符合流水號格式時，把該月流水號往前推，之後自動取號才不會撞號
+    const parsed = parseQuoteNo(no);
+    if (parsed) await reserveQuoteSeq(parsed.month, parsed.seq);
+    return { ...quote, no };
+  }
+  const month = quoteNoMonth(quote.date) || quoteNoMonth(taiwanToday());
+  let auto;
+  do {
+    auto = formatQuoteNo(month, await allocateQuoteSeq(month));
+  } while (takenNos.value.includes(auto));
+  return { ...quote, no: auto };
 }
 
-async function onAttachPdf(blob, fileName, quote) {
+async function onSaveQuote(draftQuote) {
   const cycleId = quoteEditor.value.cycleId;
+  const before = cycles.value.find(c => c.id === cycleId)?.quote;
+  const quote = await withQuoteNo(draftQuote);
+  const newCycles = withCycle(cycleId, c => applyQuote(c, quote));
+  const isNewVersion = !before || before.version !== quote.version;
+  const renumbered = !!before?.no && before.no !== quote.no;
+  const logText = isNewVersion ? `${quoteTitle(quote)} ${quote.no} v${quote.version}（${money(quoteTotals(quote).finalAmount)}）`
+    : renumbered ? `${quoteTitle(quote)}編號 ${before.no} 改為 ${quote.no}` : '';
+  // 「從舊案複製」帶入的報價內容，存成正式報價後清掉
+  const extra = sub.value.quoteSeed ? { quoteSeed: null } : {};
+  await persist(newCycles, { billTo: { ...quote.billTo }, ...extra }, logText);
+  return quote;
+}
+
+async function onAttachPdf(blob, fileName, draftQuote) {
+  const cycleId = quoteEditor.value.cycleId;
+  const quote = { ...draftQuote, no: draftQuote.no || cycles.value.find(c => c.id === cycleId)?.quote?.no || '' };
   const path = `${pathPrefix.value}/quote/${Date.now()}_v${quote.version}.pdf`;
   const att = await uploadSubscriptionFile(blob, fileName, path, sub.value.projectId);
   const newCycles = withCycle(cycleId, (c) => {
@@ -632,6 +724,35 @@ async function onSaveTemplate(kind, name, value) {
   next[key] = list;
   await saveSubscriptionQuoteSettings(next, props.adminKey);
   emit('settings-saved', next);
+}
+
+// --- 未成交 ---
+const lostDialog = ref({ open: false, date: '', reason: '' });
+
+function openLost() {
+  lostDialog.value = { open: true, date: taiwanToday(), reason: '' };
+}
+
+async function saveLost() {
+  const { date, reason } = lostDialog.value;
+  const lost = { date, reason: reason.trim(), by: props.user.key || '', byName: props.user.name || '', at: new Date().toISOString() };
+  const newCycles = withCycle(cycle.value.id, (c) => ({ ...c, lost }));
+  try {
+    await persist(newCycles, {}, `標記未成交${cycleSuffix.value}：${lost.reason}`);
+    lostDialog.value.open = false;
+  } catch (e) {
+    alert('儲存失敗：' + e.message);
+  }
+}
+
+async function restoreLost() {
+  if (!confirm('復原為待回簽？')) return;
+  const newCycles = withCycle(cycle.value.id, (c) => ({ ...c, lost: null }));
+  try {
+    await persist(newCycles, {}, `復原未成交${cycleSuffix.value}`);
+  } catch (e) {
+    alert('復原失敗：' + e.message);
+  }
 }
 
 // --- 款項 ---
@@ -728,6 +849,15 @@ async function removeInstallment(inst) {
 }
 .pd-step.is-future {
   opacity: 0.6;
+}
+.pd-lost {
+  display: flex;
+  align-items: flex-start;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: #f1f3f5;
+  color: #495057;
 }
 .pd-empty {
   border: 2px dashed #e0e0e0;

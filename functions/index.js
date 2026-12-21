@@ -105,6 +105,7 @@ const { DateTime } = require('luxon'); // ✅ 處理台灣時區
 const {
   toTaipeiDateStr, taipeiMidnight, buildBookingChanges, resolveNotifyRecipients, escapeHtml,
 } = require('./bookingChangeNotify');
+const { appendScheduleHistory, findScheduleHistory, restoredStatus } = require('./bookingScheduleHistory');
 const { getBatchOpenOverride, BATCH_MANUALLY_CLOSED_MESSAGE } = require('./utils/batchOpenOverride');
 const { slotRemaining } = require('./utils/slotRemaining');
 
@@ -8569,8 +8570,8 @@ const timestampToSearchText = (dateObj) => {
   }
 };
 
-// 關鍵字搜尋時略過的內部識別碼欄位，避免無意義的誤命中
-const SEARCH_IGNORED_KEYS = new Set(["id", "projectId", "docId"]);
+// 關鍵字搜尋時略過的欄位，避免無意義的誤命中（改期紀錄含舊日期與操作者姓名）
+const SEARCH_IGNORED_KEYS = new Set(["id", "projectId", "docId", "scheduleHistory"]);
 
 /**
  * 輔助函式：遞迴攤平文件的所有欄位值成一個小寫字串
@@ -18403,7 +18404,9 @@ async function _handleAddAppointmentAdmin(data) {
 async function _handleUpdateAppointmentByAdmin(data) {
   // silent：不寄通知；notify（可選）：{ toBooker, cc: [email] } 操作者勾選的收件對象。
   // 兩者都沒帶（舊版前端）時沿用自動寄送：預約人＋全部「驗屋系統信件副本」。
-  const { appointmentId, bookingPayload, householdDocId, householdPayload, force = false, silent = false, notify } = data;
+  // restoreHistoryId：還原改期，日期／時段／狀態一律取自該筆 scheduleHistory，不用前端帶值。
+  const { appointmentId, bookingPayload = {}, householdDocId, householdPayload, force: forceRequested = false, silent = false, notify, restoreHistoryId } = data;
+  let force = forceRequested;
   const functionName = `_handleUpdateAppointmentByAdmin (ID: ${appointmentId}, Force: ${force}, Silent: ${silent})`;
 
   if (!appointmentId) {
@@ -18445,6 +18448,7 @@ async function _handleUpdateAppointmentByAdmin(data) {
 
     let needsSummaryUpdate = false;
     let operationCount = 0;
+    let scheduleChange = null;
 
     console.log(`[${functionName}] Starting transaction...`);
     const result_tx = await db.runTransaction(async (transaction) => {
@@ -18454,6 +18458,20 @@ async function _handleUpdateAppointmentByAdmin(data) {
         throw new HttpsError("not-found", "在交易中找不到預約紀錄。");
       }
       const { projectId, unitId } = originalAppointmentData;
+
+      if (restoreHistoryId) {
+        const current = appointmentDoc.data();
+        const entry = findScheduleHistory(current.scheduleHistory, restoreHistoryId);
+        if (!entry || !entry.fromDate) throw new HttpsError("not-found", "找不到這筆修改紀錄，請重新整理後再試。");
+        if (current.status === '取消' || current.isDeleted) throw new HttpsError("failed-precondition", "此預約已取消，無法還原。");
+        bookingPayload.appointmentDate = entry.fromDate;
+        if (entry.fromTime) bookingPayload.appointmentTimeSlot = entry.fromTime;
+        // 日期有變才動狀態；還原成已完成的預約不佔名額，不必檢查名額與批次規則
+        if (entry.fromDate !== toTaipeiDateStr(current.appointmentDate)) {
+          bookingPayload.status = restoredStatus(entry);
+        }
+        if ((bookingPayload.status || current.status) === '已完成') force = true;
+      }
 
       let newDateStr = null;
       let newTimeSlotKey = null;
@@ -18527,11 +18545,14 @@ async function _handleUpdateAppointmentByAdmin(data) {
       }
 
       // 已完成的預約被改到今天或之後的日期 → 自動改回「預約中」（當天 20:10 由 dailyAppointmentStatusUpdate 再改為已完成）
-      // 操作者在同一次編輯明確改了狀態時以操作者為準；改到過去日期維持原狀態
-      if (dateOrTimeChanged && originalAppointmentData.status === '已完成' && !('status' in bookingPayload)
-          && newDateStr >= toTaipeiDateStr(new Date())) {
-        bookingPayload.status = '預約中';
-        console.log(`[${functionName}] TX: 已完成預約改到 ${newDateStr}，狀態自動改回預約中。`);
+      // 預約中的預約被改到過去日期 → 自動改為「已完成」（每日排程只處理當天，不會再回頭處理）；只改時段不算
+      // 操作者在同一次編輯明確改了狀態時以操作者為準
+      if (dateOrTimeChanged && !('status' in bookingPayload)) {
+        const todayStr = toTaipeiDateStr(new Date());
+        const { status: oldStatus, appointmentDate: oldDate } = originalAppointmentData;
+        if (oldStatus === '已完成' && newDateStr >= todayStr) bookingPayload.status = '預約中';
+        else if (oldStatus === '預約中' && newDateStr < todayStr && newDateStr !== toTaipeiDateStr(oldDate)) bookingPayload.status = '已完成';
+        if (bookingPayload.status) console.log(`[${functionName}] TX: 預約改到 ${newDateStr}，狀態由${oldStatus}自動改為${bookingPayload.status}。`);
       }
 
       const currentForQuota = appointmentDoc.data();
@@ -18554,6 +18575,16 @@ async function _handleUpdateAppointmentByAdmin(data) {
 
         // 戶別摘要含驗屋方式，改項目／方式也要更新
         if ('inspectionMethod' in finalBookingPayload || 'bookingType' in finalBookingPayload) needsSummaryUpdate = true;
+        if (dateOrTimeChanged) {
+          const { entry, history } = appendScheduleHistory(currentForQuota.scheduleHistory, {
+            by: bookingPayload.lastModifiedByName,
+            from: { date: toTaipeiDateStr(currentForQuota.appointmentDate), time: currentForQuota.appointmentTimeSlot, status: currentForQuota.status },
+            to: { date: newDateStr, time: newTimeSlotKey },
+            restored: !!restoreHistoryId,
+          });
+          finalBookingPayload.scheduleHistory = history;
+          scheduleChange = entry;
+        }
         finalBookingPayload.updatedAt = FieldValue.serverTimestamp();
         batchForTx.update(appointmentRef, finalBookingPayload);
         Object.assign(combinedPayload, finalBookingPayload);
@@ -18736,7 +18767,7 @@ async function _handleUpdateAppointmentByAdmin(data) {
       }
       console.log(`[${functionName}] Returning success status.`);
       //  回傳：路由函數會自動包裝
-      return { status: "success", notify: notifyResult };
+      return { status: "success", notify: notifyResult, ...(scheduleChange ? { scheduleChange } : {}) };
 
     } else {
       console.log(`[${functionName}] No operations performed, returning no_changes.`);
@@ -31967,19 +31998,35 @@ async function executeSubscriptionPaymentReminderLogic() {
   }
 
   const sections = { request: [], late: [], overdue: [], unsigned: [], renewal: [], followup: [] };
-  const updatesBySub = new Map(); // subId -> 更新後的 cycles
+  const updatesBySub = new Map(); // 集合/文件 ID -> { coll, id, cycles: 更新後的 cycles }
 
-  const subsSnapshot = await anxiDb.collection("subscriptions").get();
-  for (const docSnap of subsSnapshot.docs) {
+  // 訂閱與專案服務（serviceProjects，不需訂閱的客製服務）共用同一套流程與提醒
+  const [subsSnapshot, serviceSnapshot] = await Promise.all([
+    anxiDb.collection("subscriptions").get(),
+    anxiDb.collection("serviceProjects").get(),
+  ]);
+  const records = [
+    ...subsSnapshot.docs.map(docSnap => ({ coll: "subscriptions", docSnap })),
+    ...serviceSnapshot.docs.map(docSnap => ({ coll: "serviceProjects", docSnap })),
+  ];
+  for (const { coll, docSnap } of records) {
     const raw = docSnap.data();
     const sub = { ...raw, startDate: tsToYmd(raw.startDate), endDate: tsToYmd(raw.endDate) };
-    const base = {
+    const base = coll === "serviceProjects" ? {
+      projectName: (sub.billTo && sub.billTo.name) || sub.projectName || '(未填買受人)',
+      systemFunction: sub.serviceName || '專案服務',
+      contactName: sub.contactName || '—',
+    } : {
       projectName: sub.projectName || '(未命名建案)',
       systemFunction: Array.isArray(sub.systemFunction) ? sub.systemFunction.join('、') : (sub.systemFunction || ''),
       contactName: sub.contactName || '—',
     };
 
-    if (sub.nextFollowUpDate && sub.nextFollowUpDate <= todayStr) {
+    const cycles = pipeline.legacyToCycles(sub);
+    // 目前輪次已標記未成交：不再提醒
+    const currentLost = cycles.length > 0 && !!cycles[cycles.length - 1].lost;
+
+    if (!currentLost && sub.nextFollowUpDate && sub.nextFollowUpDate <= todayStr) {
       sections.followup.push({
         ...base,
         date: sub.nextFollowUpDate,
@@ -31988,7 +32035,6 @@ async function executeSubscriptionPaymentReminderLogic() {
       });
     }
 
-    const cycles = pipeline.legacyToCycles(sub);
     if (cycles.length === 0) continue;
 
     const needsAppt = cycles.some(c => c.installments.some(i => !i.dueDate && i.base === 'firstAppointment'));
@@ -32003,7 +32049,7 @@ async function executeSubscriptionPaymentReminderLogic() {
       const isCurrent = c.no === lastNo;
 
       // 報價未回簽：報價完成 ≥ 7 天，每 7 天提醒一次
-      if (isCurrent && pipeline.isClosed(c.steps.quote) && !pipeline.isClosed(c.steps.signed) && c.steps.quote.date) {
+      if (isCurrent && !c.lost && pipeline.isClosed(c.steps.quote) && !pipeline.isClosed(c.steps.signed) && c.steps.quote.date) {
         const days = pipeline.diffDays(todayStr, c.steps.quote.date);
         const last = c.reminders.unsigned;
         if (days >= 7 && (!last || pipeline.diffDays(todayStr, last) >= 7)) {
@@ -32078,7 +32124,7 @@ async function executeSubscriptionPaymentReminderLogic() {
       return c;
     });
 
-    if (changed) updatesBySub.set(docSnap.id, newCycles);
+    if (changed) updatesBySub.set(`${coll}/${docSnap.id}`, { coll, id: docSnap.id, cycles: newCycles });
   }
 
   const total = Object.values(sections).reduce((s, list) => s + list.length, 0);
@@ -32106,8 +32152,8 @@ async function executeSubscriptionPaymentReminderLogic() {
 
   const money = (n) => `$${(Number(n) || 0).toLocaleString()}`;
   const projectCols = [
-    { title: '建案名稱', key: 'projectName' },
-    { title: '系統', key: 'systemFunction' },
+    { title: '建案／客戶', key: 'projectName' },
+    { title: '項目', key: 'systemFunction' },
   ];
   const blocks = [];
   const pushBlock = (title, color, list, columns) => {
@@ -32203,11 +32249,11 @@ async function executeSubscriptionPaymentReminderLogic() {
 
   // 寄送成功後回寫去重紀錄 (同時保存舊資料轉換與已解析的預計請款日)
   const batch = anxiDb.batch();
-  updatesBySub.forEach((cycles, subId) => {
-    batch.update(anxiDb.collection("subscriptions").doc(subId), { cycles: JSON.parse(JSON.stringify(cycles)) });
+  updatesBySub.forEach(({ coll, id, cycles }) => {
+    batch.update(anxiDb.collection(coll).doc(id), { cycles: JSON.parse(JSON.stringify(cycles)) });
   });
   await batch.commit();
-  console.log(`[${functionName}] 已回寫 ${updatesBySub.size} 筆訂閱的提醒紀錄。`);
+  console.log(`[${functionName}] 已回寫 ${updatesBySub.size} 筆訂閱／專案服務的提醒紀錄。`);
 
   return { status: "success", sent: total, recipients: recipientEmails.size };
 }

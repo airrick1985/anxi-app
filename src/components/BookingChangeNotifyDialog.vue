@@ -3,7 +3,7 @@
     <v-card class="mac-sheet">
       <div class="mac-sheet-head">
         <v-icon size="18">mdi-email-edit-outline</v-icon>
-        <span>儲存預約修改</span>
+        <span>{{ title }}</span>
       </div>
 
       <div class="mac-form bcn-body">
@@ -52,9 +52,9 @@
       <div class="mac-sheet-foot">
         <button type="button" class="mac-btn" :disabled="saving" @click="emit('update:modelValue', false)">返回</button>
         <span class="mac-spacer"></span>
-        <button type="button" class="mac-btn" :disabled="saving" @click="submit(false)">{{ blockMessage ? '強制儲存，不寄' : '只儲存' }}</button>
+        <button type="button" class="mac-btn" :disabled="saving" @click="submit(false)">{{ blockMessage ? `強制${verb}，不寄` : `只${verb}` }}</button>
         <button type="button" class="mac-btn mac-btn--primary" :disabled="saving || loading || !hasRecipient" @click="submit(true)">
-          <v-icon size="16">mdi-send-outline</v-icon>{{ saving ? '儲存中…' : (blockMessage ? '強制儲存並寄送' : '儲存並寄送') }}
+          <v-icon size="16">mdi-send-outline</v-icon>{{ saving ? `${verb}中…` : `${blockMessage ? '強制' : ''}${verb}並寄送` }}
         </button>
       </div>
     </v-card>
@@ -74,6 +74,8 @@ import { getCancelNotifyRecipients } from '@/api';
 const props = defineProps({
   modelValue: { type: Boolean, required: true },
   projectId: { type: String, default: '' },
+  title: { type: String, default: '儲存預約修改' },
+  verb: { type: String, default: '儲存' }, // 按鈕動詞（還原改期時為「還原」）
   groups: { type: Array, default: () => [] },
   saving: { type: Boolean, default: false },
   blockMessage: { type: String, default: '' },

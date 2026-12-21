@@ -787,6 +787,13 @@
                   <span class="hdm-label">預約備註</span>
                   <span class="hdm-value hdm-remarks-text">{{ bk.bookingRemarks }}</span>
                </div>
+               <div v-if="bk.scheduleHistory?.length" class="mac-form-row hdm-field hdm-row-sep">
+                  <span class="hdm-label">改期紀錄</span>
+                  <BookingScheduleHistory
+                     class="hdm-value" :history="bk.scheduleHistory" :date="bk.date" :time-slot="bk.timeSlot" can-restore
+                     @restore="entry => scheduleUndoRef.open(bookingRestoreTarget(bk, type, entry, bk.date, bk.timeSlot))"
+                  />
+               </div>
             </template>
             <!-- 驗屋報告未上傳提醒通知：未上傳天數 + 發送 + 寄出紀錄（逐筆預約獨立） -->
             <div v-if="shouldShowReminderBlock(type, bk)" class="mac-form-pad hdm-reminder">
@@ -1107,6 +1114,7 @@
    :error-message="bookingNotify.errorMessage"
    @submit="onBookingNotifySubmit"
 />
+<BookingScheduleRestore ref="scheduleUndoRef" @restored="({ message }) => notify(message.text, message.color)" />
 
 <!-- 取消預約確認 -->
 <v-dialog v-model="cancelApptDialog.show" max-width="480px" persistent scrollable content-class="mac-dialog-fit">
@@ -1153,6 +1161,8 @@ import { listenToAllHouseholds, updateHouseholdData, batchUpdateHouseholds, uplo
 import CancelNotifyPicker from '@/components/CancelNotifyPicker.vue';
 import BookingChangeNotifyDialog from '@/components/BookingChangeNotifyDialog.vue';
 import BookingEditFields from '@/components/household/BookingEditFields.vue';
+import BookingScheduleHistory from '@/components/BookingScheduleHistory.vue';
+import BookingScheduleRestore from '@/components/BookingScheduleRestore.vue';
 import { buildBookingChanges, findBookingMethods, isForceableBookingError } from '@/utils/bookingChanges';
 import { buildBookingPayload, createBookingDraft, draftToAppointment, splitInspectors, validateBookingDraft } from '@/utils/bookingEditDraft';
 import BookingGuideButton from '@/components/BookingGuideButton.vue';
@@ -1465,6 +1475,7 @@ const buildAppointmentMap = (appointmentsList) => {
     reminderSentAt: Array.isArray(appt.reminderSentAt) ? appt.reminderSentAt : [],
     reportUploaded: appt.reportUploaded === true,
     status: appt.status || '',
+    scheduleHistory: Array.isArray(appt.scheduleHistory) ? appt.scheduleHistory : [], // 改期紀錄
     appointmentId: appt._docId || null
   });
 
@@ -2269,6 +2280,14 @@ const exitModalEditMode = async () => {
 const bookingNotify = reactive({ show: false, groups: [], blockMessage: '', errorMessage: '', blockedId: '' });
 let pendingModalSave = null;
 
+// 改期還原：b 為預約或編輯草稿，date／timeSlot 為目前的日期時段
+const scheduleUndoRef = ref(null);
+const bookingRestoreTarget = (b, type, entry, date, timeSlot) => ({
+   appointmentId: b.appointmentId, projectId: projectId.value, bookingType: type, entry, date, timeSlot,
+   unitId: selectedHouseholdForDetail.value?.unitId, householdDocId: selectedHouseholdForDetail.value?._docId,
+   bookerName: b.bookerName, bookerEmail: b.bookerEmail
+});
+
 const closeModalEditMode = () => {
    pendingModalSave = null;
    bookingNotify.show = false;
@@ -2299,6 +2318,7 @@ const commitModalEdits = async (notifyById) => {
                u.appointmentId, { ...u.bookingPayload, lastModifiedByName: userStore.user?.name || '未知使用者' },
                job.docId, {}, job.forcedIds.has(u.appointmentId), !notifyOption, notifyOption
             );
+            if (res?.scheduleChange) (job.undos ||= []).push(bookingRestoreTarget(u.draft, u.draft.type, res.scheduleChange, res.scheduleChange.toDate, res.scheduleChange.toTime));
             if (res?.notify?.sent) job.sent = (job.sent || 0) + 1;
             if (res?.notify?.error) job.notifyFailed = true;
          } catch (err) {
@@ -2328,7 +2348,10 @@ const commitModalEdits = async (notifyById) => {
       let text = `已儲存 ${parts.join('、')}變更`;
       if (job.notifyFailed) text += '，但修改通知寄送失敗';
       else if (job.sent) text += '，已寄出修改通知';
-      notify(text, job.notifyFailed ? 'warning' : 'success');
+      const color = job.notifyFailed ? 'warning' : 'success';
+      // 一次改多筆日期時不知道要復原哪一筆，改由各筆的改期紀錄還原
+      if (job.undos?.length === 1) scheduleUndoRef.value?.offer({ text, color }, job.undos[0]);
+      else notify(text, color);
       closeModalEditMode();
       syncHouseholdDetail();
    } catch (err) {

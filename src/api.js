@@ -26,6 +26,7 @@ import {
   addDoc,
   limit,
   FieldPath,
+  runTransaction,
 } from "firebase/firestore";
 import { format } from 'date-fns';
 
@@ -2443,7 +2444,7 @@ export async function ensureSubscriptionProject(projectId, projectName, iconUrl 
 /**
  * [訂閱管理] 局部更新訂閱欄位 (跟進流程使用)；startDate / endDate 字串轉 Timestamp
  */
-export async function saveSubscriptionFields(subscriptionId, fields, adminKey) {
+export async function saveSubscriptionFields(subscriptionId, fields, adminKey, coll = "subscriptions") {
   if (!await isSuperAdmin(adminKey)) {
     throw new Error("權限不足。");
   }
@@ -2453,8 +2454,64 @@ export async function saveSubscriptionFields(subscriptionId, fields, adminKey) {
       data[field] = data[field] ? Timestamp.fromDate(new Date(data[field])) : null;
     }
   });
-  await updateDoc(doc(db, "subscriptions", subscriptionId), data);
+  await updateDoc(doc(db, coll, subscriptionId), data);
   return { status: 'success' };
+}
+
+/**
+ * [訂閱管理] 專案服務 (serviceProjects)：不需訂閱的客製服務，流程與報價單和訂閱共用
+ */
+export const SERVICE_PROJECTS = "serviceProjects";
+
+export async function fetchAllServiceProjects(adminKey) {
+  if (!await isSuperAdmin(adminKey)) {
+    throw new Error("權限不足。");
+  }
+  const snap = await getDocs(collection(db, SERVICE_PROJECTS));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+}
+
+export async function saveServiceProject(id, data, adminKey) {
+  if (!await isSuperAdmin(adminKey)) {
+    throw new Error("權限不足。");
+  }
+  const { id: _id, ...fields } = data;
+  await setDoc(doc(db, SERVICE_PROJECTS, id), { ...fields, updatedAt: serverTimestamp() }, { merge: true });
+  return { status: 'success' };
+}
+
+export async function deleteServiceProject(id, adminKey) {
+  if (!await isSuperAdmin(adminKey)) {
+    throw new Error("權限不足。");
+  }
+  await deleteDoc(doc(db, SERVICE_PROJECTS, id));
+  return { status: 'success' };
+}
+
+/**
+ * [訂閱管理] 報價單編號：每月流水號存在 subscriptionSettings/quoteCounter 的 months.{YYYYMM}
+ * 取號用交易，訂閱與專案服務共用
+ */
+export async function allocateQuoteSeq(month) {
+  const ref = doc(db, "subscriptionSettings", "quoteCounter");
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    const months = (snap.exists() && snap.data().months) || {};
+    const seq = (Number(months[month]) || 0) + 1;
+    tx.set(ref, { months: { [month]: seq } }, { merge: true });
+    return seq;
+  });
+}
+
+// 手動改的編號若是 Q-年月-流水號格式，把該月流水號推到至少 seq，之後自動取號才不會撞號
+export async function reserveQuoteSeq(month, seq) {
+  const ref = doc(db, "subscriptionSettings", "quoteCounter");
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    const months = (snap.exists() && snap.data().months) || {};
+    if ((Number(months[month]) || 0) >= seq) return;
+    tx.set(ref, { months: { [month]: seq } }, { merge: true });
+  });
 }
 
 /**
@@ -2476,8 +2533,8 @@ export async function saveSubscriptionQuoteSettings(data, adminKey) {
 /**
  * [訂閱管理] 跟進紀錄 (subscriptions/{id}/followups)
  */
-export async function fetchSubscriptionFollowups(subscriptionId) {
-  const q = query(collection(db, "subscriptions", subscriptionId, "followups"), orderBy("createdAt", "desc"));
+export async function fetchSubscriptionFollowups(subscriptionId, coll = "subscriptions") {
+  const q = query(collection(db, coll, subscriptionId, "followups"), orderBy("createdAt", "desc"));
   const snap = await getDocs(q);
   return snap.docs.map(d => {
     const data = d.data();
@@ -2486,18 +2543,18 @@ export async function fetchSubscriptionFollowups(subscriptionId) {
 }
 
 // 以最新一筆「非系統」跟進回寫訂閱的下次跟進日與最後跟進摘要
-async function refreshFollowupSummary(subscriptionId) {
-  const list = await fetchSubscriptionFollowups(subscriptionId);
+async function refreshFollowupSummary(subscriptionId, coll = "subscriptions") {
+  const list = await fetchSubscriptionFollowups(subscriptionId, coll);
   const latest = list.find(f => f.type !== '系統');
-  await updateDoc(doc(db, "subscriptions", subscriptionId), {
+  await updateDoc(doc(db, coll, subscriptionId), {
     nextFollowUpDate: latest?.nextFollowUpDate || '',
     lastFollowUpAt: latest?.createdAt || '',
     lastFollowUpText: latest ? `${latest.type}：${latest.content || ''}`.slice(0, 120) : '',
   });
 }
 
-export async function addSubscriptionFollowup(subscriptionId, entry) {
-  await addDoc(collection(db, "subscriptions", subscriptionId, "followups"), {
+export async function addSubscriptionFollowup(subscriptionId, entry, coll = "subscriptions") {
+  await addDoc(collection(db, coll, subscriptionId, "followups"), {
     type: entry.type || '其他',
     content: entry.content || '',
     attachments: entry.attachments || [],
@@ -2507,12 +2564,12 @@ export async function addSubscriptionFollowup(subscriptionId, entry) {
     createdByName: entry.createdByName || '',
     createdAt: serverTimestamp(),
   });
-  if (entry.type !== '系統') await refreshFollowupSummary(subscriptionId);
+  if (entry.type !== '系統') await refreshFollowupSummary(subscriptionId, coll);
 }
 
-export async function deleteSubscriptionFollowup(subscriptionId, followupId) {
-  await deleteDoc(doc(db, "subscriptions", subscriptionId, "followups", followupId));
-  await refreshFollowupSummary(subscriptionId);
+export async function deleteSubscriptionFollowup(subscriptionId, followupId, coll = "subscriptions") {
+  await deleteDoc(doc(db, coll, subscriptionId, "followups", followupId));
+  await refreshFollowupSummary(subscriptionId, coll);
 }
 
 /**
@@ -3018,6 +3075,32 @@ export async function updateAppointment(appointmentId, bookingUpdatePayload, hou
     return result.data;
   } catch (error) {
     console.error("API updateAppointment 錯誤:", error);
+    throw new Error(error.message);
+  }
+}
+
+/**
+ * [後台用] 還原預約改期：日期、時段與狀態由後端依 scheduleHistory 的該筆紀錄決定
+ * notify 為 null 時不寄修改通知
+ */
+export async function restoreAppointmentSchedule({ appointmentId, householdDocId, historyId, modifiedByName, force = false, notify = null }) {
+  try {
+    const result = await inspectionCalendarApiRouter({
+      action: 'updateAppointment',
+      data: {
+        appointmentId,
+        householdDocId,
+        restoreHistoryId: historyId,
+        bookingPayload: modifiedByName ? { lastModifiedByName: modifiedByName } : {},
+        householdPayload: {},
+        force,
+        silent: !notify,
+        ...(notify ? { notify } : {})
+      }
+    });
+    return result.data;
+  } catch (error) {
+    console.error("API restoreAppointmentSchedule 錯誤:", error);
     throw new Error(error.message);
   }
 }

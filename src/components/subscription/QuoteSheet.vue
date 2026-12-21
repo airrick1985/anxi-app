@@ -7,6 +7,7 @@
       </div>
       <div class="qs-title-block">
         <div class="qs-title">{{ spacedTitle }}</div>
+        <div v-if="quote.no" class="qs-date">No: {{ quote.no }}</div>
         <div class="qs-date">Date: {{ slashDate(quote.date) }}</div>
         <div v-if="validUntil" class="qs-date">有效期限: {{ slashDate(validUntil) }}</div>
       </div>
