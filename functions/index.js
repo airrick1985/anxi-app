@@ -18526,6 +18526,14 @@ async function _handleUpdateAppointmentByAdmin(data) {
         console.log(`[${functionName}] TX: Rule and capacity checks done (or bypassed).`);
       }
 
+      // 已完成的預約被改到今天或之後的日期 → 自動改回「預約中」（當天 20:10 由 dailyAppointmentStatusUpdate 再改為已完成）
+      // 操作者在同一次編輯明確改了狀態時以操作者為準；改到過去日期維持原狀態
+      if (dateOrTimeChanged && originalAppointmentData.status === '已完成' && !('status' in bookingPayload)
+          && newDateStr >= toTaipeiDateStr(new Date())) {
+        bookingPayload.status = '預約中';
+        console.log(`[${functionName}] TX: 已完成預約改到 ${newDateStr}，狀態自動改回預約中。`);
+      }
+
       const currentForQuota = appointmentDoc.data();
       const candidateForQuota = { ...currentForQuota, ...bookingPayload };
       const quotaChanged = ['bookingType', 'inspectionMethod', 'bookingSubOption', 'batchCode', 'status', 'isDeleted']
