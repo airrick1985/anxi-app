@@ -21,7 +21,7 @@
         <!-- Form Success State -->
         <v-card v-else-if="submitted" color="success" class="ma-4 text-center pa-8">
            <v-icon size="80" color="white" class="mb-4">mdi-check-circle-outline</v-icon>
-           <h2 class="text-h4 text-white font-weight-bold mb-4">提交成功</h2>
+           <h2 class="text-h4 text-white font-weight-bold mb-4">{{ reopened ? '已送出' : '提交成功' }}</h2>
            
            <div v-if="form.submitSuccessMessage" class="bg-white rounded-lg pa-6 text-left text-body-1 text-grey-darken-3 elevation-1">
              <div class="rich-text-content" v-html="form.submitSuccessMessage"></div>
@@ -29,7 +29,10 @@
            
            <p v-else class="text-white text-body-1 opacity-90">感謝您的填寫，資料已成功送出。</p>
 
-           <div class="mt-6">
+           <!-- 鎖定戶別的客戶資料卡：邀請綁定官方 LINE -->
+           <LineBindingInvite v-if="lineInvite" :key="lineInvite.code || lineInvite.status" :invite="lineInvite" class="mt-6" />
+
+           <div class="mt-6 d-flex flex-wrap justify-center ga-2">
              <v-btn
                color="white"
                variant="outlined"
@@ -37,6 +40,16 @@
                @click="modifyResponse"
              >
                修改回覆
+             </v-btn>
+             <!-- LINE 登入的表單每人固定一筆，沒有另填一份 -->
+             <v-btn
+               v-if="reopened && !lineProfile"
+               color="white"
+               variant="outlined"
+               prepend-icon="mdi-file-plus-outline"
+               @click="startNewResponse"
+             >
+               重新填寫
              </v-btn>
            </div>
         </v-card>
@@ -218,6 +231,8 @@ import { db } from '@/firebase';
 import { collection, query, where, getDocs, doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import TwCities from '@/assets/TwCities.json';
 import FormRenderItem from '@/components/FormRenderItem.vue';
+import LineBindingInvite from '@/components/customerLine/LineBindingInvite.vue';
+import { fetchFormInvite } from '@/utils/customerLineBinding';
 import { formatSalespersons } from '@/utils/salespersonUtils';
 import liff from '@line/liff';
 import { initializeLiff } from '@/utils/liffAuth';
@@ -382,6 +397,7 @@ onMounted(async () => {
         await tryLoadExistingSubmission(lockedUnitId.value);
         lineModeChecked.value = true;
       }
+      await reopenSubmitted();
     } else {
       // If public, load available units for selector
       await loadUnits();
@@ -703,6 +719,11 @@ const submitForm = async () => {
       await setDoc(doc(db, 'customFormSubmissions', submissionId), writePayload, { merge: true });
 
       submitted.value = true;
+      reopened.value = false;
+      if (lockedUnitId.value) {
+        rememberSubmission(submissionId as string);
+        loadLineInvite(submissionId as string);
+      }
   } catch (err) {
       console.error(err);
       alert('提交失敗，請檢查網路連線');
@@ -711,9 +732,62 @@ const submitForm = async () => {
   }
 };
 
+// 官方 LINE 綁定邀請：本案沒有設定官方帳號時後端回 enabled: false；讀取失敗不影響表單送出結果
+const lineInvite = ref<any>(null);
+const loadLineInvite = async (submissionId: string) => {
+  lineInvite.value = null;
+  try {
+    const invite: any = await fetchFormInvite(submissionId, token);
+    if (invite?.enabled) lineInvite.value = invite;
+  } catch (err) {
+    console.warn('[PublicFormPage] 取得官方 LINE 綁定邀請失敗:', err);
+  }
+};
+
+// --- 同一台裝置重新打開鎖定戶別的連結：直接回到已送出畫面，客戶關掉頁面後仍找得到綁定按鈕 ---
+// 裝置上只記回覆編號，不存客戶填的內容
+const reopened = ref(false);
+const rememberedKey = `formSubmission:${token}`;
+
+const rememberSubmission = (submissionId: string) => {
+  try { localStorage.setItem(rememberedKey, submissionId); } catch { /* 無痕模式等無法儲存時，照常顯示空白表單 */ }
+};
+
+const reopenSubmitted = async () => {
+  let submissionId: string | null = null;
+  try { submissionId = localStorage.getItem(rememberedKey); } catch { return; }
+  if (!submissionId) return;
+  // 沒有官方 LINE、回覆已刪除或該戶已退戶時沒有邀請，照常顯示表單
+  await loadLineInvite(submissionId);
+  if (!lineInvite.value) return;
+  try {
+    const snap = await getDoc(doc(db, 'customFormSubmissions', submissionId));
+    if (!snap.exists()) return;
+    // 帶回原本填的內容，「修改回覆」才會改到同一筆
+    Object.assign(formData, snap.data().data || {});
+    currentSubmissionId.value = submissionId;
+    isModifyMode.value = true;
+    reopened.value = true;
+    submitted.value = true;
+  } catch (err) {
+    console.warn('[PublicFormPage] 讀取已送出的回覆失敗:', err);
+  }
+};
+
 const modifyResponse = () => {
   submitted.value = false;
   // Keep form data as is
+};
+
+const startNewResponse = () => {
+  Object.keys(formData).forEach(key => delete formData[key]);
+  initializeFormData();
+  formData.unitId = lockedUnitId.value;
+  autoFillFields();
+  currentSubmissionId.value = null;
+  isModifyMode.value = false;
+  reopened.value = false;
+  submitted.value = false;
 };
 
 // --- Share Logic ---

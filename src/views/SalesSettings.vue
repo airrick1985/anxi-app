@@ -67,6 +67,10 @@
         <v-icon start>mdi-form-select</v-icon>
         自訂表單
       </v-tab>
+      <v-tab value="officialLine">
+        <v-icon start>mdi-chat-outline</v-icon>
+        官方 LINE
+      </v-tab>
       <v-tab value="realPriceReport">
         <v-icon start>mdi-home-city-outline</v-icon>
         實價登錄申報設定
@@ -600,6 +604,12 @@
       <v-window-item value="customForms">
         <v-card class="pa-4" elevation="2">
           <CustomFormManager :projectId="projectId" :projectName="project?.name || ''" />
+        </v-card>
+      </v-window-item>
+
+      <v-window-item value="officialLine">
+        <v-card class="pa-4" elevation="2">
+          <OfficialLineSettings :project-id="projectId" />
         </v-card>
       </v-window-item>
 
@@ -2441,6 +2451,7 @@ const executeSvgDelete = async () => {
 };
 
 const CustomFormManager = defineAsyncComponent(() => import('@/components/CustomFormManager.vue'));
+const OfficialLineSettings = defineAsyncComponent(() => import('@/components/customerLine/OfficialLineSettings.vue'));
 const RealPriceReportSettings = defineAsyncComponent(() => import('@/components/RealPriceReport/RealPriceReportSettings.vue'));
 
 

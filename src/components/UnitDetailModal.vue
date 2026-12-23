@@ -1000,6 +1000,15 @@
                           >客戶資料卡</v-btn>
                         </div>
 
+                        <!-- 官方 LINE 綁定狀態（本案有設定官方帳號才會顯示） -->
+                        <UnitLineBinding
+                          v-if="viewMode === 'sales' && projectId && unitData.unitId"
+                          :project-id="projectId"
+                          :unit-id="String(unitData.unitId)"
+                          :buyer-key="lineBindingBuyerKey"
+                          @review="isBuyerImportOpen = true"
+                        />
+
                         <!-- 尚無買方：空狀態，避免整欄都是「-」 -->
                         <div v-if="!hasBuyerInfo" class="buyer-empty">
                           <v-icon size="32" color="#b0bec5">mdi-account-off-outline</v-icon>
@@ -1516,6 +1525,7 @@ const ContractDocDialog = defineAsyncComponent(() => import('@/components/contra
 // ✅ 買方資訊區塊（檢視模式）：客資卡導入／客戶資料卡匯出文件，首次開啟才載入
 const CustomerCardImportDialog = defineAsyncComponent(() => import('@/components/CustomerCardImportDialog.vue'));
 const UnitCustomerCardDialog = defineAsyncComponent(() => import('@/components/UnitCustomerCardDialog.vue'));
+const UnitLineBinding = defineAsyncComponent(() => import('@/components/customerLine/UnitLineBinding.vue'));
 const ParkingEditModal = defineAsyncComponent(() => import('@/components/ParkingEditModal.vue'));
 // 🚗 加購或保留車位 → 編輯車位（元件很小且 modelValue watcher 非 immediate，同步載入避免首開時漏帶資料）
 import ParkingSpotEditDialog from '@/components/ParkingSpotEditDialog.vue';
@@ -3103,6 +3113,11 @@ const remarkNotesStoragePrefix = computed(() =>
 // ✅ [買方資訊] 檢視模式的客資卡導入／客戶資料卡對話框開關
 const isBuyerImportOpen = ref(false);
 const isCustomerCardDialogOpen = ref(false);
+// 買方資料有變動時，官方 LINE 區塊重新比對客資卡差異
+const lineBindingBuyerKey = computed(() => JSON.stringify(
+  ['buyerName', 'buyerPhone', 'buyerIdNumber', 'buyerEmail', 'buyerDateOfBirth', 'buyerMailingAddressCity', 'buyerMailingAddressDistrict', 'buyerMailingAddressDetail']
+    .map(key => props.unitData?.[key] ?? null)
+));
 
 /**
  * [買方資訊] 檢視模式套用客資卡導入結果：

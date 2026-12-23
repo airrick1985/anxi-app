@@ -186,7 +186,7 @@ async function fetchUserContacts(db, userKeys) {
 async function resolveRecipients({
   db, projectId, unitId,
   notifySalesAdmins, notifyUnitSalesPerson,
-  excludedUserKeys,
+  excludedUserKeys, systems = ['銷控系統', '報價系統'],
 }) {
   const ADMIN_ROLES = new Set(['系統管理員', '超級管理員']);
   const exclusionSet = new Set(excludedUserKeys || []);
@@ -195,7 +195,7 @@ async function resolveRecipients({
 
   if (notifySalesAdmins) {
     const permSnap = await db.collection('userPermissions')
-      .where(`permissions.${projectId}.systems`, 'array-contains-any', ['銷控系統', '報價系統'])
+      .where(`permissions.${projectId}.systems`, 'array-contains-any', systems)
       .get();
     permSnap.forEach(d => {
       const k = d.id;

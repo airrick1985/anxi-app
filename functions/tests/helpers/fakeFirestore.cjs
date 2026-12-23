@@ -75,6 +75,10 @@ function createFakeDb(initial = {}) {
       firestore: db,
       get: async () => snapshot(path),
       set: async (data, options) => writeSet(path, data, options),
+      create: async (data) => {
+        if (store.has(path)) throw Object.assign(new Error(`already exists ${path}`), { code: 6 });
+        writeSet(path, data);
+      },
       update: async data => writeUpdate(path, data),
       delete: async () => { store.delete(path); },
       collection: name => collectionRef(`${path}/${name}`),

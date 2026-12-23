@@ -1,4 +1,4 @@
-// LINE AI 助理：加密存放在 Firestore 的第三方 token（Dropbox refresh token）
+// LINE AI 助理：加密存放在 Firestore 的敏感資料（Dropbox refresh token、客戶綁定的 LINE 帳號與綁定碼）
 // 金鑰放 Secret Manager（LINEAI_ENC_KEY），第一次使用時自動產生。
 const crypto = require('crypto');
 const secrets = require('../salesAi/secrets');
@@ -41,4 +41,9 @@ async function decrypt(payload) {
   return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString('utf8');
 }
 
-module.exports = { encrypt, decrypt };
+/** 可比對但無法還原的雜湊（當文件 ID 或查詢條件用） */
+async function hmac(text) {
+  return crypto.createHmac('sha256', await getKey()).update(String(text)).digest('hex');
+}
+
+module.exports = { encrypt, decrypt, hmac };

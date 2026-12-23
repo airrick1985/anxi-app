@@ -10052,6 +10052,13 @@ export async function lineAiAdminApi(payload) {
   return result.data;
 }
 
+/** 客戶官方 LINE 綁定（functions/customerLine）：請用 utils/customerLineBinding.js 的包裝呼叫 */
+export async function customerLineBindingApi(payload) {
+  const fn = httpsCallable(functions, 'customerLineBinding', { timeout: 120000 });
+  const result = await fn(payload);
+  return result.data;
+}
+
 // =================================================================
 // /  ✅ [新增] 請佣獎金系統 API（docs/請佣獎金系統-spec.md）
 // =================================================================

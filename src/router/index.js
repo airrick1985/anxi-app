@@ -902,6 +902,18 @@ const routes = [
     }
   },
 
+  // 客戶綁定官方 LINE（戶別專屬 QR Code）
+  {
+    path: '/bind/:code',
+    name: 'LineBindPage',
+    component: () => import('@/views/public/LineBindPage.vue'),
+    meta: {
+      layout: PublicLayout,
+      title: '綁定官方 LINE',
+      requiresAuth: false
+    }
+  },
+
   // 表單回覆檢視/修改頁（提供給 LINE 通知收件人代客修改）
   {
     path: '/form-view/:submissionId',

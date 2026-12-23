@@ -9,6 +9,14 @@
         <div class="d-flex align-center flex-wrap justify-end" style="gap: 8px">
           <!-- ✅ [新增] 套用使用者具銷控權限之其他建案的既有表單作為模板 -->
           <v-btn
+            color="green-darken-2"
+            variant="tonal"
+            prepend-icon="mdi-message-outline"
+            @click="lineOverviewOpen = true"
+          >
+            LINE 綁定總覽
+          </v-btn>
+          <v-btn
             color="primary"
             variant="tonal"
             prepend-icon="mdi-content-copy"
@@ -122,6 +130,8 @@
     >
       目前尚無自訂表單。請點擊上方按鈕建立新表單。
     </v-alert>
+
+    <LineBindingOverview v-if="lineOverviewOpen" v-model:show="lineOverviewOpen" :project-id="projectId" />
 
     <!-- Editor Dialog (Full Screen) -->
     <v-dialog
@@ -647,6 +657,7 @@ import { useProjectStore } from '@/store/projectStore';
 // 假設 CustomFormEditor 是另一個要建立的組件
 const CustomFormEditor = defineAsyncComponent(() => import('./CustomFormEditor.vue'));
 const CustomFormResponses = defineAsyncComponent(() => import('./CustomFormResponses.vue'));
+const LineBindingOverview = defineAsyncComponent(() => import('./customerLine/LineBindingOverview.vue'));
 
 const props = defineProps<{
   projectId: string;
@@ -662,6 +673,7 @@ const projectStore = useProjectStore();
 
 // Editor State
 const editorDialog = ref(false);
+const lineOverviewOpen = ref(false);
 const editingFormId = ref<string | null>(null);
 // ✅ [新增] 套用其他建案表單：帶入編輯器的模板來源（僅新增模式使用）
 const templateSource = ref<any>(null);

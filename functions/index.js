@@ -37,6 +37,14 @@
 
 
 
+// 客戶官方 LINE 的函式：LINE 平台與客戶都在等回應，冷啟動時只載入需要的模組，不載入整份 index.js（約 5 秒）
+// FUNCTION_TARGET 只有在雲端執行時才有值，部署分析與本機載入時仍會匯出全部函式
+if (['customerLineBinding', 'customerLineWebhook', 'customerLineProcessEvent', 'applyCustomerCardToSales'].includes(process.env.FUNCTION_TARGET)) {
+  require("firebase-admin").initializeApp();
+  module.exports = require('./customerLine');
+  return;
+}
+
 const { readTotalQuota, checkTotalQuota } = require("./bookingTotalQuota");
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
@@ -3355,6 +3363,7 @@ exports.updateSalesField = onCall({ region: "asia-east1", memory: "512MiB" }, as
 
 const parkingMoveOut = require('./parkingMoveOut');
 const { collectMovedOutParkings, restoreMoveOuts, findParkingConflicts, householdFieldsWithoutSpots } = parkingMoveOut;
+const customerLineStore = require('./customerLine/store'); // 客戶官方 LINE 綁定：退戶時解除、復原時恢復
 const { resolveCancelledParkings } = require('./utils/cancelledParking');
 
 /**
@@ -3699,6 +3708,9 @@ async function performCancelPurchase(payload, dbInstance) {
 
     // 5. 轉出紀錄已帶進退戶紀錄，清掉避免算到下一位買方
     moveRefs.forEach(ref => batch.delete(ref));
+
+    // 6. 解除買方的官方 LINE 綁定，避免之後的訊息發給舊買方
+    await customerLineStore.addReleaseToBatch(db, batch, { projectId, unitId, cancelledDocId, operatorName });
 
     // 提交所有操作
     await batch.commit();
@@ -4409,6 +4421,10 @@ exports.restoreCancelledPurchase = onCall({ region: "asia-east1", memory: "512Mi
     }
 
     await batch.commit();
+
+    // 恢復退戶時解除的官方 LINE 綁定（該戶已有新的綁定時不動）；失敗不影響復原結果，可重新產生 QR Code 綁定
+    await customerLineStore.restoreReleased(db, { projectId, unitId, cancelledDocId, operatorName })
+      .catch(e => console.error(`[${functionName}] 恢復客戶 LINE 綁定失敗:`, e.message));
 
     console.log(`[${functionName}] 退戶復原完成！`);
     console.log(`[${functionName}] - 已回寫戶別資料: ${targetDocId}`);
@@ -31882,8 +31898,11 @@ exports.notifyOnFormSubmission = onDocumentCreated({
 
     // 從 readableSnapshot 抽取買方姓名 / 電話（系統欄位的 label 是固定中文）
     const snapshot = submission.readableSnapshot || {};
-    const buyerName = snapshot['買方姓名'] || '';
-    const buyerPhone = snapshot['買方電話'] || '';
+    // 表單的欄位名稱可能不同（例：連絡電話），找不到時依客戶資料卡的欄位對應規則取值
+    const { extractBuyer } = require('./customerLine/card');
+    const buyer = extractBuyer(formData, submission);
+    const buyerName = snapshot['買方姓名'] || buyer.name;
+    const buyerPhone = snapshot['買方電話'] || buyer.phone;
 
     const { sendFormSubmissionNotifications } = require('./notifications/formSubmissionNotifier');
     const result = await sendFormSubmissionNotifications({
@@ -32370,6 +32389,13 @@ exports.lineAiNotify = lineAi.lineAiNotify;
 exports.lineAiHourly = lineAi.lineAiHourly;
 exports.lineAiDaily = lineAi.lineAiDaily;
 exports.lineAiDropboxCallback = lineAi.lineAiDropboxCallback;
+
+// 客戶 LINE 綁定：專屬表單／QR Code 綁定官方帳號、綁定總覽、客戶資料卡自動帶入銷控
+const customerLine = require('./customerLine');
+exports.customerLineBinding = customerLine.customerLineBinding;
+exports.applyCustomerCardToSales = customerLine.applyCustomerCardToSales;
+exports.customerLineWebhook = customerLine.customerLineWebhook;
+exports.customerLineProcessEvent = customerLine.customerLineProcessEvent;
 
 // 繳款到期：每小時排程與到期清單 API（docs/SPEC_PaymentDueReminder.md）
 const paymentDueReminderModule = require('./paymentDueReminder');
