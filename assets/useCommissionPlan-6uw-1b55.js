@@ -1,0 +1,1 @@
+import{D as l,gR as t}from"./main-WewBOXfC.js";import{D as e,g as s}from"./framework-BpNbTZwJ.js";function p(){const n=e("commissionPlan",s(()=>l[0])),o=s(()=>n.value.id);return{plan:n,planId:o,belongsToPlan:a=>t(a)===o.value}}export{p as u};
