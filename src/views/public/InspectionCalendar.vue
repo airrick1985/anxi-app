@@ -399,12 +399,13 @@
               :key="day.key"
               type="button"
               class="mobile-date-pill"
-              :class="{ active: day.key === selectedMobileDate, today: day.isToday, weekend: day.isWeekend }"
+              :class="{ active: day.key === selectedMobileDate, today: day.isToday, weekend: day.isWeekend || day.holiday, holiday: day.holiday }"
               :data-datekey="day.key"
               @click="selectedMobileDate = day.key"
             >
               <span class="pill-dow">{{ day.dowLabel }}</span>
               <span class="pill-date">{{ day.dateLabel }}</span>
+              <span v-if="day.holiday" class="pill-holiday">{{ day.holiday }}</span>
               <span :class="['pill-count', { 'pill-count-empty': day.count === 0 }]">{{ day.count > 0 ? day.count : '–' }}</span>
               <span
                 v-if="(calendarNotesByDate[day.key] || []).length"
@@ -428,10 +429,11 @@
                 :key="cell.key"
                 type="button"
                 class="mobile-month-cell"
-                :class="{ dim: !cell.inMonth, today: cell.isToday, weekend: cell.isWeekend, active: cell.key === selectedMobileDate }"
+                :class="{ dim: !cell.inMonth, today: cell.isToday, weekend: cell.isWeekend || cell.holiday, holiday: cell.holiday, active: cell.key === selectedMobileDate }"
                 @click="pickMonthDate(cell)"
               >
                 <span class="num">{{ cell.dateNum }}</span>
+                <span v-if="cell.holiday" class="hol">{{ cell.holiday }}</span>
                 <span v-if="cell.count > 0" class="cnt">{{ cell.count }}</span>
               </button>
             </div>
@@ -441,8 +443,9 @@
           <template v-if="mobileViewMode !== 'week'">
             <div class="mobile-day-header">
               <v-icon size="small" color="primary" class="mr-1">mdi-calendar-today</v-icon>
-              <span class="font-weight-bold">{{ selectedMobileDateLabel }}</span>
-              <v-chip size="x-small" color="primary" variant="tonal" class="ml-2" label>{{ mobileSelectedDayCount }} 筆</v-chip>
+              <span class="font-weight-bold flex-shrink-0">{{ selectedMobileDateLabel }}</span>
+              <span v-if="selectedMobileHoliday" class="ic-holiday-name ml-2">{{ selectedMobileHoliday }}</span>
+              <v-chip size="x-small" color="primary" variant="tonal" class="ml-2 flex-shrink-0" label>{{ mobileSelectedDayCount }} 筆</v-chip>
               <button v-if="canEdit && selectedMobileDate" type="button" class="ic-add-btn ic-add-btn--day" title="新增預約"
                 @click="openAddBooking(selectedMobileDate)"><i class="mdi mdi-plus"></i>新增</button>
             </div>
@@ -533,8 +536,9 @@
             <template v-for="day in mobileDates" :key="day.key">
               <div v-if="day.count > 0 || showEmptyWeekDays || (calendarNotesByDate[day.key] || []).length || (dailyQuotaByDate[day.key] || []).length" class="mobile-week-day">
                 <div class="mobile-week-day-header" :class="{ 'is-today': day.isToday }">
-                  <span class="font-weight-bold">{{ day.dateLabel }}（{{ day.dowLabel }}）</span>
-                  <v-chip size="x-small" color="primary" variant="tonal" class="ml-2" label>{{ day.count }} 筆</v-chip>
+                  <span class="font-weight-bold flex-shrink-0">{{ day.dateLabel }}（{{ day.dowLabel }}）</span>
+                  <span v-if="day.holiday" class="ic-holiday-name mr-1">{{ day.holiday }}</span>
+                  <v-chip size="x-small" color="primary" variant="tonal" class="ml-2 flex-shrink-0" label>{{ day.count }} 筆</v-chip>
                   <button v-if="canEdit" type="button" class="ic-add-btn ic-add-btn--day" :title="`新增 ${day.dateLabel} 預約`"
                     @click="openAddBooking(day.key)"><i class="mdi mdi-plus"></i>新增</button>
                 </div>
@@ -714,12 +718,13 @@
           </v-card>
         </v-menu>
       </th>
-                  <th v-for="day in chunk" :key="day.fullDate" class="day-header" :class="{ 'today-column': day.isToday, 'weekend-column': day.isWeekend }">
+                  <th v-for="day in chunk" :key="day.fullDate" class="day-header" :class="{ 'today-column': day.isToday, 'weekend-column': day.isWeekend || day.holiday }">
                     <div v-if="day.isInRange" class="ic-day-head">
                       {{ day.dateLabel }}
                       <button v-if="canEdit" type="button" class="ic-add-btn ic-add-btn--head" :title="`新增 ${day.dateLabel} 預約`"
                         @click="openAddBooking(day.fullDate)"><i class="mdi mdi-plus"></i></button>
                     </div>
+                    <div v-if="day.isInRange && day.holiday" class="ic-holiday-name">{{ day.holiday }}</div>
                   </th>
                 </tr>
                 <!-- 每日名額摘要：日期標題下第一列（該週無批次名額時不顯示；可整列隱藏） -->
@@ -735,7 +740,7 @@
                   <th
                     v-for="day in chunk" :key="'quota-' + day.fullDate"
                     class="quota-cell"
-                    :class="{ 'today-column': day.isToday, 'weekend-column': day.isWeekend }"
+                    :class="{ 'today-column': day.isToday, 'weekend-column': day.isWeekend || day.holiday }"
                   >
                     <template v-if="day.isInRange && (dailyQuotaByDate[day.fullDate] || []).length">
                       <!-- 收合時仍保留全日總計，點擊可看明細 -->
@@ -804,7 +809,7 @@
                   <th
                     v-for="day in chunk" :key="'note-' + day.fullDate"
                     class="calendar-note-cell"
-                    :class="{ 'today-column': day.isToday, 'weekend-column': day.isWeekend }"
+                    :class="{ 'today-column': day.isToday, 'weekend-column': day.isWeekend || day.holiday }"
                   >
                     <!-- 收合時以色點表示該日有幾則備註，點擊即展開 -->
                     <div v-if="day.isInRange && !isNoteRowExpanded" class="note-collapsed" role="button"
@@ -842,7 +847,7 @@
                   <td class="time-cell">
                     {{ timeSlot }}<v-icon v-if="addedTimeSlots.has(timeSlot)" size="x-small" color="orange-darken-2" class="ml-1" title="未勾選，有預約">mdi-auto-fix</v-icon>
                   </td>
-                  <td v-for="day in chunk" :key="day.fullDate" :data-cell="`${day.fullDate} ${timeSlot}`" :class="['event-cell', { 'disabled-cell': !day.isInRange, 'ic-addable': canEdit && day.isInRange, 'today-column': day.isToday, 'weekend-column': day.isWeekend }]"
+                  <td v-for="day in chunk" :key="day.fullDate" :data-cell="`${day.fullDate} ${timeSlot}`" :class="['event-cell', { 'disabled-cell': !day.isInRange, 'ic-addable': canEdit && day.isInRange, 'today-column': day.isToday, 'weekend-column': day.isWeekend || day.holiday }]"
                     @click="handleCellClick($event, day, timeSlot)">
                     <div v-if="day.isInRange" class="event-cell-content">
                       <div v-if="groupedEvents[day.fullDate] && groupedEvents[day.fullDate][timeSlot]">
@@ -1972,6 +1977,7 @@ import { useLazyDialog } from '@/composables/useLazyDialog';
 import { useInspectionCalendarStore } from '@/store/inspectionCalendarStore';
 import { buildLeaveMap, annotateInspectorPersons, getLeaveTypeForSlot, LEAVE_TYPE_LABELS } from '@/utils/inspectorLeaveUtils';
 import { buildCalendarNoteMap, getNoteColor } from '@/utils/calendarNoteUtils';
+import { getTaiwanHoliday } from '@/utils/taiwanHolidays';
 
 import InspectionDateRangePicker from '@/components/InspectionDateRangePicker.vue';
 
@@ -3249,6 +3255,10 @@ function jumpToSlot({ day, time }) {
 }
 
 
+// 國定假日名稱：2026 年起才標示，更早的年度不抓資料
+const HOLIDAY_FROM_YEAR = 2026;
+const holidayOf = (date) => (date.getFullYear() >= HOLIDAY_FROM_YEAR ? getTaiwanHoliday(date) : '');
+
 const dateChunks = computed(() => {
   // ( ... 保持不變 ...)
   if (!startDate.value || !endDate.value) return [];
@@ -3268,7 +3278,8 @@ const dateChunks = computed(() => {
         fullDate: format(date, 'yyyy-MM-dd'),
         isInRange: isInRange,
         isToday: isToday(date),
-        isWeekend: isSaturday(date) || isSunday(date)
+        isWeekend: isSaturday(date) || isSunday(date),
+        holiday: holidayOf(date)
       });
     }
     chunks.push(chunk);
@@ -3324,6 +3335,7 @@ const mobileDates = computed(() => {
         dateLabel: format(d, 'M/d'),
         isToday: isToday(d),
         isWeekend: isSaturday(d) || isSunday(d),
+        holiday: holidayOf(d),
         count,
       };
     });
@@ -3356,6 +3368,7 @@ const selectedMobileDateLabel = computed(() => {
     return selectedMobileDate.value;
   }
 });
+const selectedMobileHoliday = computed(() => (selectedMobileDate.value ? holidayOf(parseISO(selectedMobileDate.value)) : ''));
 
 function slotsForDate(dateKey) {
   const daySlots = groupedEvents.value[dateKey] || {};
@@ -3487,6 +3500,7 @@ const mobileMonthCells = computed(() => {
       inMonth: d.getMonth() === monthStart.getMonth(),
       isToday: isToday(d),
       isWeekend: isSaturday(d) || isSunday(d),
+      holiday: holidayOf(d),
       count,
     };
   });
@@ -4592,7 +4606,14 @@ async function buildSchedulePng(start, end) {
         backgroundColor: '#f8f9fa', fontWeight: 'bold', textAlign: 'center'
       });
       if (isToday(date)) dayHeaderCell.style.backgroundColor = '#e3f2fd';
-      if (isSaturday(date) || isSunday(date)) dayHeaderCell.style.backgroundColor = '#fce4e4';
+      const holiday = holidayOf(date);
+      if (isSaturday(date) || isSunday(date) || holiday) dayHeaderCell.style.backgroundColor = '#fce4e4';
+      if (holiday) {
+        const holidayLabel = document.createElement('div');
+        holidayLabel.textContent = holiday;
+        Object.assign(holidayLabel.style, { color: '#d32f2f', fontSize: '12px', lineHeight: '1.3' });
+        dayHeaderCell.appendChild(holidayLabel);
+      }
       headerRow.appendChild(dayHeaderCell);
     });
     thead.appendChild(headerRow);
@@ -5580,6 +5601,19 @@ function navigateToHouseholdGrid() {
   line-height: 1.3;
   white-space: nowrap;
 }
+/* 國定假日名稱（日期標題下方；手機版在日期右側） */
+.ic-holiday-name,
+.custom-calendar-table .day-header .ic-holiday-name {
+  min-width: 0;
+  color: #d32f2f;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: normal;
+}
+.custom-calendar-table .day-header .ic-holiday-name {
+  text-align: center;
+}
 .day-header.weekend-column {
   background-color: var(--weekend-bg-color) !important;
 }
@@ -6057,6 +6091,25 @@ function navigateToHouseholdGrid() {
   font-size: 0.95rem;
   font-weight: 700;
   line-height: 1.1;
+}
+.mobile-date-pill.holiday:not(.active) .pill-dow,
+.mobile-date-pill.holiday:not(.active) .pill-date,
+.mobile-month-cell.holiday:not(.active) .num {
+  color: #d32f2f;
+}
+.pill-holiday,
+.mobile-month-cell .hol {
+  max-width: 58px;
+  color: #d32f2f;
+  font-size: 0.62rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.mobile-date-pill.active .pill-holiday,
+.mobile-month-cell.active .hol {
+  color: #fff;
 }
 .pill-count {
   font-size: 0.68rem;

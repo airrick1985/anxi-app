@@ -1,7 +1,8 @@
 // src/utils/taiwanHolidays.js
 // 台灣國定假日（含補假、小年夜、春節）：讀人事行政總處行事曆的開源整理檔
-// （github.com/ruyut/TaiwanCalendar，經 jsDelivr），依年份載入、瀏覽器快取 7 天。
-// 讀不到時（離線、尚未公告的年度）就當作沒有假日，不影響其他功能。
+// （github.com/ruyut/TaiwanCalendar，經 jsDelivr），依年份載入、每 7 天重新抓一次。
+// 尚未公告的年度每次開頁都會再試，來源補上後自動顯示；更新失敗時沿用上次的資料，
+// 完全沒有資料就當作沒有假日，不影響其他功能。
 import { reactive, ref } from 'vue';
 
 const SOURCE_URL = (year) => `https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/${year}.json`;
@@ -22,7 +23,7 @@ function readCache(year) {
     const raw = localStorage.getItem(CACHE_PREFIX + year);
     if (!raw) return null;
     const { savedAt, days } = JSON.parse(raw);
-    return Date.now() - savedAt < CACHE_TTL ? days : null;
+    return { days, fresh: Date.now() - savedAt < CACHE_TTL };
   } catch {
     return null;
   }
@@ -53,9 +54,11 @@ export function loadTaiwanHolidays(year) {
   if (requested.has(year)) return;
   requested.add(year);
   const cached = readCache(year);
-  const pending = cached
-    ? Promise.resolve(cached)
-    : fetchYear(year).then((days) => { writeCache(year, days); return days; });
+  const pending = cached?.fresh
+    ? Promise.resolve(cached.days)
+    : fetchYear(year)
+      .then((days) => { writeCache(year, days); return days; })
+      .catch((err) => { if (cached) return cached.days; throw err; });
   pending
     .then((days) => {
       Object.assign(holidays, days);
