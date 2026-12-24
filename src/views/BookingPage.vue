@@ -1,5 +1,12 @@
 <template>
-  <v-container fluid style="background-color: #F5F5F7; min-height: 100vh;">
+  <div class="booking-page">
+  <!-- 固定於頁面最上方：返回／建案 LOGO／附件下載 -->
+  <BookingTopBar v-if="projectConfig" :logo-url="projectConfig.logoUrl" :logo-size="projectConfig.logoSize"
+    :project-name="projectConfig.name" :back-label="topBarBackLabel" :attachment-count="pageAttachments.length"
+    :disabled="isLoading" @back="handleTopBarBack" @logo-click="openWelcomeModal"
+    @attachments="isAttachmentListVisible = true" />
+
+  <v-container fluid>
 
     <v-overlay :model-value="isLoading" class="align-center justify-center" persistent>
       <div class="d-flex align-center">
@@ -21,14 +28,6 @@
           </v-card-text>
         </v-card>
 
-
-        <div v-if="projectConfig" class="d-flex justify-center py-2">
-          <img v-if="projectConfig.logoUrl" :src="projectConfig.logoUrl" alt="Project Logo"
-            :class="['booking-page-logo', 'booking-page-logo--' + (projectConfig.logoSize || 'medium')]"
-            @click="openWelcomeModal">
-          <!-- 無 LOGO 時顯示一個極輕量的可點擊區域，仍供內部人員開啟歡迎視窗 -->
-          <div v-else class="welcome-dot-trigger" @click="openWelcomeModal" title=""></div>
-        </div>
 
         <!-- 歡迎視窗：一般客戶見到問候語可關閉；內部人員開啟此視窗後，於背景輸入對應 projectId 即啟用代填模式 -->
         <v-dialog v-model="isWelcomeModalVisible" max-width="420">
@@ -85,8 +84,6 @@
           <template v-if="isUploadMode">
             <v-card-title class="text-h5 font-weight-bold py-2 d-flex align-center"
               :style="{ backgroundColor: projectConfig.themeColor, color: 'white' }">
-              <v-btn v-if="!uploadSuccess" :icon="uploadStep === 1 ? 'mdi-arrow-left' : undefined" variant="text"
-                @click="isUploadMode = false" :disabled="isLoading" class="mr-3"></v-btn>
               <span>{{ projectConfig.name }} 上傳驗屋報告</span>
             </v-card-title>
             <v-divider></v-divider>
@@ -186,12 +183,6 @@
           <template v-else>
             <v-card-title class="text-h5 font-weight-bold py-2 d-flex align-center"
               :style="{ backgroundColor: projectConfig.themeColor, color: projectConfig.titleColor }">
-              <v-btn v-if="step > 0 && step < 3" variant="outlined" :color="projectConfig.titleColor"
-                @click="goBackToStep0" class="mr-2 font-weight-bold" size="small" rounded="pill"
-                :density="$vuetify.display.xs ? 'comfortable' : 'default'">
-                <v-icon start>mdi-arrow-left</v-icon>
-                <span>{{ $vuetify.display.xs ? '返回' : '返回預約項目' }}</span>
-              </v-btn>
               <span class="text-truncate flex-grow-1" :class="[$vuetify.display.xs ? 'text-subtitle-1' : 'text-h6']"
                 :style="{ lineHeight: '1.2' }">
                 {{ step === 0 ? (projectConfig.name + " 預約系統") : (currentPageSettings?.pageTitle ||
@@ -366,6 +357,11 @@
                             請仔細閱讀以下內容
                           </div>
                         </div>
+                        <!-- 視窗會蓋住頁面固定列，標題列也放附件入口 -->
+                        <button v-if="pageAttachments.length > 0" type="button" class="instructions-header-files"
+                          @click="isAttachmentListVisible = true">
+                          <v-icon size="18">mdi-download</v-icon>附件 {{ pageAttachments.length }}
+                        </button>
                       </div>
                     </div>
 
@@ -379,14 +375,14 @@
 
                       <!-- 附件下載區塊（僅在有附件時顯示，置於閱讀完畢提示上方） -->
                       <div
-                        v-if="currentPageSettings.intro.showAttachments && currentAttachments.length > 0"
+                        v-if="pageAttachments.length > 0"
                         class="dialog-attachments"
                       >
                         <div class="dialog-attachments-header">
                           <v-icon size="20" class="mr-2" color="primary">mdi-paperclip</v-icon>
                           <span class="dialog-attachments-title">相關附件下載</span>
                           <v-chip size="x-small" color="primary" variant="tonal" class="ml-2">
-                            共 {{ currentAttachments.length }} 個
+                            共 {{ pageAttachments.length }} 個
                           </v-chip>
                         </div>
                         <div class="dialog-attachments-hint">
@@ -395,7 +391,7 @@
                         </div>
                         <div class="dialog-attachments-list">
                           <div
-                            v-for="(item, i) in currentAttachments"
+                            v-for="(item, i) in pageAttachments"
                             :key="item.url || i"
                             class="dialog-attachment-item"
                             @click="openAttachmentPreview(item)"
@@ -483,6 +479,12 @@
 
 
 
+                <section v-if="pageAttachments.length > 0" class="booking-attachments">
+                  <div class="booking-attachments-title"><v-icon size="20">mdi-paperclip</v-icon>附件下載</div>
+                  <BookingAttachmentList :items="pageAttachments" @preview="openAttachmentPreview"
+                    @download="downloadAttachment" />
+                </section>
+
                 <div v-if="currentPageSettings.intro.faq && currentPageSettings.intro.faq.length > 0" class="mt-6">
                   <v-list-subheader>常見問答</v-list-subheader>
                   <v-expansion-panels variant="accordion">
@@ -512,27 +514,6 @@
                     </v-list-item>
                   </v-list>
                 </div>
-
-                <div
-                  v-if="currentPageSettings.intro.showAttachments && currentAttachments.length > 0"
-                  class="mt-6">
-                  <v-list-subheader>附件下載</v-list-subheader>
-                  <v-list density="compact">
-                    <v-list-item v-for="(item, i) in currentAttachments" :key="item.url || i"
-                      @click="openAttachmentPreview(item)" link rounded="lg" class="mb-2 border">
-                      <template v-slot:prepend>
-                        <v-icon color="red" v-if="item.name.toLowerCase().endsWith('.pdf')">mdi-file-pdf-box</v-icon>
-                        <v-icon color="grey-darken-1" v-else>mdi-image-outline</v-icon>
-                      </template>
-                      <v-list-item-title class="text-primary">{{ item.name }}</v-list-item-title>
-                      <template v-slot:append>
-                        <v-btn icon="mdi-download-outline" variant="text" color="grey" size="small"
-                          @click.stop="downloadAttachment(item)"></v-btn>
-                      </template>
-                    </v-list-item>
-                  </v-list>
-                </div>
-
               </div>
             </v-card-text>
             <v-divider v-if="step < 3"></v-divider>
@@ -1414,6 +1395,22 @@
       </v-card>
     </v-dialog>
 
+    <!-- 附件清單（固定列「附件下載」開啟） -->
+    <v-dialog v-model="isAttachmentListVisible" max-width="460" content-class="mac-dialog-fit" scrollable>
+      <v-card class="mac-sheet">
+        <div class="mac-sheet-head">
+          <v-icon size="18">mdi-paperclip</v-icon>附件下載
+          <button type="button" class="mac-sheet-close" aria-label="關閉" @click="isAttachmentListVisible = false">
+            <v-icon size="18">mdi-close</v-icon>
+          </button>
+        </div>
+        <v-card-text class="pa-3">
+          <BookingAttachmentList :items="pageAttachments" @preview="openAttachmentPreview"
+            @download="downloadAttachment" />
+        </v-card-text>
+      </v-card>
+    </v-dialog>
+
     <!-- 附件預覽 Dialog -->
     <v-dialog v-model="isAttachmentPreviewVisible"
       :max-width="isMobile ? undefined : '900px'"
@@ -1656,6 +1653,7 @@
     </v-snackbar>
 
   </v-container>
+  </div>
 </template>
 
 <script setup>
@@ -1733,6 +1731,8 @@ import { httpsCallable } from 'firebase/functions';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import DynamicFormRenderer from '@/components/DynamicFormRenderer.vue'; // Import DynamicFormRenderer
 import { resolveFieldLabel, resolveFieldHint } from '@/utils/bookingFieldLabels';
+import BookingTopBar from '@/components/booking/BookingTopBar.vue';
+import BookingAttachmentList from '@/components/booking/BookingAttachmentList.vue';
 
 
 
@@ -2148,6 +2148,13 @@ const currentAttachments = computed(() => {
   // 舊資料回退
   return Array.isArray(intro.attachments) ? intro.attachments : [];
 });
+
+// 頁面上要提供的附件：選了預約項目、且該項目有開啟附件顯示
+const pageAttachments = computed(() => {
+  if (step.value === 0 || isUploadMode.value) return [];
+  return currentPageSettings.value?.intro?.showAttachments ? currentAttachments.value : [];
+});
+const isAttachmentListVisible = ref(false);
 
 // 預約欄位標籤自訂：依 fieldLabels 動態解析；空值沿用預設
 const fieldLabel = (key) => resolveFieldLabel(projectConfig.value?.fieldLabels, key);
@@ -3926,44 +3933,47 @@ const goBackToStep0 = () => {
   formStep1.value.bookingType = null;
   isInstructionsConfirmed.value = false;
 };
+
+// 固定列的返回：每次退回上一個畫面；空字串＝不顯示
+const topBarBackLabel = computed(() => {
+  if (isUploadMode.value) {
+    if (uploadSuccess.value) return '';
+    return uploadStep.value === 2 ? '返回上一步' : '返回預約首頁';
+  }
+  return ['', '返回預約項目', '返回上一步', '返回修改', '返回首頁'][step.value] || '';
+});
+const handleTopBarBack = () => {
+  if (isUploadMode.value) {
+    if (uploadStep.value === 2) uploadStep.value = 1;
+    else isUploadMode.value = false;
+  } else if (step.value === 3) handleGoBackAndRefresh();
+  else if (step.value === 2) step.value = 1;
+  else goBackToStep0();
+};
 </script>
 
 <style scoped>
-/* 頂部建案 LOGO：無論原圖寬高比例，自動縮放至合適大小
-   - 固定高度呈現（小圖會等比放大，避免過小），高度依後台「LOGO 顯示尺寸」設定（小/中/大/特大/超大）
-   - 超寬橫式 LOGO：受最大寬度限制，由 object-fit: contain 在框內等比縮小，
-     不變形、不裁切、不撐爆手機版面
-   - 尺寸定義需與 BookingRuleManager.vue 的 .logo-preview-img--* 預覽一致 */
-.booking-page-logo {
-  width: auto;
-  object-fit: contain;
-  object-position: center;
-  cursor: pointer;
+.booking-page {
+  min-height: 100vh;
+  background-color: #F5F5F7;
 }
 
-.booking-page-logo--small {
-  height: 40px;
-  max-width: min(220px, 60vw);
+/* 內文附件清單 */
+.booking-attachments {
+  margin-top: 16px;
+  padding: 14px;
+  background: #fff7f2;
+  border: 1px solid #f3c9b3;
+  border-radius: 14px;
 }
 
-.booking-page-logo--medium {
-  height: 56px;
-  max-width: min(300px, 75vw);
-}
-
-.booking-page-logo--large {
-  height: 80px;
-  max-width: min(400px, 90vw);
-}
-
-.booking-page-logo--xlarge {
-  height: 110px;
-  max-width: min(520px, 92vw);
-}
-
-.booking-page-logo--xxlarge {
-  height: 140px;
-  max-width: min(640px, 94vw);
+.booking-attachments-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-weight: 700;
+  color: #b93a08;
 }
 
 .prose {
@@ -4288,6 +4298,23 @@ const goBackToStep0 = () => {
   margin-top: 4px;
   display: flex;
   align-items: center;
+}
+
+.instructions-header-files {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  background: #fff;
+  color: #b93a08;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 /* 內文捲動區 */

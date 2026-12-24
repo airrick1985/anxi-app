@@ -3,7 +3,7 @@
 //   - BookingRuleManager 表單編輯區 / 預覽
 //   - AuthSigningPage 受託人簽署後以 html2canvas 產出的實際圖檔
 // 三處必須共用同一份對照，預覽才會與實際輸出一致。
-// 高度定義需與 BookingPage.vue 的 .booking-page-logo--* 一致。
+// 預約頁固定列 BookingTopBar 的 LOGO 高度也使用這份對照。
 
 export const AUTH_LOGO_HEIGHT_PX = {
   small: 40,

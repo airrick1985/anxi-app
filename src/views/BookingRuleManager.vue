@@ -7318,7 +7318,7 @@ watch(menuAppEnd, (isOpen) => {
   .preview-slot-table :deep(td .text-caption) { max-width: 100px; }
 }
 
-/* LOGO 尺寸預覽：模擬 BookingPage 頂部呈現，尺寸定義需與 BookingPage.vue 的 .booking-page-logo--* 一致 */
+/* LOGO 尺寸預覽：模擬 BookingPage 頂部呈現，尺寸定義需與 utils/authLetterLogo.js、BookingTopBar.vue 一致 */
 .logo-preview-bar {
   display: flex;
   align-items: center;

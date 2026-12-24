@@ -596,11 +596,11 @@
                   <div class="mk-text">親愛的住戶您好…<b class="pin">2</b></div>
                   <div class="mk-text short"></div>
                   <span class="mk-btn block"><i class="mdi mdi-file-document-multiple-outline"></i>點此閱讀預約說明<b class="pin">3</b></span>
-                  <div class="mk-cap">常見問答<b class="pin">4</b></div>
-                  <div class="mk-li sm">Q 可以帶設計師嗎？<span class="mk-grow"></span><i class="mdi mdi-chevron-down"></i></div>
-                  <div class="mk-cap">聯絡資訊<b class="pin">5</b></div>
-                  <div class="mk-cap">附件下載<b class="pin">6</b></div>
+                  <div class="mk-cap">附件下載<b class="pin">4</b></div>
                   <div class="mk-li sm"><i class="mdi mdi-file-pdf-box"></i>驗屋須知.pdf</div>
+                  <div class="mk-cap">常見問答<b class="pin">5</b></div>
+                  <div class="mk-li sm">Q 可以帶設計師嗎？<span class="mk-grow"></span><i class="mdi mdi-chevron-down"></i></div>
+                  <div class="mk-cap">聯絡資訊<b class="pin">6</b></div>
                   <div class="mk-cap mk-primary">步驟一：填寫預約資料</div>
                 </div>
               </div>
@@ -612,9 +612,9 @@
                   <tr><td><b class="pin">1</b></td><td class="g-nowrap">預約頁面大標題</td><td>頁面最上方</td></tr>
                   <tr><td><b class="pin">2</b></td><td class="g-nowrap">招呼語、內文說明</td><td>標題下方</td></tr>
                   <tr><td><b class="pin">3</b></td><td class="g-nowrap">預約說明設定</td><td>預約前要看的說明；可設定「須勾選『我已閱讀』後才可開始預約」</td></tr>
-                  <tr><td><b class="pin">4</b></td><td class="g-nowrap">常見問答 (FAQ)</td><td>按「新增問答」，不需要可刪除</td></tr>
-                  <tr><td><b class="pin">5</b></td><td class="g-nowrap">聯絡資訊設定</td><td>頁面與通知信都會顯示</td></tr>
-                  <tr><td><b class="pin">6</b></td><td class="g-nowrap">附件管理</td><td>圖片或 PDF，上傳到建案附件庫後，勾選此項目要顯示的檔案</td></tr>
+                  <tr><td><b class="pin">4</b></td><td class="g-nowrap">附件管理</td><td>圖片或 PDF，上傳到建案附件庫後，勾選此項目要顯示的檔案；頁面最上方也會固定顯示「附件下載」按鈕</td></tr>
+                  <tr><td><b class="pin">5</b></td><td class="g-nowrap">常見問答 (FAQ)</td><td>按「新增問答」，不需要可刪除</td></tr>
+                  <tr><td><b class="pin">6</b></td><td class="g-nowrap">聯絡資訊設定</td><td>頁面與通知信都會顯示</td></tr>
                   <tr><td></td><td class="g-nowrap">日期選擇提醒事項</td><td>步驟二選日期的上方</td></tr>
                   <tr><td></td><td class="g-nowrap">頁尾文字</td><td>聯絡資訊上方的小字</td></tr>
                   <tr><td></td><td class="g-nowrap">結束語</td><td>預約成功頁的「重要提醒」</td></tr>
@@ -629,7 +629,7 @@
           <h3>LOGO 與授權書</h3>
           <div class="g-path"><span>預約系統狀態設定</span><span>頁面LOGO及授權書設定</span></div>
           <ul class="g-list">
-            <li><b>LOGO：</b>「選擇 Logo 圖片」，建議 1800×500px、1MB 以內，可選顯示尺寸</li>
+            <li><b>LOGO：</b>「選擇 Logo 圖片」，建議 1800×500px、1MB 以內，可選顯示尺寸；固定在預約頁最上方，往下捲動時會縮小</li>
             <li><b>授權書格式：</b>由 ANXI 管理員設定，這裡可預覽</li>
           </ul>
           <p class="g-muted-text">記得按「儲存設定」。</p>
@@ -1059,7 +1059,7 @@ import { useRoute, useRouter } from 'vue-router';
 import GuideFigure from './GuideFigure.vue';
 import { bookingGuideShotSrc as shot } from './bookingGuideShots';
 
-const UPDATED_AT = '2026-12-11';
+const UPDATED_AT = '2026-12-24';
 
 const sections = [
   { id: 'start', no: '', title: '開始之前' },
