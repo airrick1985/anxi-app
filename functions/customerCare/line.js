@@ -93,27 +93,27 @@ function paymentMessage({ projectId, projectName, unitId, overdue, body, period,
     { type: 'separator' },
     row('戶別', unitId), row('期別', period), ...(amount ? [row('金額', moneyText(amount), { weight: 'bold' })] : []), row('繳款日', dueDate || '—'),
     ...(bankInfo ? [{ type: 'separator' }, line('匯款資訊', { size: 'xs', color: '#8A8A8E' }), line(bankInfo)] : []),
-  ], [button('查看繳款／上傳匯款證明', portalUrl(projectId, 'payments'))]);
+  ], [button('查看繳款／上傳匯款證明', portalUrl(projectId, 'payments', unitId))]);
 }
 
 function receiptMessage({ projectId, projectName, unitId, period, amount, dueDate }) {
   return bubble(`${projectName} ${unitId} 已收到款項`, [
     line(projectName, { size: 'xs', color: '#8A8A8E' }), line('已收到款項', { size: 'lg', weight: 'bold' }), { type: 'separator' },
     row('戶別', unitId), row('期別', period), row('金額', moneyText(amount), { weight: 'bold' }), row('繳款日', dueDate),
-  ], [button('查看繳款紀錄', portalUrl(projectId, 'payments'))]);
+  ], [button('查看繳款紀錄', portalUrl(projectId, 'payments', unitId))]);
 }
 
-function caseMessage({ projectId, projectName, title, status, reply }) {
+function caseMessage({ projectId, projectName, unitId, title, status, reply }) {
   return bubble(`${projectName} 問題處理進度：${status}`, [
     line(projectName, { size: 'xs', color: '#8A8A8E' }), line(title, { size: 'md', weight: 'bold' }), row('進度', status), ...(reply ? [line(reply)] : []),
-  ], [button('查看處理進度', portalUrl(projectId, 'cases'))]);
+  ], [button('查看處理進度', portalUrl(projectId, 'cases', unitId))]);
 }
 
 function docMessage({ projectId, projectName, unitId, names }) {
   return bubble(`${projectName} ${unitId} 新文件`, [
     line(projectName, { size: 'xs', color: '#8A8A8E' }), line('新文件', { size: 'lg', weight: 'bold' }), { type: 'separator' },
     row('戶別', unitId), ...names.map(name => line(name, { weight: 'bold' })),
-  ], [button('查看文件', portalUrl(projectId, 'docs'))]);
+  ], [button('查看文件', portalUrl(projectId, 'docs', unitId))]);
 }
 
 function staffMessage({ projectName, title, rows = [], lines = [], url, action = '開啟' }) {

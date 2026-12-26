@@ -133,10 +133,26 @@ test('客戶自助查詢：沒有 liff_path 的 Endpoint，回跳後只剩參數
   const launch = { liffId: LIFF_IDS.form, route: '/my-home/p1?tab=payments' };
   for (const href of [
     `https://anxismart.com/?liff.state=${encodeURIComponent('?myHome=p1&tab=payments')}#access_token=fake`, 'https://anxismart.com/?myHome=p1&tab=payments',
-    `${myHomeLoginRedirectUri('https://anxismart.com', 'p1', 'payments')}&code=c&state=s`,
+    `${myHomeLoginRedirectUri('https://anxismart.com', 'p1', { tab: 'payments' })}&code=c&state=s`,
   ]) assert.deepEqual(findLiffLaunch(href), launch, href);
   assert.equal(new URL(liffLaunchUrl('https://anxismart.com/?myHome=p1&tab=payments', launch.route)).hash, '#/my-home/p1?tab=payments');
   assert.equal(findLiffLaunch('https://anxismart.com/'), null);
+});
+
+test('客戶自助查詢的通知：直接開到指定戶別，登入回跳與重新整理都留在同一戶', () => {
+  for (const unit of ['A1-3', 'A棟/1 F&2']) {
+    const query = new URLSearchParams({ myHome: 'p1', tab: 'docs', unit }).toString();
+    const secondary = `https://anxismart.com/?${query}`;
+    const { liffId, route } = findLiffLaunch(secondary);
+    assert.equal(liffId, LIFF_IDS.form);
+    const target = new URL(route, 'https://anxismart.com');
+    assert.deepEqual([target.pathname, target.searchParams.get('tab'), target.searchParams.get('unit')], ['/my-home/p1', 'docs', unit]);
+    for (const href of [
+      `https://anxismart.com/?liff.state=${encodeURIComponent(`?${query}`)}#access_token=fake`,
+      `${myHomeLoginRedirectUri('https://anxismart.com', 'p1', { tab: 'docs', unit })}&code=c&state=s`,
+    ]) assert.deepEqual(findLiffLaunch(href), { liffId, route }, href);
+    assert.equal(new URL(liffLaunchUrl(secondary, route)).hash, `#${route}`);
+  }
 });
 
 test('bootstrap 等 LINE 取走 hash 憑證後才改網址並建立主程式', async () => {

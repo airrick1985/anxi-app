@@ -99,7 +99,7 @@ async function updateCase(db, projectId, user, data) {
   if (data.notify === true && data.public === true) {
     const label = CASE_STATUS[status || current.status];
     notifyError = await notifyCustomer(db, projectId, user, {
-      unitId: current.unitId, cycle: current.cycle, kind: 'case', id: snap.id, body: { title: `${title}：${label}`, text: value }, message: projectName => L.caseMessage({ projectId, projectName, title, status: label, reply: value }),
+      unitId: current.unitId, cycle: current.cycle, kind: 'case', id: snap.id, body: { title: `${title}：${label}`, text: value }, message: projectName => L.caseMessage({ projectId, projectName, unitId: current.unitId, title, status: label, reply: value }),
     });
   }
   await bump(db, projectId);

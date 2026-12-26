@@ -11,8 +11,8 @@ const { portalUrl } = require('./constants');
 const DEFAULT_REMINDER = Object.freeze({ enabled: false, offsetDays: [7, 1], sendHour: 10, sms: false, body: '' });
 const MAX_TEMPLATES = 100;
 const MENU_SIZE = { width: 2500, height: 843 };
-// 選單由左到右三格，圖片由前端依同樣的順序產生
-const MENU_TABS = ['payments', 'bookings', 'cases'];
+// 選單由左到右四格，圖片由前端依同樣的順序產生
+const MENU_TABS = ['payments', 'docs', 'bookings', 'cases'];
 
 const intIn = (v, min, max) => Number.isInteger(Number(v)) && Number(v) >= min && Number(v) <= max;
 

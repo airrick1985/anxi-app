@@ -9,7 +9,8 @@ const LIFF_CUSTOMER = '2008257338-gmEaYQzA'; // form（客戶填表用的同一�
 const DEFAULT_GLOBAL_LIFF_CHANNEL = '2008257338';
 
 const staffUrl = (projectId, params = {}) => `https://liff.line.me/${LIFF_STAFF}?${new URLSearchParams({ careProjectId: projectId, ...params })}`;
-const portalUrl = (projectId, tab = '') => `https://liff.line.me/${LIFF_CUSTOMER}?${new URLSearchParams({ myHome: projectId, ...(tab ? { tab } : {}) })}`;
+/** unitId：客戶有多戶時直接開到那一戶 */
+const portalUrl = (projectId, tab = '', unitId = '') => `https://liff.line.me/${LIFF_CUSTOMER}?${new URLSearchParams({ myHome: projectId, ...(tab ? { tab } : {}), ...(unitId ? { unit: unitId } : {}) })}`;
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const TEXT_LIMIT = 5000; // LINE 單則文字上限

@@ -7,7 +7,7 @@
     <template v-else>
       <header class="mh-head">
         <span class="mh-project">{{ data.projectName }}</span>
-        <div v-if="data.units.length > 1" class="mh-units"><button v-for="u in data.units" :key="u.unitId" type="button" :class="{ 'is-active': u.unitId === unit?.unitId }" @click="unitId = u.unitId">{{ u.unitId }}</button></div>
+        <div v-if="data.units.length > 1" class="mh-units"><button v-for="u in data.units" :key="u.unitId" type="button" :class="{ 'is-active': u.unitId === unit?.unitId }" @click="setUnit(u.unitId)">{{ u.unitId }}</button></div>
         <h1 v-else-if="unit">{{ unit.unitId }}</h1>
         <span v-if="unit" class="mh-name">{{ unit.buyerName }}</span>
       </header>
@@ -77,10 +77,12 @@ const router = useRouter();
 const projectId = computed(() => String(route.params.projectId || ''));
 const tab = computed(() => (TABS.some(t => t.id === route.query.tab) ? route.query.tab : 'payments'));
 const setTab = (id) => { router.replace({ query: { ...route.query, tab: id } }); window.scrollTo({ top: 0 }); };
+// 戶別放在網址：從通知進來直接開到那一戶，登入回跳與重新整理也留在同一戶
+const unitId = computed(() => String(route.query.unit || ''));
+const setUnit = id => router.replace({ query: { ...route.query, unit: id } });
 
 const data = ref(null);
 const error = ref('');
-const unitId = ref('');
 const unit = computed(() => data.value?.units.find(u => u.unitId === unitId.value) || data.value?.units[0] || null);
 // 銀行貸款由銀行撥款：和客戶要繳的分開列，不請客戶匯款或上傳證明
 const own = computed(() => (unit.value?.planned || []).filter(r => r.state !== 'bank'));
@@ -98,7 +100,7 @@ async function start() {
   error.value = '';
   data.value = null;
   try {
-    const redirectUri = myHomeLoginRedirectUri(window.location.origin, projectId.value, tab.value);
+    const redirectUri = myHomeLoginRedirectUri(window.location.origin, projectId.value, { tab: tab.value, unit: unitId.value });
     if (!await initLiffAndEnsureLogin(LIFF_IDS.form, { redirectUri })) return;
     // 登入憑證過期時在這裡重新登入，不讓客戶看到驗證錯誤
     if (!await getLiffProfileOrRelogin({ redirectUri })) return;

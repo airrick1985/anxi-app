@@ -40,7 +40,7 @@ const LIFF_ROUTES = [
 const PAYMENT_DUE_PARAM = 'paymentDueProjectId';
 // 簽約客戶管理的 LINE 通知（functions/customerCare/constants.js 產生）：careProjectId＋要開啟的分頁、對話或戶別
 const CARE_PARAM = 'careProjectId';
-// 客戶自助查詢：liff.line.me/{form}?myHome=…&tab=…；此 LIFF 的 Endpoint 沒有 liff_path，回跳後只剩這些參數
+// 客戶自助查詢：liff.line.me/{form}?myHome=…&tab=…&unit=…；此 LIFF 的 Endpoint 沒有 liff_path，回跳後只剩這些參數
 const MY_HOME_PARAM = 'myHome';
 
 const withQuery = (path, query) => {
@@ -69,7 +69,7 @@ export function findLiffLaunch(href) {
     };
   }
   const home = layerWith(layers, MY_HOME_PARAM);
-  if (home) return { liffId: LIFF_IDS.form, route: withQuery(`/my-home/${encodeURIComponent(home.get(MY_HOME_PARAM))}`, { tab: home.get('tab') }) };
+  if (home) return { liffId: LIFF_IDS.form, route: withQuery(`/my-home/${encodeURIComponent(home.get(MY_HOME_PARAM))}`, { tab: home.get('tab'), unit: home.get('unit') }) };
   for (const url of layers) {
     const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
     const match = LIFF_ROUTES.find(([pattern]) => pattern.test(path));
@@ -95,10 +95,10 @@ export function careLoginRedirectUri(origin, projectId, { tab, thread, unit } = 
   for (const [key, value] of [['careTab', tab], ['careThread', thread], ['careUnit', unit]]) if (value) url.searchParams.set(key, value);
   return url.toString();
 }
-export function myHomeLoginRedirectUri(origin, projectId, tab) {
+export function myHomeLoginRedirectUri(origin, projectId, { tab, unit } = {}) {
   const url = new URL('/', origin);
   url.searchParams.set(MY_HOME_PARAM, projectId);
-  if (tab) url.searchParams.set('tab', tab);
+  for (const [key, value] of [['tab', tab], ['unit', unit]]) if (value) url.searchParams.set(key, value);
   return url.toString();
 }
 

@@ -38,7 +38,7 @@ LineClient.prototype.send = async function send(method, path, body, label, heade
     return {};
   }
   if (path === '/chat/markAsRead') { calls.read.push(body.markAsReadToken); return {}; }
-  if (/richmenu/.test(path)) { calls.menu.push(`${method} ${path}`); return { richMenuId: 'menu1' }; }
+  if (/richmenu/.test(path)) { calls.menu.push(`${method} ${path}`); if (path === '/richmenu') calls.menuBody = body; return { richMenuId: 'menu1' }; }
   throw new Error(`unexpected ${method} ${path}`);
 };
 axios.post = async (url, body) => {
@@ -79,7 +79,7 @@ async function bind(unitId, lineUserId, extra = {}) {
 
 async function seed(extra = {}) {
   store.clear(); files.clear(); retryKeys.clear(); channels.invalidate();
-  Object.values(calls).forEach((list) => { list.length = 0; });
+  Object.values(calls).filter(Array.isArray).forEach((list) => { list.length = 0; });
   Object.assign(fail, { push: null, reply: null, sms: null });
   quota = { type: 'limited', limit: 200, used: 0 };
   Object.entries({
@@ -363,6 +363,7 @@ test('繳款提醒：預設關閉；到期前 7 天自動發、同一天只發�
   await runAutoReminder(db, 'p1', noon);
   assert.deepEqual(calls.push.map(p => p.to), ['U1']);
   assert.match(JSON.stringify(calls.push[0].messages), /測試銀行 123/);
+  assert.match(JSON.stringify(calls.push[0].messages), /myHome=p1&tab=payments&unit=A1"/);
   const { rows } = await call('overdue');
   assert.deepEqual(rows.map(r => [r.unitId, r.recordId, r.daysLate, r.remindedAt]), [['A2', 'r9', 5, null]]);
   await call('noticeCreate', { kind: 'overdue', type: 'payment', targets: [{ unitId: 'A2', recordId: 'r9' }], clientId: cid() });
@@ -402,6 +403,7 @@ test('客戶自助查詢：只看得到自己的戶別、沒有內部資料；�
   const updated = await call('caseUpdate', { id: c.id, text: '師傅週五到', status: 'waiting', public: true, notify: true });
   assert.equal(updated.notifyError, null);
   assert.equal(calls.push.length, 1);
+  assert.match(JSON.stringify(calls.push[0]), /myHome=p1&tab=cases&unit=A1"/);
   const mine = (await portal('home')).units[0].cases[0];
   assert.deepEqual([mine.status, mine.updates.map(u => u.text)], ['waiting', ['師傅週五到']]);
   await portal('caseReply', { id: c.id, text: '好的' });
@@ -422,7 +424,7 @@ test('文件通知：多個檔案合成一則並寫進對話；未綁定、封�
   assert.deepEqual(await call('docAdd', { unitIds: ['A1'], docs, notify: true }), { notifyError: null });
   assert.equal(calls.push.length, 1);
   const sent = JSON.stringify(calls.push[0]);
-  assert.match(sent, /合約影本/); assert.match(sent, /平面圖\.pdf/); assert.match(sent, /myHome=p1&tab=docs/);
+  assert.match(sent, /合約影本/); assert.match(sent, /平面圖\.pdf/); assert.match(sent, /myHome=p1&tab=docs&unit=A1"/);
   const { messages } = await call('messages', { threadId: await hashOf('U1') });
   assert.deepEqual(messages.map(m => [m.type, m.byName, m.body.title, m.body.text]), [['notice', '客服甲', '新文件', '合約影本\n平面圖.pdf']]);
   assert.match((await call('docAdd', { unitIds: ['A2'], docs, notify: true })).notifyError, /A2 客戶沒有綁定/);
@@ -482,6 +484,10 @@ test('待辦提醒、LINE 選單、綁定與封鎖紀錄、刪除對話限管理
   assert.equal((await row('A1')).openTodos, 0);
   await call('menu', { on: true, image: content.buffer.toString('base64') });
   assert.ok(calls.menu.includes('post /richmenu/bulk/link'));
+  const { size, areas } = calls.menuBody;
+  assert.deepEqual(areas.map(a => new URL(a.action.uri).searchParams.get('tab')), ['payments', 'docs', 'bookings', 'cases']);
+  assert.deepEqual(areas.map(a => a.bounds.x), [0, 625, 1250, 1875]);
+  assert.equal(areas.at(-1).bounds.x + areas.at(-1).bounds.width, size.width);
   await hooks.onBound(db, { projectId: 'p1', botUserId: 'Ubot' }, { unitId: 'A2', profile: { lineUserId: 'U2', name: 'x', pictureUrl: null } });
   assert.ok(calls.menu.includes('post /user/U2/richmenu/menu1'));
   await say('U1', '請問');
