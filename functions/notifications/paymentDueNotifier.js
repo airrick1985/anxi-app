@@ -55,11 +55,11 @@ function formatWan(value) {
   return `${(Number(value) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} 萬`;
 }
 
-// 已繳金額與占成交總價的比例（算法同繳款紀錄面板）；沒有成交總價時不顯示比例
-function formatPaid(paidYuan, dealTotalWan) {
+// 已繳金額與占成交總價的比例（算法同繳款紀錄面板，比例只算本金）；沒有成交總價時不顯示比例
+function formatPaid(paidYuan, dealTotalWan, interestYuan = 0) {
   const paid = Number(paidYuan) || 0;
   const total = Number(dealTotalWan) || 0;
-  const ratio = total > 0 ? `（${((paid / (total * 10000)) * 100).toFixed(1)}%）` : '';
+  const ratio = total > 0 ? `（${(((paid - (Number(interestYuan) || 0)) / (total * 10000)) * 100).toFixed(1)}%）` : '';
   return `${formatWan(paid / 10000)}${ratio}`;
 }
 
@@ -170,7 +170,7 @@ function buildFlexItem(item) {
         contents: [
           buildDetailRow('成交總價', Number(item.dealTotalWan) > 0 ? formatWan(item.dealTotalWan) : ''),
           buildDetailRow('簽約日期', item.contractDate),
-          buildDetailRow('已繳金額', formatPaid(item.paidYuan, item.dealTotalWan)),
+          buildDetailRow('已繳金額', formatPaid(item.paidYuan, item.dealTotalWan, item.paidInterestYuan)),
           buildDetailRow('買方', buyer, tel ? { type: 'uri', label: '撥打電話', uri: tel } : null),
           buildDetailRow('銷售', sales),
         ],

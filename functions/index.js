@@ -39,9 +39,15 @@
 
 // 客戶官方 LINE 的函式：LINE 平台與客戶都在等回應，冷啟動時只載入需要的模組，不載入整份 index.js（約 5 秒）
 // FUNCTION_TARGET 只有在雲端執行時才有值，部署分析與本機載入時仍會匯出全部函式
-if (['customerLineBinding', 'customerLineWebhook', 'customerLineProcessEvent', 'applyCustomerCardToSales'].includes(process.env.FUNCTION_TARGET)) {
+const LIGHT_MODULES = {
+  './customerLine': ['customerLineBinding', 'customerLineWebhook', 'customerLineProcessEvent', 'applyCustomerCardToSales'],
+  './payments': ['paymentRecordsApi'],
+  './customerCare': ['customerCareApi', 'customerCarePortal', 'customerCareFile', 'customerCareSchedule'],
+};
+const lightModule = Object.keys(LIGHT_MODULES).find(path => LIGHT_MODULES[path].includes(process.env.FUNCTION_TARGET));
+if (lightModule) {
   require("firebase-admin").initializeApp();
-  module.exports = require('./customerLine');
+  module.exports = require(lightModule);
   return;
 }
 
@@ -2994,6 +3000,13 @@ exports.updateSalesData = onCall({ region: "asia-east1", memory: "512MiB", secre
     // 準備要儲存的資料
     const dataToSave = { ...data, projectId: finalProjectId, unitId };
 
+    // 繳款紀錄只能經 paymentRecordsApi 修改（檢查權限、已繳款要填原因、留下修改紀錄）
+    if (data.paymentRecords !== undefined) {
+      const current = (await db.collection('salesHouseholds').doc(docId).get()).data()?.paymentRecords;
+      if (diffRecords(current, data.paymentRecords).length > 0) throw new HttpsError('failed-precondition', '繳款功能已更新，請重新整理頁面後再修改');
+      delete dataToSave.paymentRecords;
+    }
+
     console.log(`[${functionName}] 準備儲存的資料:`, JSON.stringify(dataToSave, null, 2));
 
     // ========================================
@@ -3364,6 +3377,10 @@ exports.updateSalesField = onCall({ region: "asia-east1", memory: "512MiB" }, as
 const parkingMoveOut = require('./parkingMoveOut');
 const { collectMovedOutParkings, restoreMoveOuts, findParkingConflicts, householdFieldsWithoutSpots } = parkingMoveOut;
 const customerLineStore = require('./customerLine/store'); // 客戶官方 LINE 綁定：退戶時解除、復原時恢復
+const { diffRecords } = require('./payments/record');
+const paymentStore = require('./payments/store'); // 繳款紀錄：退戶是修改紀錄的分界
+const { latestCancellationMillis, mergeRestoredPaymentRecords } = require('./utils/restorePaymentRecords');
+const customerCareHooks = require('./customerCare/hooks'); // 簽約客戶管理：退戶時結束客服狀態、復原時恢復
 const { resolveCancelledParkings } = require('./utils/cancelledParking');
 
 /**
@@ -3710,10 +3727,16 @@ async function performCancelPurchase(payload, dbInstance) {
     moveRefs.forEach(ref => batch.delete(ref));
 
     // 6. 解除買方的官方 LINE 綁定，避免之後的訊息發給舊買方
+    const releasedBinding = (await customerLineStore.bindingRef(db, projectId, unitId).get()).data();
     await customerLineStore.addReleaseToBatch(db, batch, { projectId, unitId, cancelledDocId, operatorName });
+    // 7. 簽約客戶管理：結束這位買方的客服狀態，停止提醒，新買方看不到舊資料
+    await customerCareHooks.addCloseToBatch(db, batch, { projectId, unitId, cancelledDocId, operatorName });
+    // 8. 繳款修改紀錄：之前的屬於這位買方，新買方看不到也不能復原
+    paymentStore.addCancelToBatch(db, batch, { projectId, unitId, cancelledDocId });
 
     // 提交所有操作
     await batch.commit();
+    await customerCareHooks.onUnbound(db, projectId, releasedBinding);
 
     // 狀態異動紀錄（退戶：狀態清空）
     await recordSalesStatusChange(db, {
@@ -4425,6 +4448,8 @@ exports.restoreCancelledPurchase = onCall({ region: "asia-east1", memory: "512Mi
     // 恢復退戶時解除的官方 LINE 綁定（該戶已有新的綁定時不動）；失敗不影響復原結果，可重新產生 QR Code 綁定
     await customerLineStore.restoreReleased(db, { projectId, unitId, cancelledDocId, operatorName })
       .catch(e => console.error(`[${functionName}] 恢復客戶 LINE 綁定失敗:`, e.message));
+    await customerCareHooks.restoreClosed(db, { projectId, unitId, cancelledDocId, operatorName });
+    await paymentStore.onRestored(db, { projectId, cancelledDocId });
 
     console.log(`[${functionName}] 退戶復原完成！`);
     console.log(`[${functionName}] - 已回寫戶別資料: ${targetDocId}`);
@@ -6584,309 +6609,10 @@ exports.uploadAuthLetter = onCall({
 });
 //  END: 新增 uploadAuthLetter 雲端函式
 
-// ✓ START: 戶別繳款紀錄 - 繳款憑證（圖檔／PDF）Drive 上傳/改名 (SPEC_UnitPaymentRecords.md、SPEC_PaymentDueReminder.md)
-const {
-  isUnpaidPaymentPayload, paymentPayloadError, unpaidUpdateError, buildPaymentRecord, applyPaymentRecordUpdate, paymentProofFileLabel,
-  latestCancellationMillis, mergeRestoredPaymentRecords,
-} = require('./utils/paymentProofRecord');
-
-/**
- * [輔助] 組繳款憑證檔名：{YYYYMMDD}-{戶別}-{金額}-{備註}
- * 備註會移除檔名不合法字元與換行、截斷 30 字；備註為空時省略末段。
- */
-function buildPaymentProofFileName(date, unitId, amount, note, ext) {
-  const datePart = String(date || '').replace(/-/g, '');
-  const sanitizedNote = String(note || '')
-    .replace(/[\\/:*?"<>|\r\n]/g, '')
-    .trim()
-    .slice(0, 30);
-  const parts = [datePart, unitId, String(amount)];
-  if (sanitizedNote) parts.push(sanitizedNote);
-  return `${parts.join('-')}.${ext}`;
-}
-
-/**
- * [輔助] 將繳款憑證 Drive 檔案移至垃圾桶（與戶別文件相同做法，可於 Drive 復原）。
- * 失敗不丟錯，回傳 false 供呼叫端回報 trashWarning。
- */
-async function trashPaymentProofFile(drive, fileId, functionName) {
-  if (!fileId) return true;
-  try {
-    await drive.files.update({ fileId, requestBody: { trashed: true }, supportsAllDrives: true });
-    console.log(`[${functionName}] 已將憑證檔案移至垃圾桶 (fileId: ${fileId})`);
-    return true;
-  } catch (trashError) {
-    console.warn(`[${functionName}] ⚠️ 憑證檔案移至垃圾桶失敗 (fileId: ${fileId}):`, trashError.message);
-    return false;
-  }
-}
-
-exports.paymentProofApi = onCall({
-  region: "asia-east1",
-  memory: "512MiB",
-  cors: true,
-  secrets: driveSecrets
-}, async (request) => {
-  const { action, projectId, unitId, base64, fileId, date, amount, note, period, recordId, removeFile } = request.data;
-  const functionName = `paymentProofApi (Action: ${action})`;
-
-  if (!projectId || !unitId) {
-    throw new HttpsError('invalid-argument', '缺少必要參數 (projectId, unitId)。');
-  }
-  const payloadError = paymentPayloadError(request.data);
-  if (payloadError) {
-    throw new HttpsError('invalid-argument', payloadError);
-  }
-  const isUnpaidPayload = isUnpaidPaymentPayload(request.data);
-  const amountNum = Number(amount);
-
-  try {
-    const drive = getAuthenticatedDriveClient();
-
-    // --- action: trashFile（修改銷控儲存成功後，補將已刪除紀錄的憑證移至垃圾桶）---
-    if (action === 'trashFile') {
-      if (!fileId) {
-        throw new HttpsError('invalid-argument', '缺少必要參數 (fileId)。');
-      }
-      const trashed = await trashPaymentProofFile(drive, fileId, functionName);
-      return { status: 'success', fileId, trashWarning: !trashed };
-    }
-
-    // --- action: rename（同步 Drive 檔名） ---
-    if (action === 'rename') {
-      if (!fileId) {
-        throw new HttpsError('invalid-argument', '缺少必要參數 (fileId)。');
-      }
-      // 保留原副檔名
-      const current = await drive.files.get({ fileId, fields: 'name' });
-      const extMatch = String(current.data.name || '').match(/\.(\w+)$/);
-      const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
-      const newName = buildPaymentProofFileName(date, unitId, amountNum, paymentProofFileLabel(period, note), ext);
-      const updated = await drive.files.update({
-        fileId,
-        requestBody: { name: newName },
-        fields: 'id, name, webViewLink'
-      });
-      console.log(`[${functionName}] 已改名為 "${newName}" (fileId: ${fileId})`);
-      return { status: 'success', file: { fileId: updated.data.id, fileName: updated.data.name, webViewLink: updated.data.webViewLink } };
-    }
-
-    const db = new Firestore({ databaseId: 'anxi-app' });
-    const docId = `${projectId}_${unitId}`;
-    const docRef = db.collection('salesHouseholds').doc(docId);
-
-    // --- action: deleteRecord（檢視模式直接刪除；紀錄刪除成功後將 Drive 憑證移至垃圾桶） ---
-    if (action === 'deleteRecord') {
-      if (!recordId) {
-        throw new HttpsError('invalid-argument', '缺少必要參數 (recordId)。');
-      }
-      let removedRecord = null;
-      await db.runTransaction(async (tx) => {
-        const snap = await tx.get(docRef);
-        if (!snap.exists) {
-          throw new HttpsError('not-found', `在 'salesHouseholds' 集合中找不到戶別 "${unitId}" 的資料。`);
-        }
-        const existing = Array.isArray(snap.data().paymentRecords) ? snap.data().paymentRecords : [];
-        removedRecord = existing.find(r => r && r.id === recordId) || null;
-        if (!removedRecord) {
-          throw new HttpsError('not-found', '找不到指定的繳款紀錄，可能已被其他人刪除，請重新整理。');
-        }
-        tx.update(docRef, { paymentRecords: existing.filter(r => !(r && r.id === recordId)) });
-      });
-      let trashWarning = false;
-      if (removedRecord && removedRecord.file && removedRecord.file.fileId) {
-        trashWarning = !(await trashPaymentProofFile(drive, removedRecord.file.fileId, functionName));
-      }
-      console.log(`[${functionName}] 已刪除繳款紀錄 ${recordId} (${unitId})`);
-      return { status: 'success', removedId: recordId, trashWarning };
-    }
-
-    // --- action: upload / addRecord / updateRecord ---
-    if (action !== 'upload' && action !== 'addRecord' && action !== 'updateRecord') {
-      throw new HttpsError('invalid-argument', `未知的 action: ${action}`);
-    }
-    if (action === 'upload' && !base64) {
-      throw new HttpsError('invalid-argument', '缺少必要參數 (base64)。');
-    }
-    if (action === 'updateRecord' && !recordId) {
-      throw new HttpsError('invalid-argument', '缺少必要參數 (recordId)。');
-    }
-
-    // 有帶圖檔才需要解析戶別資料夾並上傳（addRecord 的圖檔為選填）
-    let uploadedFileInfo = null;
-    if (base64) {
-      // 1. 從銷控戶別文件取得 Drive 資料夾 URL
-      const householdDoc = await docRef.get();
-      if (!householdDoc.exists) {
-        throw new HttpsError('not-found', `在 'salesHouseholds' 集合中找不到戶別 "${unitId}" 的資料。`);
-      }
-      const folderUrl = householdDoc.data().driveFolderUrl;
-      if (!folderUrl) {
-        throw new HttpsError('failed-precondition', `戶別 "${unitId}" 尚未設定「戶別資料夾位置」，無法上傳繳款憑證。`);
-      }
-      const folderIdMatch = String(folderUrl).match(/[-\w]{25,}/);
-      if (!folderIdMatch) {
-        throw new HttpsError('failed-precondition', `"${folderUrl}" 不是有效的 Google Drive 資料夾連結。`);
-      }
-      const targetFolderId = folderIdMatch[0];
-
-      // 2. Base64 轉 Buffer，以魔術數字嗅探真實格式（僅允許 JPG/PNG/WEBP/PDF）
-      const buffer = Buffer.from(base64, 'base64');
-      const MAX_SIZE = 10 * 1024 * 1024;
-      if (buffer.length > MAX_SIZE) {
-        throw new HttpsError('invalid-argument', '檔案大小超過 10MB 上限。');
-      }
-      let mimeType = null;
-      let ext = null;
-      if (buffer.length >= 4) {
-        if (buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF) { mimeType = 'image/jpeg'; ext = 'jpg'; }
-        else if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47) { mimeType = 'image/png'; ext = 'png'; }
-        else if (buffer.length >= 12 && buffer.slice(0, 4).toString('ascii') === 'RIFF' && buffer.slice(8, 12).toString('ascii') === 'WEBP') { mimeType = 'image/webp'; ext = 'webp'; }
-        else if (buffer.slice(0, 4).toString('ascii') === '%PDF') { mimeType = 'application/pdf'; ext = 'pdf'; }
-      }
-      if (!mimeType) {
-        throw new HttpsError('invalid-argument', '僅接受 JPG、PNG、WEBP 圖檔或 PDF，請確認檔案內容。');
-      }
-
-      // 3. 上傳至戶別資料夾
-      // 編輯時沒帶期別代表不變，檔名沿用紀錄上的期別
-      const recordsBefore = Array.isArray(householdDoc.data().paymentRecords) ? householdDoc.data().paymentRecords : [];
-      const periodBefore = action === 'updateRecord' ? recordsBefore.find(r => r && r.id === recordId)?.period : '';
-      const fileName = buildPaymentProofFileName(date, unitId, amountNum, paymentProofFileLabel(period === undefined ? periodBefore : period, note), ext);
-      const uploadedFile = await drive.files.create({
-        resource: { name: fileName, parents: [targetFolderId] },
-        media: { mimeType, body: Readable.from(buffer) },
-        fields: 'id, name, webViewLink'
-      });
-      console.log(`[${functionName}] 繳款憑證 "${fileName}" 已上傳至資料夾 ID: ${targetFolderId}`);
-      uploadedFileInfo = {
-        fileId: uploadedFile.data.id,
-        fileName: uploadedFile.data.name,
-        webViewLink: uploadedFile.data.webViewLink,
-        mimeType,
-        uploadedAt: new Date().toISOString()
-      };
-    }
-
-    if (action === 'upload') {
-      return { status: 'success', file: uploadedFileInfo };
-    }
-
-    // --- action: addRecord（快速新增：不經修改銷控，直接把紀錄附加進 paymentRecords）---
-    if (action === 'addRecord') {
-      const nowIso = new Date().toISOString();
-      const newRecord = buildPaymentRecord(request.data, {
-        id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        nowIso,
-        file: uploadedFileInfo,
-      });
-      await db.runTransaction(async (tx) => {
-        const snap = await tx.get(docRef);
-        if (!snap.exists) {
-          throw new HttpsError('not-found', `在 'salesHouseholds' 集合中找不到戶別 "${unitId}" 的資料。`);
-        }
-        const existing = Array.isArray(snap.data().paymentRecords) ? snap.data().paymentRecords : [];
-        tx.update(docRef, { paymentRecords: [...existing, newRecord] });
-      });
-      console.log(`[${functionName}] 已新增繳款紀錄 ${newRecord.id} (${unitId}, ${isUnpaidPayload ? '預計' : `${amountNum} 元`})`);
-      return { status: 'success', record: newRecord };
-    }
-
-    // --- action: updateRecord（檢視模式直接編輯：可換圖/移除圖，內容異動自動同步 Drive 檔名）---
-    // 1. 先讀既有紀錄：判斷是否需同步 Drive 檔名、決定最終 file 欄位
-    const preSnap = await docRef.get();
-    if (!preSnap.exists) {
-      throw new HttpsError('not-found', `在 'salesHouseholds' 集合中找不到戶別 "${unitId}" 的資料。`);
-    }
-    const preList = Array.isArray(preSnap.data().paymentRecords) ? preSnap.data().paymentRecords : [];
-    const preRecord = preList.find(r => r && r.id === recordId);
-    if (!preRecord) {
-      throw new HttpsError('not-found', '找不到指定的繳款紀錄，可能已被其他人刪除，請重新整理。');
-    }
-    if (isUnpaidPayload) {
-      const unpaidError = unpaidUpdateError(preRecord, request.data);
-      if (unpaidError) {
-        throw new HttpsError('invalid-argument', unpaidError);
-      }
-    }
-
-    let nextFile = preRecord.file || null;
-    let renameWarning = false;
-    let fileIdToTrash = null; // 移除憑證：紀錄寫回成功後再將舊檔移至垃圾桶
-    if (uploadedFileInfo) {
-      // 換新檔：舊檔依規格保留於 Drive，僅替換 file 欄位
-      nextFile = uploadedFileInfo;
-    } else if (removeFile) {
-      nextFile = null;
-      fileIdToTrash = (preRecord.file && preRecord.file.fileId) || null;
-    } else if (preRecord.file && preRecord.file.fileId) {
-      // 無新圖且未移除 → 日期/金額/期別/備註有異動時同步 Drive 檔名（失敗不中斷，僅回報警告）
-      const nextPeriod = period === undefined ? preRecord.period : period;
-      const changed = String(preRecord.date || '') !== String(date)
-        || Number(preRecord.amount) !== amountNum
-        || String(preRecord.note || '') !== String(note || '')
-        || String(preRecord.period || '') !== String(nextPeriod || '');
-      if (changed) {
-        try {
-          const current = await drive.files.get({ fileId: preRecord.file.fileId, fields: 'name' });
-          const extMatch = String(current.data.name || '').match(/\.(\w+)$/);
-          const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
-          const newName = buildPaymentProofFileName(date, unitId, amountNum, paymentProofFileLabel(nextPeriod, note), ext);
-          const updated = await drive.files.update({
-            fileId: preRecord.file.fileId,
-            requestBody: { name: newName },
-            fields: 'id, name, webViewLink'
-          });
-          nextFile = {
-            ...preRecord.file,
-            fileName: updated.data.name,
-            webViewLink: updated.data.webViewLink || preRecord.file.webViewLink
-          };
-        } catch (renameError) {
-          console.warn(`[${functionName}] ⚠️ Drive 檔名同步失敗 (fileId: ${preRecord.file.fileId}):`, renameError.message);
-          renameWarning = true;
-        }
-      }
-    }
-
-    // 2. Transaction 寫回更新後的紀錄
-    const nowIso = new Date().toISOString();
-    let updatedRecord = null;
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(docRef);
-      if (!snap.exists) {
-        throw new HttpsError('not-found', `在 'salesHouseholds' 集合中找不到戶別 "${unitId}" 的資料。`);
-      }
-      const existing = Array.isArray(snap.data().paymentRecords) ? snap.data().paymentRecords : [];
-      const idx = existing.findIndex(r => r && r.id === recordId);
-      if (idx === -1) {
-        throw new HttpsError('not-found', '找不到指定的繳款紀錄，可能已被其他人刪除，請重新整理。');
-      }
-      updatedRecord = applyPaymentRecordUpdate(existing[idx], request.data, { nowIso, file: nextFile });
-      const next = existing.slice();
-      next[idx] = updatedRecord;
-      tx.update(docRef, { paymentRecords: next });
-    });
-    let trashWarning = false;
-    if (fileIdToTrash) {
-      trashWarning = !(await trashPaymentProofFile(drive, fileIdToTrash, functionName));
-    }
-    console.log(`[${functionName}] 已更新繳款紀錄 ${recordId} (${unitId}, ${isUnpaidPayload ? '預計' : `${amountNum} 元`})`);
-    return { status: 'success', record: updatedRecord, renameWarning, trashWarning };
-
-  } catch (error) {
-    console.error(`[${functionName}] 🔴 執行時發生錯誤:`, error);
-    if (error instanceof HttpsError) throw error;
-    if (error.response && error.response.data && error.response.data.error === 'invalid_grant') {
-      driveClientInstance = null;
-      oauth2ClientInstance = null;
-      throw new HttpsError("unauthenticated", `Google Drive 認證失敗，Refresh Token 可能已過期，請聯繫系統管理員。`);
-    }
-    throw new HttpsError('internal', `處理繳款憑證時發生錯誤: ${error.message}`);
-  }
+// 已由 paymentRecordsApi 取代（functions/payments）：保留名稱讓還沒重新整理的舊頁面看得到提示
+exports.paymentProofApi = onCall({ region: "asia-east1", memory: "512MiB", cors: true }, () => {
+  throw new HttpsError('failed-precondition', '繳款功能已更新，請重新整理頁面');
 });
-// ✓ END: 戶別繳款紀錄 paymentProofApi
-
 // ✓ START: 戶別上傳文件 - Storage 暫存轉存至戶別 Drive 資料夾 (SPEC_UnitDocumentUpload.md)
 // 前端 src/utils/unitDocuments.js 另有同名常數，修改種類清單時前後端要一起改。
 const UNIT_DOCUMENT_TYPE_LABELS = {
@@ -32397,11 +32123,25 @@ exports.applyCustomerCardToSales = customerLine.applyCustomerCardToSales;
 exports.customerLineWebhook = customerLine.customerLineWebhook;
 exports.customerLineProcessEvent = customerLine.customerLineProcessEvent;
 
+// 簽約客戶管理：簽約後的客服（LINE 對話、通知、繳款提醒、案件、客戶自助查詢）
+const customerCare = require('./customerCare');
+exports.customerCareApi = customerCare.customerCareApi;
+exports.customerCarePortal = customerCare.customerCarePortal;
+exports.customerCareFile = customerCare.customerCareFile;
+exports.customerCareSchedule = customerCare.customerCareSchedule;
+
 // 繳款到期：每小時排程與到期清單 API（docs/SPEC_PaymentDueReminder.md）
 const paymentDueReminderModule = require('./paymentDueReminder');
 paymentDueReminderModule.init({ syncSalesSheet: _fullSyncSalesHouseholdsToSheet });
 exports.paymentDueReminder = paymentDueReminderModule.paymentDueReminder;
 exports.paymentReminderApi = paymentDueReminderModule.paymentReminderApi;
+
+// 繳款紀錄：新增、修改、標記已繳、Excel 批次、公司借貸分期（銷控與簽約客戶管理共用）
+exports.paymentRecordsApi = require('./payments').paymentRecordsApi;
+exports.paymentBatchSheetSync = require('./payments/sheetSync').createPaymentBatchSheetSync({
+  syncSalesSheet: _fullSyncSalesHouseholdsToSheet, notifyFailure: _sendSyncFailureNotification,
+  getDb: () => new Firestore({ databaseId: 'anxi-app' }), secrets: gmailSecrets,
+});
 
 // 銷控圖片管理：新增／替換、更名（同步戶別引用）、批次設定使用戶別、批次刪除。
 const salesImages = require('./salesImages');

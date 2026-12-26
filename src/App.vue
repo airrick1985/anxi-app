@@ -57,7 +57,7 @@
     </v-card>
   </v-dialog>
 
-  <!-- 系統問題回報（全域浮動按鈕，不顯示於 Landing Page） -->
+  <!-- 系統問題回報（全域浮動按鈕，不顯示於對外頁面） -->
   <SystemBugReport v-if="showBugReport" />
   </template>
 
@@ -133,8 +133,9 @@ const acknowledgeAccountDisabled = () => {
 window.addEventListener(ACCOUNT_DISABLED_EVENT, handleAccountDisabled);
 onBeforeUnmount(() => window.removeEventListener(ACCOUNT_DISABLED_EVENT, handleAccountDisabled));
 
-// 系統問題回報浮動按鈕：不顯示於 Landing Page（首頁）
-const showBugReport = computed(() => !!route.name && !['LandingPage', 'ProductDeck', 'ProductPage'].includes(route.name));
+// 系統問題回報浮動按鈕：不顯示於對外頁面（首頁、產品介紹、客戶填表、客戶綁定官方 LINE）
+const PAGES_WITHOUT_BUG_REPORT = ['LandingPage', 'ProductDeck', 'ProductPage', 'PublicFormLink', 'LineBindPage', 'MyHome'];
+const showBugReport = computed(() => !!route.name && !PAGES_WITHOUT_BUG_REPORT.includes(route.name));
 
 const layoutComponent = computed(() => route.meta.layout || DefaultLayout);
 const finishStartup = () => window.__anxiStartup?.finish();
@@ -160,7 +161,7 @@ onMounted(() => {
 
 // 靜態公開頁與登入頁不需要全建案列表；切到需要資料的頁面後再載入。
 watch(() => route.name, (name) => {
-  if (name && !['LandingPage', 'Login', 'PrivacyPolicy', 'TermsOfService', 'LeadReport', 'LeadDistributionEntry', 'ProductPage', 'ProductDeck'].includes(name)) {
+  if (name && !['LandingPage', 'Login', 'PrivacyPolicy', 'TermsOfService', 'LeadReport', 'LeadDistributionEntry', 'ProductPage', 'ProductDeck', 'MyHome'].includes(name)) {
     projectStore.fetchProjects();
   }
 }, { immediate: true });

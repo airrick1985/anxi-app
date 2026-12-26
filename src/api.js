@@ -885,22 +885,11 @@ export async function updateSalesData(payload) {
   }
 }
 
-/**
- * 戶別繳款紀錄 - 繳款憑證圖檔上傳/改名與紀錄快速 CRUD (SPEC_UnitPaymentRecords.md、SPEC_PaymentDueReminder.md)
- * @param {object} payload - { action: 'upload'|'rename'|'addRecord'|'updateRecord'|'deleteRecord',
- *   projectId, unitId, base64?, fileId?, recordId?, removeFile?, date?, amount?, note?,
- *   expectedDate?, expectedAmount?, planSource?, paidBy? }
- * @returns {Promise<object>} { status, file?|record?|removedId?, renameWarning? }
- */
-export async function paymentProofApi(payload) {
-  try {
-    const fn = httpsCallable(functions, 'paymentProofApi');
-    const result = await fn(payload);
-    return result.data;
-  } catch (error) {
-    console.error("呼叫 paymentProofApi 雲端函式時發生錯誤:", error);
-    return { status: "error", message: error.message };
-  }
+/** 繳款紀錄（functions/payments）：請用 utils/paymentRecordActions.js 的 callPayments；Excel 批次寫入時間較長 */
+export async function paymentRecordsApi(payload) {
+  const fn = httpsCallable(functions, 'paymentRecordsApi', { timeout: 550000 });
+  const result = await fn(payload);
+  return result.data;
 }
 
 /**
@@ -10048,6 +10037,20 @@ export async function lineAiApi(payload) {
 }
 export async function lineAiAdminApi(payload) {
   const fn = httpsCallable(functions, 'lineAiAdmin', { timeout: 120000 });
+  const result = await fn(payload);
+  return result.data;
+}
+
+/** 簽約客戶管理（functions/customerCare）：請用 components/customerCare/careApi.js 的 careCall；批次通知要發完才回應，等待時間較長 */
+export async function customerCareApi(payload) {
+  const fn = httpsCallable(functions, 'customerCareApi', { timeout: 310000 });
+  const result = await fn(payload);
+  return result.data;
+}
+
+/** 客戶自助查詢（#/my-home/{建案}）：以客戶的 LINE 身分驗證 */
+export async function customerCarePortalApi(payload) {
+  const fn = httpsCallable(functions, 'customerCarePortal', { timeout: 120000 });
   const result = await fn(payload);
   return result.data;
 }

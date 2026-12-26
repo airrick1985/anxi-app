@@ -17,15 +17,18 @@ const { Firestore, FieldPath } = require('@google-cloud/firestore');
 const {
   taipeiToday,
   isValidYmd,
+  interestOf,
   splitPaymentRecords,
   recordDueState,
   normalizePaymentReminderSettings,
   shouldRemind,
 } = require('./utils/paymentRecordStatus');
-const { classifySalesStatus, getUnitDealParkings } = require('./utils/salesStatusGroups');
+const { classifySalesStatus } = require('./utils/salesStatusGroups');
+const { dealTotalWan } = require('./utils/dealTotal');
 const { normalizeSalespersons } = require('./utils/salesperson');
 const { SHEET_SYNC_SKIP_FIELD, newSheetSyncBatchId } = require('./utils/sheetSyncSkip');
 const { shouldBlockOutbound } = require('./utils/trialGuard');
+const paymentStore = require('./payments/store');
 const { resolveChannelToken } = require('./viewingReservationReminder');
 const {
   buildTransporter, lineRetryKey, sendDigest, summarizeItems,
@@ -73,16 +76,6 @@ function sortDueItems(items) {
   ));
 }
 
-// 成交總價（萬）＝房屋成交價＋成交車位。車位以 salesParkings 為準：戶別上的「持有車位」與
-// price_transaction_total 都是儲存當下的快照，可能過時；兩者皆無值時才退回儲存的總價
-function dealTotalWan(household, parkings) {
-  const house = Number(household?.price_transaction_house) || 0;
-  const parking = getUnitDealParkings(household?.unitId, parkings, household?.salesStatus_backend)
-    .reduce((sum, spot) => sum + (Number(spot.price_transaction) || 0), 0);
-  const total = house > 0 || parking > 0 ? house + parking : (Number(household?.price_transaction_total) || 0);
-  return Math.round(total * 100) / 100;
-}
-
 // 簽約日期可能是 Timestamp、Date 或字串，一律轉成台北日期 YYYY/MM/DD；無法判讀回傳空字串
 function formatContractDate(value) {
   if (!value) return '';
@@ -108,6 +101,7 @@ function collectPlannedItems(households, today) {
       dealTotalWan: household.dealTotalWan ?? dealTotalWan(household, []),
       contractDate: formatContractDate(household.payment_contract_date),
       paidYuan: paid.reduce((sum, record) => sum + (Number(record.amount) || 0), 0),
+      paidInterestYuan: paid.reduce((sum, record) => sum + interestOf(record), 0),
     };
     planned.forEach(record => {
       const due = recordDueState(record, today);
@@ -629,7 +623,7 @@ function isSameBatchPlan(record, expectedDate, period, note) {
   return (label(record.period) || label(record.note)) === (period || note);
 }
 
-async function addBatchPlan({ db, projectId, unitId, expectedDate, expectedAmount, period = '', note, nowIso, skipBatchId }) {
+async function addBatchPlan({ db, projectId, unitId, expectedDate, expectedAmount, period = '', note, nowIso, skipBatchId, user, batchId }) {
   const docRef = db.collection('salesHouseholds').doc(`${projectId}_${unitId}`);
   return db.runTransaction(async tx => {
     const snap = await tx.get(docRef);
@@ -637,22 +631,24 @@ async function addBatchPlan({ db, projectId, unitId, expectedDate, expectedAmoun
     const existing = Array.isArray(snap.data().paymentRecords) ? snap.data().paymentRecords : [];
     const duplicated = existing.some(r => isSameBatchPlan(r, expectedDate, period, note));
     if (duplicated) return 'exists';
+    const record = {
+      id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      expectedDate,
+      expectedAmount,
+      planSource: 'batch',
+      date: '',
+      amount: null,
+      ...(period ? { period } : {}),
+      note,
+      file: null,
+      paidAt: null,
+      paidBy: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    paymentStore.addLogToTx(db, { projectId, user, via: 'sales' }, tx, { unitId, action: 'payment-add', changes: [{ id: record.id, after: record }], batchId });
     tx.update(docRef, {
-      paymentRecords: [...existing, {
-        id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        expectedDate,
-        expectedAmount,
-        planSource: 'batch',
-        date: '',
-        amount: null,
-        ...(period ? { period } : {}),
-        note,
-        file: null,
-        paidAt: null,
-        paidBy: null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      }],
+      paymentRecords: [...existing, record],
       ...(skipBatchId ? { [SHEET_SYNC_SKIP_FIELD]: skipBatchId } : {}),
     });
     return 'added';
@@ -672,6 +668,8 @@ async function handleBatchAddPlans({ db, projectId, access, expectedDate, period
   const periodText = String(period || '').trim();
   const noteText = String(note || '').trim();
   const nowIso = now.toISOString();
+  const user = { userKey: access.userKey, name: access.name };
+  const batchId = newSheetSyncBatchId(now);
   const skipped = [];
   const seen = new Set();
   const unique = [];
@@ -690,7 +688,7 @@ async function handleBatchAddPlans({ db, projectId, access, expectedDate, period
   for (let i = 0; i < unique.length; i += BATCH_CONCURRENCY) {
     const chunk = unique.slice(i, i + BATCH_CONCURRENCY);
     const results = await Promise.allSettled(chunk.map(entry => addBatchPlan({
-      db, projectId, unitId: entry.unitId, expectedDate, expectedAmount: entry.expectedAmount, period: periodText, note: noteText, nowIso, skipBatchId,
+      db, projectId, unitId: entry.unitId, expectedDate, expectedAmount: entry.expectedAmount, period: periodText, note: noteText, nowIso, skipBatchId, user, batchId,
     })));
     results.forEach((result, index) => {
       const { unitId } = chunk[index];
@@ -705,6 +703,12 @@ async function handleBatchAddPlans({ db, projectId, access, expectedDate, period
     });
   }
 
+  if (added.length > 0) {
+    // 只影響簽約客戶管理的「紀錄」，失敗不影響已新增的繳款
+    await paymentStore.addBatchCareLog(db, { projectId, user }, {
+      action: 'payment-add', unitIds: added, summary: [periodText || noteText || '預計繳款', expectedDate].join(' '),
+    }).catch(error => console.error(`[paymentReminderApi] ${projectId} 批次新增留下紀錄失敗:`, error));
+  }
   const result = { status: 'success', added, skipped, failed };
   if (skipBatchId && added.length > 0) {
     try {

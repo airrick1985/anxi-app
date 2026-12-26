@@ -1,7 +1,7 @@
 // 客戶官方 LINE 綁定：呼叫後端、狀態名稱、QR Code 圖片與列印
 import QRCode from 'qrcode';
 import { customerLineBindingApi } from '@/api';
-import { useUserStore } from '@/store/user';
+import { staffIdentity } from './staffIdentity';
 
 export const BINDING_STATUS = {
   none: { label: '未填表', tag: '' },
@@ -24,9 +24,8 @@ export function bindingLogText(log) {
 export const bindingErrorText = e => String(e?.message || e || '').replace(/^FirebaseError:\s*/, '') || '發生錯誤，請稍後再試';
 
 /** 員工操作：自動帶入登入身分 */
-export function staffBindingCall(action, projectId, payload = {}) {
-  const userStore = useUserStore();
-  return customerLineBindingApi({ action, projectId, userKey: userStore.user?.key, sessionId: userStore.sessionId, ...payload });
+export async function staffBindingCall(action, projectId, payload = {}) {
+  return customerLineBindingApi({ action, projectId, ...await staffIdentity(), ...payload });
 }
 
 /** 客戶端頁面：只憑表單連結或綁定碼 */

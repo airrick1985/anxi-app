@@ -1942,10 +1942,7 @@
             :model-value="paymentPopup.unit.paymentRecords || []"
             :editable="false"
             :default-expanded="true"
-            :allow-quick-add="canQuickEditPayments"
-            :quick-add-handler="canQuickEditPayments ? popupQuickAddPaymentRecord : null"
-            :quick-update-handler="canQuickEditPayments ? popupQuickUpdatePaymentRecord : null"
-            :quick-delete-handler="canQuickEditPayments ? popupQuickDeletePaymentRecord : null"
+            :writable="currentViewMode === 'sales'"
             :total-price-wan="paymentPopup.unit.total_transaction"
             :unit-id="paymentPopup.unit.unitId || ''"
             :drive-folder-url="paymentPopup.unit.driveFolderUrl || ''"
@@ -1953,6 +1950,7 @@
             :unit-data="paymentPopup.unit"
             :contract-doc-open="paymentPopup.contractDocOpen"
             @open-contract-doc="paymentPopup.contractDocOpen = true"
+            @saved="applyPaymentRecordsLocally"
           />
         </v-card-text>
       </v-card>
@@ -2269,8 +2267,7 @@ import {
   updateSalesData,
   updateSingleField,
   updateParkingLot,
-  listenToQuotePlans,
-  paymentProofApi
+  listenToQuotePlans
  } from '@/api';
 
 import { useToast, POSITION } from 'vue-toastification';
@@ -2329,7 +2326,6 @@ import ParkingHubDialog from '@/components/parking/ParkingHubDialog.vue';
 import PaymentRecordsPanel from '@/components/PaymentRecordsPanel.vue';
 import { formatMonthDay } from '@/utils/paymentRecordStatus';
 import { paymentRecordColumnFields } from '@/utils/paymentRecordColumns';
-import { paymentProofFileToBase64 } from '@/utils/paymentRecordActions';
 // ✅ [效能] 對話框型大元件改為非同步載入：首次開啟時才下載對應 chunk，
 // 銷控頁進入時的 JS 體積大幅縮小（AnalyticsPanel 121KB、CancelledPurchaseManager 97KB、
 // UnitDataExportDialog 74KB（含 xlsx）、SalesGridDownloadDialog 35KB…）。
@@ -5388,11 +5384,11 @@ const summaryRow = computed(() => {
   let netPriceDiffTotal = 0;     // 淨溢差價加總（只計算有成交的戶別）
   let referralFeeTotal = 0;      // 介紹費合計（元）
   let giftTotal = 0;             // 贈品合計（元）
-  let paidWanTotal = 0;          // 已繳款金額(萬)加總
+  let paidWanTotal = 0;          // 已繳本金(萬)加總：繳款比例不含公司借貸利息
   let pendingWanTotal = 0;       // 待繳金額(萬)加總
 
   items.forEach((item) => {
-    paidWanTotal += Number(item.paid_total) || 0;
+    paidWanTotal += Number(item.paid_principal_total) || 0;
     pendingWanTotal += Number(item.pending_total) || 0;
     areaTotal += Number(item.area_house_ping) || 0;
     terraceTotal += Number(item.area_terrace_ping) || 0;
@@ -5422,7 +5418,7 @@ const summaryRow = computed(() => {
   const unitPriceFloor = areaTotal > 0 && priceFloorTotal > 0 ? priceFloorTotal / areaTotal : null;
   const unitPriceTrans = areaTotal > 0 && priceTransTotal > 0 ? priceTransTotal / areaTotal : null;
 
-  // ✅ [繳款紀錄] 整體繳款比例 = 已繳合計(萬) ÷ 成交總價(含車)加總(萬)
+  // ✅ [繳款紀錄] 整體繳款比例 = 已繳本金合計(萬) ÷ 成交總價(含車)加總(萬)
   const paymentRatioTotal = totalTransactionTotal > 0 && paidWanTotal > 0
     ? (paidWanTotal / totalTransactionTotal) * 100
     : null;
@@ -5467,78 +5463,14 @@ function openPaymentRecordsPopup(item) {
   paymentPopup.unit = item;
   paymentPopup.open = true;
 }
-const canQuickEditPayments = computed(() => currentViewMode.value === 'sales');
 
-// CRUD 成功後同步 store 原始資料與彈窗列表：列表「繳款比例」chip 與資料透視即時重算，免重新載入
-function applyPaymentRecordsLocally(unitId, updater) {
-  const raw = (salesHouseholds.value || []).find(u => u.unitId === unitId);
-  if (raw) {
-    raw.paymentRecords = updater(Array.isArray(raw.paymentRecords) ? raw.paymentRecords : []);
-  }
-  if (paymentPopup.unit && paymentPopup.unit.unitId === unitId) {
-    const current = Array.isArray(paymentPopup.unit.paymentRecords) ? paymentPopup.unit.paymentRecords : [];
-    paymentPopup.unit = { ...paymentPopup.unit, paymentRecords: updater(current) };
-  }
-}
-
-async function popupQuickAddPaymentRecord({ date, amount, note, file, silent, ...planFields }) {
-  const unit = paymentPopup.unit;
+// 儲存成功後同步 store 原始資料與彈窗列表：列表「繳款比例」chip 與資料透視即時重算，免重新載入
+function applyPaymentRecordsLocally(records) {
+  const { unit } = paymentPopup;
   if (!unit) return;
-  const base64 = file ? await paymentProofFileToBase64(file) : null;
-  const res = await paymentProofApi({
-    action: 'addRecord',
-    projectId: projectId.value,
-    unitId: unit.unitId,
-    base64, date, amount, note,
-    ...planFields, // planFields 只含面板實際帶的預計欄位：callable 會把 undefined 編碼成 null，後端視為清除
-    paidBy: userStore.user?.name || ''
-  });
-  if (res.status !== 'success' || !res.record) throw new Error(res.message || '請稍後再試');
-  applyPaymentRecordsLocally(unit.unitId, list => [...list, res.record]);
-  if (!silent) toast.success('繳款紀錄已新增', { position: POSITION.BOTTOM_CENTER });
-}
-
-async function popupQuickUpdatePaymentRecord({ recordId, date, amount, note, file, removeFile, silent, ...planFields }) {
-  const unit = paymentPopup.unit;
-  if (!unit) return;
-  const base64 = file ? await paymentProofFileToBase64(file) : null;
-  const res = await paymentProofApi({
-    action: 'updateRecord',
-    projectId: projectId.value,
-    unitId: unit.unitId,
-    recordId,
-    base64,
-    removeFile: !!removeFile,
-    date, amount, note,
-    ...planFields,
-    paidBy: userStore.user?.name || ''
-  });
-  if (res.status !== 'success' || !res.record) throw new Error(res.message || '請稍後再試');
-  applyPaymentRecordsLocally(unit.unitId, list => list.map(r => (r.id === recordId ? res.record : r)));
-  if (res.renameWarning) {
-    toast.warning('憑證 Drive 檔名同步失敗，紀錄內容仍已更新', { position: POSITION.BOTTOM_CENTER });
-  }
-  if (res.trashWarning) {
-    toast.warning('憑證已移除，但 Drive 檔案移至垃圾桶失敗', { position: POSITION.BOTTOM_CENTER });
-  }
-  if (!silent) toast.success('繳款紀錄已更新', { position: POSITION.BOTTOM_CENTER });
-}
-
-async function popupQuickDeletePaymentRecord({ recordId }) {
-  const unit = paymentPopup.unit;
-  if (!unit) return;
-  const res = await paymentProofApi({
-    action: 'deleteRecord',
-    projectId: projectId.value,
-    unitId: unit.unitId,
-    recordId
-  });
-  if (res.status !== 'success') throw new Error(res.message || '請稍後再試');
-  applyPaymentRecordsLocally(unit.unitId, list => list.filter(r => r.id !== recordId));
-  if (res.trashWarning) {
-    toast.warning('紀錄已刪除，但 Drive 憑證檔案移至垃圾桶失敗', { position: POSITION.BOTTOM_CENTER });
-  }
-  toast.success('繳款紀錄已刪除', { position: POSITION.BOTTOM_CENTER });
+  const raw = (salesHouseholds.value || []).find(u => u.unitId === unit.unitId);
+  if (raw) raw.paymentRecords = records;
+  paymentPopup.unit = { ...unit, paymentRecords: records };
 }
 
 // 5. 處理列表行點擊

@@ -494,6 +494,8 @@ daysLeft < 0 ：overdue.enabled 且 (-daysLeft) % intervalDays === 0 才提醒
 
 ### 8.1 擴充 `paymentProofApi`
 
+> 2026-12-24 起由 `paymentRecordsApi` 取代，見 [SPEC_PaymentRecords.md](./SPEC_PaymentRecords.md)。以下保留作為原始設計紀錄。
+
 - `addRecord`、`updateRecord` 接受 `expectedDate`、`expectedAmount`、`planSource`、`paidBy`。
 - 驗證改為：已繳內容（日期＋金額）或 `expectedDate` 至少一組有效；有 `date` 就必須有正整數 `amount`。
 - 未繳紀錄不接受 `base64`。

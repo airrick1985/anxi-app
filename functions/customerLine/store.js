@@ -8,7 +8,7 @@
 const crypto = require('crypto');
 const { FieldValue, Timestamp } = require('firebase-admin/firestore');
 const { encrypt, decrypt, hmac } = require('../lineAi/crypto');
-const { cancellationEventMillis } = require('../utils/paymentProofRecord');
+const { cancellationEventMillis } = require('../utils/restorePaymentRecords');
 
 const BINDINGS = 'lineCustomerBindings';
 const CODES = 'lineCustomerBindingCodes';
@@ -242,6 +242,6 @@ async function lockedLinkOf(db, submission) {
 
 module.exports = {
   BINDINGS, CODES, LOGS, CODE_ALPHABET, CODE_LENGTH,
-  toMillis, isBound, addLog, readProfile, ensureFormCode, ensureQrCodes, findCode, isUsable, bindWithCode, bindingRef,
+  toMillis, isBound, userHash, addLog, readProfile, ensureFormCode, ensureQrCodes, findCode, isUsable, bindWithCode, bindingRef,
   unbind, addReleaseToBatch, restoreReleased, setBlocked, lockedLinkOf,
 };

@@ -9,6 +9,7 @@
  */
 
 import { isDealParking } from './salesStatusGroups';
+import { interestOf } from './paymentRecordStatus';
 
 // ---------- 基本工具 ----------
 export function toNum(v) {
@@ -249,10 +250,10 @@ export function snapshotDealWan(snapshot) {
   return Math.round(((toNum(s.houseDeal) + toNum(s.parkDeal)) || toNum(s.dealTotal)) * 10000) / 10000;
 }
 
-/** 繳款比例（%）：已繳合計(元) ÷ 成交總價(含車位, 萬)×10000，四捨五入至 0.1；無成交總價回傳 null（與 SalesControlSystem payment_ratio 一致） */
+/** 繳款比例（%）：已繳本金合計(元，不含公司借貸利息) ÷ 成交總價(含車位, 萬)×10000，四捨五入至 0.1；無成交總價回傳 null（與 SalesControlSystem payment_ratio 一致） */
 export function paymentRatioPct(unit, dealTotalWan) {
   const records = Array.isArray(unit?.paymentRecords) ? unit.paymentRecords : [];
-  const paidYuan = records.reduce((s, r) => s + toNum(r?.amount), 0);
+  const paidYuan = records.reduce((s, r) => s + toNum(r?.amount) - (toNum(r?.amount) > 0 ? interestOf(r) : 0), 0);
   const totalYuan = toNum(dealTotalWan) * 10000;
   if (!(totalYuan > 0)) return null;
   return Math.round((paidYuan / totalYuan) * 1000) / 10;

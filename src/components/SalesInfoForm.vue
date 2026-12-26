@@ -1473,10 +1473,9 @@ function confirmStatusPrompt() {
     const dateYmd = toYmd(pickedDate);
     const list = Array.isArray(d.paymentRecords) ? d.paymentRecords : [];
     if (p.existingRecordId) {
-      // 預計轉已繳時加標記，修改銷控儲存時據此寫入 paidAt、paidBy，標記本身不會進 Firestore
       d.paymentRecords = list.map(r => (
         r?.id === p.existingRecordId
-          ? { ...r, date: dateYmd, amount: amountNum, updatedAt: nowIso, ...(p.existingPlanned ? { _markedPaid: true } : {}) }
+          ? { ...r, date: dateYmd, amount: amountNum, updatedAt: nowIso }
           : r
       ));
     } else {

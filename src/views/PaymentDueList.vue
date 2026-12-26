@@ -12,6 +12,9 @@
         <button type="button" class="mac-icon-btn" title="重新整理" :disabled="refreshing" @click="load({ silent: true })">
           <v-icon size="18" :class="{ 'pd-spin': refreshing }">mdi-refresh</v-icon>
         </button>
+        <button v-if="canManage" type="button" class="mac-btn" @click="excelOpen = true">
+          <v-icon size="16">mdi-microsoft-excel</v-icon><span>Excel</span>
+        </button>
         <button v-if="canManage" type="button" class="mac-btn mac-btn--primary" @click="batchOpen = true">
           <v-icon size="16">mdi-playlist-plus</v-icon><span>批次新增</span>
         </button>
@@ -172,14 +175,11 @@
             :editable="false"
             :default-expanded="true"
             :show-ratio="false"
-            :allow-quick-add="canManage"
-            :quick-add-handler="canManage ? quickAdd : null"
-            :quick-update-handler="canManage ? quickUpdate : null"
-            :quick-delete-handler="canManage ? quickDelete : null"
+            :writable="canManage"
             :unit-id="unitDialog.unitId"
             :drive-folder-url="unitDialog.driveFolderUrl"
             :project-id="projectId"
-            @plans-saved="load({ silent: true })"
+            @saved="onUnitSaved"
           />
         </v-card-text>
       </v-card>
@@ -187,6 +187,7 @@
 
     <MarkPaidDialog
       v-model="markDialog.open"
+      :target="target"
       :record="markDialog.record"
       :unit-id="markDialog.unitId"
       :drive-folder-url="markDialog.driveFolderUrl"
@@ -199,6 +200,7 @@
       :project-id="projectId"
       @saved="load({ silent: true })"
     />
+    <PaymentExcelDialog v-if="excelOpen" :target="target" :project-name="projectName" @close="excelOpen = false" @saved="load({ silent: true })" />
   </div>
 </template>
 
@@ -213,12 +215,14 @@ import { useDisplay } from 'vuetify';
 import { useToast } from 'vue-toastification';
 import { useUserStore } from '@/store/user';
 import { useProjectStore } from '@/store/projectStore';
-import { paymentProofApi, paymentReminderApi } from '@/api';
-import { markPaymentRecordPaid, paymentProofFileToBase64 } from '@/utils/paymentRecordActions';
+import { paymentReminderApi } from '@/api';
+import { markPaymentRecordPaid, paymentWarnings } from '@/utils/paymentRecordActions';
 import { formatMonthDay, paymentPeriodLabel, taipeiToday } from '@/utils/paymentRecordStatus';
 import MarkPaidDialog from '@/components/payment/MarkPaidDialog.vue';
+import { DUE_TAG } from '@/components/payment/paymentLabels';
 
 const PaymentRecordsPanel = defineAsyncComponent(() => import('@/components/PaymentRecordsPanel.vue'));
+const PaymentExcelDialog = defineAsyncComponent(() => import('@/components/payment/PaymentExcelDialog.vue'));
 const PaymentPlanBatchDialog = defineAsyncComponent(() => import('@/components/payment/PaymentPlanBatchDialog.vue'));
 
 const props = defineProps({
@@ -241,11 +245,12 @@ const today = ref(taipeiToday());
 const filter = ref('all');
 const searchText = ref('');
 const batchOpen = ref(false);
+const excelOpen = ref(false);
+const target = computed(() => ({ scope: 'sales', projectId: props.projectId }));
 
 const unitDialog = reactive({ open: false, unitId: '', records: [], driveFolderUrl: '' });
 const markDialog = reactive({ open: false, unitId: '', record: null, driveFolderUrl: '' });
 
-const operatorName = computed(() => userStore.user?.name || '');
 const projectName = computed(() => projectStore.idToNameMap?.[props.projectId] || '');
 
 const hasLocalAccess = computed(() => {
@@ -280,9 +285,8 @@ const visibleItems = computed(() => {
     .some(v => String(v || '').toLowerCase().includes(keyword)));
 });
 
-const TAG_CLASS = { overdue: 'mac-tag--red', today: 'mac-tag--orange-fill', soon: 'mac-tag--orange' };
 const ROW_ACCENT = { overdue: '#d62d20', today: '#c27400', soon: '#ff9f0a' };
-const tagClass = state => TAG_CLASS[state] || '';
+const tagClass = state => DUE_TAG[state] || '';
 const rowAccent = state => ROW_ACCENT[state] || 'rgba(142, 142, 147, 0.45)';
 
 function formatMoney(value) {
@@ -379,76 +383,16 @@ function openMarkPaid(item) {
   markDialog.open = true;
 }
 
-async function submitMarkPaid({ record, date, amount, note, file, balancePlan }) {
-  const result = await markPaymentRecordPaid({
-    projectId: props.projectId,
-    unitId: markDialog.unitId,
-    record,
-    date,
-    amount,
-    note,
-    file,
-    paidBy: operatorName.value,
-    balancePlan,
-  });
+async function submitMarkPaid(input) {
+  const result = await markPaymentRecordPaid(target.value, markDialog.unitId, input);
   toast.success('已標記已繳');
-  if (result.renameWarning) toast.warning('憑證 Drive 檔名同步失敗，紀錄內容仍已更新');
-  if (result.balanceError) toast.error(`已標記已繳，但差額新增失敗：${result.balanceError}`);
+  paymentWarnings(result).forEach(message => toast.warning(message));
   await load({ silent: true });
 }
 
-function assertRecord(res) {
-  if (res?.status !== 'success' || !res.record) throw new Error(res?.message || '請稍後再試');
-  return res;
-}
-
-// silent：面板連續操作（標記已繳＋差額）時由面板統一提示，完成後發 plans-saved 才重抓清單
-async function quickAdd({ file, silent = false, ...fields }) {
-  const base64 = file ? await paymentProofFileToBase64(file) : null;
-  const res = assertRecord(await paymentProofApi({
-    action: 'addRecord',
-    projectId: props.projectId,
-    unitId: unitDialog.unitId,
-    base64,
-    paidBy: operatorName.value,
-    ...fields,
-  }));
-  unitDialog.records = [...unitDialog.records, res.record];
-  if (silent) return;
-  toast.success('繳款紀錄已新增');
-  await load({ silent: true });
-}
-
-async function quickUpdate({ file, silent = false, ...fields }) {
-  const base64 = file ? await paymentProofFileToBase64(file) : null;
-  const res = assertRecord(await paymentProofApi({
-    action: 'updateRecord',
-    projectId: props.projectId,
-    unitId: unitDialog.unitId,
-    base64,
-    paidBy: operatorName.value,
-    ...fields,
-  }));
-  unitDialog.records = unitDialog.records.map(r => (r.id === res.record.id ? res.record : r));
-  if (res.renameWarning) toast.warning('憑證 Drive 檔名同步失敗，紀錄內容仍已更新');
-  if (res.trashWarning) toast.warning('憑證已移除，但 Drive 檔案移至垃圾桶失敗');
-  if (silent) return;
-  toast.success('繳款紀錄已更新');
-  await load({ silent: true });
-}
-
-async function quickDelete({ recordId }) {
-  const res = await paymentProofApi({
-    action: 'deleteRecord',
-    projectId: props.projectId,
-    unitId: unitDialog.unitId,
-    recordId,
-  });
-  if (res?.status !== 'success') throw new Error(res?.message || '請稍後再試');
-  unitDialog.records = unitDialog.records.filter(r => r.id !== recordId);
-  if (res.trashWarning) toast.warning('紀錄已刪除，但 Drive 憑證檔案移至垃圾桶失敗');
-  toast.success('繳款紀錄已刪除');
-  await load({ silent: true });
+function onUnitSaved(records) {
+  unitDialog.records = records;
+  load({ silent: true });
 }
 
 watch(() => props.projectId, () => load());

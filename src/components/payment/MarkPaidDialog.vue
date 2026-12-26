@@ -28,17 +28,8 @@
 
         <div class="mac-form-group mac-form-pad mpd-grid">
           <div>
-            <label class="mpd-label" :for="dateFieldId">繳款日</label>
-            <v-text-field
-              :id="dateFieldId"
-              v-model="date"
-              type="date"
-              variant="solo"
-              flat
-              density="compact"
-              hide-details
-              class="mac-vfield"
-            />
+            <span class="mpd-label">繳款日</span>
+            <MacDateInput v-model="date" class="pay-date" aria-label="繳款日" />
           </div>
           <div>
             <label class="mpd-label" :for="amountFieldId">實繳金額</label>
@@ -47,6 +38,22 @@
               v-model="amount"
               type="number"
               min="1"
+              inputmode="numeric"
+              suffix="元"
+              variant="solo"
+              flat
+              density="compact"
+              hide-details
+              class="mac-vfield"
+            />
+          </div>
+          <div v-if="hasInterest">
+            <label class="mpd-label" :for="interestFieldId">其中利息</label>
+            <v-text-field
+              :id="interestFieldId"
+              v-model="interest"
+              type="number"
+              min="0"
               inputmode="numeric"
               suffix="元"
               variant="solo"
@@ -92,19 +99,12 @@
             </label>
           </div>
           <div v-if="addBalance">
-            <label class="mpd-label" :for="balanceDateFieldId">預計日</label>
-            <v-text-field
-              :id="balanceDateFieldId"
-              v-model="balanceDate"
-              type="date"
-              variant="solo"
-              flat
-              density="compact"
-              hide-details
-              class="mac-vfield"
-            />
+            <span class="mpd-label">預計日</span>
+            <MacDateInput v-model="balanceDate" class="pay-date" aria-label="差額預計日" />
           </div>
         </div>
+
+        <label v-if="lineBound" class="mac-form-group mpd-notify"><input v-model="notify" type="checkbox" class="mac-check" :disabled="saving" />LINE 通知客戶</label>
 
         <div v-if="errorMessage" class="mac-callout mac-callout--error mpd-error">
           <v-icon size="16">mdi-alert-circle-outline</v-icon>
@@ -141,8 +141,11 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { balanceNote, isValidYmd, paymentBalance, paymentPeriodLabel, taipeiToday } from '@/utils/paymentRecordStatus';
+import MacDateInput from '@/components/MacDateInput.vue';
+import { balanceNote, interestOf, isValidYmd, paymentBalance, paymentPeriodLabel, taipeiToday } from '@/utils/paymentRecordStatus';
+import { callPayments } from '@/utils/paymentRecordActions';
 import { PROOF_ACCEPT_ATTR, isPdfLocalFile, proofFileError } from './paymentProofFile';
+import './payment.css';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -150,16 +153,22 @@ const props = defineProps({
   unitId: { type: String, default: '' },
   driveFolderUrl: { type: String, default: '' },
   submitHandler: { type: Function, required: true },
+  // { scope, projectId }：有帶才查這戶有沒有綁定 LINE，可勾選通知客戶
+  target: { type: Object, default: null },
+  // 開啟時預先帶入的憑證（簽約客戶管理：客戶傳來的匯款截圖）
+  initialFile: { type: Object, default: null },
 });
 const emit = defineEmits(['update:modelValue']);
 
 const uid = Math.random().toString(36).slice(2, 8);
-const dateFieldId = `mpd-date-${uid}`;
 const amountFieldId = `mpd-amount-${uid}`;
-const balanceDateFieldId = `mpd-balance-date-${uid}`;
+const interestFieldId = `mpd-interest-${uid}`;
 
 const date = ref('');
 const amount = ref(null);
+const interest = ref(null);
+const notify = ref(false);
+const lineBound = ref(false);
 const file = ref(null);
 const previewUrl = ref('');
 const previewOpen = ref(false);
@@ -168,9 +177,12 @@ const balanceDate = ref('');
 const saving = ref(false);
 const errorMessage = ref('');
 const fileInputRef = ref(null);
+let lineRequest = 0;
 
 const expectedAmount = computed(() => Number(props.record?.expectedAmount) || 0);
 const balance = computed(() => paymentBalance(props.record, amount.value));
+// 利息只有公司借貸的分期才有
+const hasInterest = computed(() => !!props.record?.loan || interestOf(props.record) > 0);
 const fileIsPdf = computed(() => isPdfLocalFile(file.value));
 
 function clearFile() {
@@ -187,12 +199,26 @@ watch(() => props.modelValue, (open) => {
   }
   date.value = taipeiToday();
   amount.value = expectedAmount.value > 0 ? expectedAmount.value : null;
+  interest.value = interestOf(props.record) || null;
+  notify.value = false;
+  loadLine();
   addBalance.value = true;
   balanceDate.value = '';
   saving.value = false;
   errorMessage.value = '';
   clearFile();
+  if (props.initialFile && props.driveFolderUrl) pickFile(props.initialFile);
 }, { immediate: true });
+
+async function loadLine() {
+  const request = ++lineRequest;
+  lineBound.value = false;
+  if (!props.target || !props.unitId) return;
+  try {
+    const { line } = await callPayments(props.target, 'line', { unitId: props.unitId });
+    if (request === lineRequest) lineBound.value = line === 'bound';
+  } catch { /* 查不到就不顯示通知選項，不影響標記已繳 */ }
+}
 
 function pickFile(picked) {
   if (!picked) return;
@@ -232,6 +258,11 @@ async function submit() {
     errorMessage.value = '實繳金額須為大於 0 的整數';
     return;
   }
+  const interestNum = Number(interest.value) || 0;
+  if (hasInterest.value && (!Number.isInteger(interestNum) || interestNum < 0 || interestNum > amountNum)) {
+    errorMessage.value = '利息須為整數，且不可大於實繳金額';
+    return;
+  }
   const needsBalance = addBalance.value && balance.value > 0;
 
   saving.value = true;
@@ -241,6 +272,8 @@ async function submit() {
       record: props.record,
       date: date.value,
       amount: amountNum,
+      interest: hasInterest.value ? interestNum : undefined,
+      notify: lineBound.value && notify.value,
       note: props.record?.note || '',
       file: file.value,
       balancePlan: needsBalance
@@ -306,6 +339,7 @@ onBeforeUnmount(clearFile);
 .mpd-balance-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
 .mpd-balance-amount { font-size: 14px; font-weight: 600; }
 .mpd-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.mpd-notify { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
 .mpd-error { margin: 0; }
 .mpd-preview-name { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .mpd-preview { height: 72vh; background: #1d1d1f; display: flex; align-items: center; justify-content: center; }

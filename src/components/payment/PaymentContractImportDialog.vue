@@ -332,16 +332,12 @@ async function submit() {
       ? { kind: 'update', recordId: row.record.id, note: row.record.note || '', expectedDate: row.record.expectedDate || null, expectedAmount: row.due }
       : { kind: 'add', period: row.period, note: row.isBalance ? '差額' : '', expectedDate: state[row.key].expectedDate || null, expectedAmount: row.due })),
   ];
-  let savedCount = 0;
   try {
-    await props.submitHandler(plans, { onPlanSaved: () => { savedCount += 1; } });
+    await props.submitHandler(plans);
     saving.value = false;
     close();
   } catch (error) {
-    // 已成功的項目會反映到紀錄上而不再送出，失敗重送不會重複
-    saveError.value = savedCount
-      ? `已完成 ${savedCount} 筆，其餘失敗：${error.message}`
-      : `帶入失敗：${error.message}`;
+    saveError.value = `帶入失敗：${error.message}`;
     saving.value = false;
   }
 }

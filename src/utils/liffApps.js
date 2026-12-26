@@ -7,7 +7,7 @@ const env = import.meta.env || {};
 // ID 一律寫在這裡、不放 .env：.env 不進 git，雲端建置讀不到會讓 LIFF 頁面初始化失敗。
 export const LIFF_IDS = {
   viewingReservation: '2008257338-FCbKJ8bB', // 測試 2008257338-6N3jwqxA
-  customerManagement: '2008257338-n5Gp6pT3', // 客資系統入口、洽談紀錄、歸屬裁決、繳款到期共用
+  customerManagement: '2008257338-n5Gp6pT3', // 客資系統入口、洽談紀錄、歸屬裁決、繳款到期、簽約客戶管理共用
   customerQuery: '2008257338-G2EJPAda',
   vipLogin: '2008257338-REkEX9xD',
   customerDataSheet: '2008257338-8AWzYeNQ', // 測試 2008257338-6N3jwqxA
@@ -16,14 +16,14 @@ export const LIFF_IDS = {
   reportFolder: '2008257338-gYnbKlpR', // 測試 2008257338-6N3jwqxA
   inspectionConsole: '2008257338-QV34v0pb', // 測試 2008257338-6N3jwqxA
   inspectionCalendar: env.DEV ? '2008257338-6N3jwqxA' : '2008257338-o8grV0ZD', // 本機開發用測試 LIFF
-  form: '2008257338-gmEaYQzA',
+  form: '2008257338-gmEaYQzA', // 客戶填表、客戶自助查詢（我的家）共用；Endpoint 為根目錄
   lineAi: '2008257338-9pcWLaKD', // Endpoint：https://anxismart.com/?liff_path=line-ai-entry
 };
 
 // 依 LINE Developers 各 LIFF 的 Endpoint（?liff_path=…）；表單 Endpoint 為根目錄，只在登入回跳的 liff.state 出現 /s/…
 const LIFF_ROUTES = [
   [/^\/viewing-reservation-entry$/, 'viewingReservation'],
-  [/^\/(?:customer-management-entry|payment-due-entry\/[^/]+|(?:customer-log-entry|vip-arbitration-entry)\/[^/]+\/[^/]+)$/, 'customerManagement'],
+  [/^\/(?:customer-management-entry|payment-due-entry\/[^/]+|customer-care-entry\/[^/]+|(?:customer-log-entry|vip-arbitration-entry)\/[^/]+\/[^/]+)$/, 'customerManagement'],
   [/^\/customer-query-entry$/, 'customerQuery'],
   [/^\/vip-login$/, 'vipLogin'],
   [/^\/customer-data-sheet$/, 'customerDataSheet'],
@@ -32,23 +32,44 @@ const LIFF_ROUTES = [
   [/^\/inspection-console(?:\/[^/]+)?$/, 'inspectionConsole'],
   [/^\/liffinspection-calendar$/, 'inspectionCalendar'],
   [/^\/line-ai-entry$/, 'lineAi'],
-  [/^\/s\/[^/]+$/, 'form'],
+  [/^\/(?:s|my-home)\/[^/]+$/, 'form'],
 ];
 
 // 繳款到期通知：liff.line.me/{customerManagement}?paymentDueProjectId=…（functions/notifications/paymentDueNotifier.js 產生）。
 // 共用 LIFF 只能用 query 分流：liff.line.me/{ID}/路徑 會被 SDK 轉成實體路徑 /路徑，GitHub Pages 沒有 SPA rewrite 會 404。
 const PAYMENT_DUE_PARAM = 'paymentDueProjectId';
+// 簽約客戶管理的 LINE 通知（functions/customerCare/constants.js 產生）：careProjectId＋要開啟的分頁、對話或戶別
+const CARE_PARAM = 'careProjectId';
+// 客戶自助查詢：liff.line.me/{form}?myHome=…&tab=…；此 LIFF 的 Endpoint 沒有 liff_path，回跳後只剩這些參數
+const MY_HOME_PARAM = 'myHome';
+
+const withQuery = (path, query) => {
+  const search = new URLSearchParams(Object.entries(query).filter(([, v]) => v)).toString();
+  return search ? `${path}?${search}` : path;
+};
+
+/** 由各層網址找出指定參數所在的那一層 */
+const layerWith = (layers, name) => layers.find(url => url.searchParams.get(name))?.searchParams;
 
 // LIFF 開啟／登入回跳：目標路由放在 ?liff_path= 或 liff.state（可能多層）；回傳 { liffId, route } 或 null
 export function findLiffLaunch(href) {
   const { searchParams } = new URL(href);
-  if (!searchParams.has('liff_path') && !searchParams.has('liff.state')) return null;
+  if (!['liff_path', 'liff.state', MY_HOME_PARAM].some(key => searchParams.has(key))) return null;
   const layers = liffLinkLayers(href);
   // 通知帶的目標優先：同一網址的 liff_path 是共用 LIFF 的 Endpoint，不是目的地
   const paymentDueProjectId = layers.map(url => url.searchParams.get(PAYMENT_DUE_PARAM)).find(Boolean);
   if (paymentDueProjectId) {
     return { liffId: LIFF_IDS.customerManagement, route: `/payment-due-entry/${encodeURIComponent(paymentDueProjectId)}` };
   }
+  const care = layerWith(layers, CARE_PARAM);
+  if (care) {
+    return {
+      liffId: LIFF_IDS.customerManagement,
+      route: withQuery(`/customer-care-entry/${encodeURIComponent(care.get(CARE_PARAM))}`, { tab: care.get('careTab'), thread: care.get('careThread'), unit: care.get('careUnit') }),
+    };
+  }
+  const home = layerWith(layers, MY_HOME_PARAM);
+  if (home) return { liffId: LIFF_IDS.form, route: withQuery(`/my-home/${encodeURIComponent(home.get(MY_HOME_PARAM))}`, { tab: home.get('tab') }) };
   for (const url of layers) {
     const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
     const match = LIFF_ROUTES.find(([pattern]) => pattern.test(path));
@@ -63,6 +84,21 @@ export function paymentDueLoginRedirectUri(origin, projectId) {
   const url = new URL('/', origin);
   url.searchParams.set('liff_path', 'customer-management-entry');
   url.searchParams.set(PAYMENT_DUE_PARAM, projectId);
+  return url.toString();
+}
+
+// 簽約客戶管理入口、客戶自助查詢的登入回跳網址
+export function careLoginRedirectUri(origin, projectId, { tab, thread, unit } = {}) {
+  const url = new URL('/', origin);
+  url.searchParams.set('liff_path', 'customer-management-entry');
+  url.searchParams.set(CARE_PARAM, projectId);
+  for (const [key, value] of [['careTab', tab], ['careThread', thread], ['careUnit', unit]]) if (value) url.searchParams.set(key, value);
+  return url.toString();
+}
+export function myHomeLoginRedirectUri(origin, projectId, tab) {
+  const url = new URL('/', origin);
+  url.searchParams.set(MY_HOME_PARAM, projectId);
+  if (tab) url.searchParams.set('tab', tab);
   return url.toString();
 }
 

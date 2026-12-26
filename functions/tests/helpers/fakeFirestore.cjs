@@ -17,6 +17,12 @@ const comparable = (value) => {
   return value instanceof Date ? `ts:${value.getTime()}` : value;
 };
 
+// 大小比較與排序用的值
+const ordinal = (value) => {
+  if (value && typeof value.toMillis === 'function') return value.toMillis();
+  return value instanceof Date ? value.getTime() : value;
+};
+
 function matches(doc, { field, op, value }) {
   const isPathObject = field instanceof FieldPath;
   if (isPathObject && field.isEqual(FieldPath.documentId())) {
@@ -28,6 +34,11 @@ function matches(doc, { field, op, value }) {
   if (op === 'array-contains') return Array.isArray(actual) && actual.includes(value);
   if (op === 'array-contains-any') return Array.isArray(actual) && actual.some(item => value.includes(item));
   if (op === '==') return comparable(actual) === comparable(value);
+  if (['<', '<=', '>', '>='].includes(op)) {
+    const [a, b] = [ordinal(actual), ordinal(value)];
+    if (a === null || a === undefined || typeof a !== typeof b) return false; // 型別不同或沒有這個欄位：查不到
+    return { '<': a < b, '<=': a <= b, '>': a > b, '>=': a >= b }[op];
+  }
   throw new Error(`假 Firestore 不支援查詢條件: ${op}`);
 }
 
@@ -49,17 +60,22 @@ function createFakeDb(initial = {}) {
     const list = Array.isArray(current) ? current : [];
     if (value?.methodName === 'FieldValue.arrayUnion') return [...list, ...value.elements.filter(v => !list.includes(v))];
     if (value?.methodName === 'FieldValue.arrayRemove') return list.filter(v => !value.elements.includes(v));
+    if (value?.methodName === 'FieldValue.increment') return (Number(current) || 0) + value.operand;
+    if (value?.methodName === 'FieldValue.serverTimestamp') return db.now ? db.now() : value;
     return value;
   };
-  const applyMerge = (current, data) => Object.fromEntries(
+  const isMap = value => !!value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+  // merge 寫入時巢狀的 map 也是合併，與正式環境相同
+  const mergeValue = (current, value) => (isMap(value) && isMap(current) && Object.keys(value).length ? applyMerge(current, value, mergeValue) : resolve(current, value));
+  const applyMerge = (current, data, valueOf = resolve) => Object.fromEntries(
     Object.entries({ ...current, ...data })
       .filter(([, value]) => value?.methodName !== 'FieldValue.delete')
-      .map(([key, value]) => [key, resolve(current?.[key], value)]),
+      .map(([key, value]) => [key, key in (data || {}) ? valueOf(current?.[key], value) : value]),
   );
 
   const writeSet = (path, data, options) => {
     validateWrite(path, data, options?.merge);
-    store.set(path, options?.merge ? applyMerge(store.get(path) || {}, data) : data);
+    store.set(path, options?.merge ? applyMerge(store.get(path) || {}, data, mergeValue) : applyMerge({}, data));
   };
   const writeUpdate = (path, data) => {
     validateWrite(path, data, true);
@@ -85,21 +101,30 @@ function createFakeDb(initial = {}) {
     };
   }
 
-  function queryRef(path, filters, realQuery, max) {
+  function queryRef(path, filters, realQuery, max, sort = null, after = null) {
     return {
       where: (field, op, value) => {
         const next = realQuery.where(field, op, value);
         next.toProto();
-        return queryRef(path, [...filters, { field, op, value }], next, max);
+        return queryRef(path, [...filters, { field, op, value }], next, max, sort, after);
       },
-      orderBy: () => queryRef(path, filters, realQuery, max),
-      select: () => queryRef(path, filters, realQuery, max),
-      limit: count => queryRef(path, filters, realQuery, count),
+      orderBy: (field, direction = 'asc') => queryRef(path, filters, realQuery, max, { field, direction }, after),
+      select: () => queryRef(path, filters, realQuery, max, sort, after),
+      limit: count => queryRef(path, filters, realQuery, count, sort, after),
+      startAfter: snap => queryRef(path, filters, realQuery, max, sort, snap),
       get: async () => {
         let docs = [...store.keys()]
           .filter(key => key.startsWith(`${path}/`) && !key.slice(path.length + 1).includes('/'))
           .map(snapshot)
           .filter(doc => filters.every(filter => matches(doc, filter)));
+        if (sort) {
+          // 沒有排序欄位的文件不會出現；同值時以文件 ID 決定順序
+          const keyOf = doc => ordinal(getPath(doc.data(), String(sort.field).split('.')));
+          const sign = sort.direction === 'desc' ? -1 : 1;
+          const compare = (a, b) => (keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0) * sign;
+          docs = docs.filter(doc => keyOf(doc) !== undefined).sort(compare);
+          if (after) docs = docs.filter(doc => compare(doc, after) > 0);
+        }
         if (max) docs = docs.slice(0, max);
         return { docs, empty: docs.length === 0, size: docs.length, forEach: fn => docs.forEach(fn) };
       },
@@ -124,6 +149,7 @@ function createFakeDb(initial = {}) {
 
   const db = {
     store,
+    now: null, // 測試用：設定後 serverTimestamp() 會寫入這個時間
     failures,
     collection: name => collectionRef(name),
     doc: path => docRef(path),

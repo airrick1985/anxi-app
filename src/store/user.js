@@ -425,6 +425,10 @@ export const useUserStore = defineStore('user', {
     canUseLineAi() {
       return this.currentUserRoles.includes('超級管理員') || this.hasPermission('LINE AI 助理');
     },
+    // 簽約客戶管理：任一建案勾選「簽約客戶管理」，管理員免勾；與銷售階段的「客戶管理」是不同權限
+    canUseCustomerCare() {
+      return ['超級管理員', '系統管理員'].some(role => this.currentUserRoles.includes(role)) || this.hasPermission('簽約客戶管理');
+    },
     canSendMessage: (state) => {
       const permissions = state.user?.permissions;
       if (!permissions) return false;

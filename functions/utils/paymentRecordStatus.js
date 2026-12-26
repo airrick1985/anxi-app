@@ -64,6 +64,28 @@ function isPlannedRecord(record) {
   return isValidYmd(record.expectedDate) || (!!record.planSource && !record.date);
 }
 
+// 銀行貸款由銀行撥款：列入合計，但不提醒客戶、不算逾期。「貸款差額」這類由客戶補繳的款項不算
+function isBankLoanRecord(record) {
+  const name = String(record?.period || record?.note || '');
+  return name.includes('貸款') && !/公司|借貸|差額|不足|補|利息|自備/.test(name);
+}
+
+// 金額裡的利息（公司借貸分期才有）；利息先抵，所以部分繳款時以實繳金額為上限
+function interestOf(record) {
+  const amount = Number(isPaidRecord(record) ? record.amount : record?.expectedAmount) || 0;
+  return Math.min(Math.max(Number(record?.interest) || 0, 0), amount);
+}
+
+const VERSION_FIELDS = ['period', 'note', 'expectedDate', 'expectedAmount', 'date', 'amount', 'interest'];
+
+// 內容指紋（FNV-1a）：下載 Excel 之後，用來判斷紀錄有沒有被別人改過
+function paymentRecordVersion(record) {
+  const text = VERSION_FIELDS.map(field => String(record?.[field] || '').trim()).join('\u0001');
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return hash.toString(36);
+}
+
 const plannedSortKey = record => (isValidYmd(record.expectedDate) ? String(record.expectedDate) : '9999-99-99');
 
 // 預計：依預計日由近到遠（逾期自然排最前），未定日期排最後；已繳：依繳款日由新到舊，沒有日期的舊資料排最後
@@ -76,10 +98,19 @@ function splitPaymentRecords(records) {
   return { planned, paid };
 }
 
-// state：paid | overdue | today | soon | upcoming | undated | none
+function bankDueState(record, today) {
+  if (!isValidYmd(record.expectedDate)) return { state: 'bank', daysLeft: null, label: '銀行貸款' };
+  const daysLeft = diffDays(record.expectedDate, today);
+  // 過了預計日不算逾期，daysLeft 不給負數，避免被當成逾期提醒
+  if (daysLeft < 0) return { state: 'bank', daysLeft: null, label: '待撥款' };
+  return { state: 'bank', daysLeft, label: daysLeft === 0 ? '今天撥款' : `剩 ${daysLeft} 天` };
+}
+
+// state：paid | overdue | today | soon | upcoming | undated | bank | none
 function recordDueState(record, today = taipeiToday()) {
   if (isPaidRecord(record)) return { state: 'paid', daysLeft: null, label: '已繳' };
   if (!isPlannedRecord(record)) return { state: 'none', daysLeft: null, label: '' };
+  if (isBankLoanRecord(record)) return bankDueState(record, today);
   if (!isValidYmd(record.expectedDate)) return { state: 'undated', daysLeft: null, label: '未定日期' };
   const daysLeft = diffDays(record.expectedDate, today);
   if (daysLeft < 0) return { state: 'overdue', daysLeft, label: `逾期 ${-daysLeft} 天` };
@@ -98,16 +129,23 @@ function paidTimingNote(record) {
 
 function summarizePaymentRecords(records, today = taipeiToday()) {
   const { planned, paid } = splitPaymentRecords(records);
-  // 下次到期只看有日期的項目；未定日期的金額仍計入待繳
-  const next = planned.find(r => isValidYmd(r.expectedDate)) || null;
+  // 下次到期只看客戶要繳、有日期的項目；未定日期與銀行貸款的金額仍計入待繳
+  const own = planned.filter(r => !isBankLoanRecord(r));
+  const next = own.find(r => isValidYmd(r.expectedDate)) || null;
+  const paidYuan = paid.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+  const paidInterestYuan = paid.reduce((sum, r) => sum + interestOf(r), 0);
   return {
-    paidYuan: paid.reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+    paidYuan,
+    paidInterestYuan,
+    // 繳款比例只算本金
+    paidPrincipalYuan: paidYuan - paidInterestYuan,
+    pendingInterestYuan: planned.reduce((sum, r) => sum + interestOf(r), 0),
     paidCount: paid.length,
     plannedCount: planned.length,
     pendingYuan: planned.reduce((sum, r) => sum + (Number(r.expectedAmount) || 0), 0),
     overdueCount: planned.filter(r => recordDueState(r, today).state === 'overdue').length,
     next: next ? { record: next, ...recordDueState(next, today) } : null,
-    dueState: next ? recordDueState(next, today).state : (planned.length ? 'undated' : 'none'),
+    dueState: next ? recordDueState(next, today).state : (own.length ? 'undated' : (planned.length ? 'bank' : 'none')),
   };
 }
 
@@ -192,6 +230,9 @@ module.exports = {
   formatMonthDay,
   isPaidRecord,
   isPlannedRecord,
+  isBankLoanRecord,
+  interestOf,
+  paymentRecordVersion,
   splitPaymentRecords,
   recordDueState,
   paidTimingNote,

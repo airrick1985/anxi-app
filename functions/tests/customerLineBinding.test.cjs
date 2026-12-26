@@ -279,9 +279,10 @@ test('權限：需要有效登入與本案銷控權限', async () => {
   assert.equal((await staff('overview', {}, '0900', 's0')).enabled, true);
 });
 
-test('一般訊息不寫入；偽造簽章被拒；回覆逾時改用主動發送', async () => {
+test('沒有使用簽約客戶管理的建案：一般訊息處理後不留存；偽造簽章被拒；回覆逾時改用主動發送', async () => {
   seed();
-  assert.deepEqual(await say('U1', '請問幾點開門'), { status: 200, queued: 0 });
+  assert.deepEqual(await say('U1', '請問幾點開門'), { status: 200, queued: 1 });
+  assert.deepEqual([...store.keys()].filter(k => /^(lineCustomerEvents|careProjects)\//.test(k)), []);
   assert.equal(sent.reply.length, 0);
   assert.equal((await line({ type: 'follow', source: { type: 'user', userId: 'U1' } }, { secret: 'bad' })).status, 401);
   replyFails = true;

@@ -1,5 +1,5 @@
 // 載入真正的 functions/index.js 做端對端測試（假 Firestore、封鎖所有對外連線）：
-// 退戶與復原、paymentProofApi 契約、paymentReminderApi 分派與排程進入點。
+// 退戶與復原、paymentReminderApi 分派與排程進入點。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { db, loadIndex, blockedConnections } = require('./helpers/loadIndexOffline.cjs');
@@ -267,7 +267,7 @@ test('復原退戶：parkingDetails 不寫回戶別，先前復原留下的也�
 
 test('沒有其他程式讀戶別上的 parkingDetails：列表回傳的明細來自 parkingData，不是備份裡的舊明細', async () => {
   reset({
-    'cancelledPurchases/b': { ...household({ paymentRecords: [] }), parkingData: [parkingDoc('p1', 'S2', 'A1')], parkingDetails: leakedDetails() },
+    'cancelledPurchases/b': { ...household({ paymentRecords: [] }), parkingData: [parkingDoc('p1', 'S2', 'A1')], parkingDetails: leakedDetails(), _cancellationMeta: { cancellationDate: new Date() } },
   });
   const result = await index.getCancelledPurchases.run({ data: { projectId: 'p1', includeDeleted: true, includeRestored: true } });
   assert.deepEqual(result.data[0].parkingDetails.map(p => p.spotId), ['S2']);
@@ -567,65 +567,6 @@ test('Sheet：退戶 Sheet 同樣不輸出 parkingDetails', async () => {
   const { values } = calls.find(call => call.name === 'values.update').params.resource;
   assert.ok(!values[0].includes('parkingDetails'));
   assert.ok(!JSON.stringify(values).includes(OTHER_BUYER));
-});
-
-const proof = data => index.paymentProofApi.run({ data: { projectId: 'p1', unitId: 'A1', ...data } });
-
-test('paymentProofApi：舊呼叫方式的紀錄內容不變', async () => {
-  reset({ [HOUSEHOLD]: household({ paymentRecords: [] }) });
-  const added = await proof({ action: 'addRecord', date: '2026-12-01', amount: 100, note: '舊', base64: null });
-  assert.deepEqual(Object.keys(added.record).sort(), ['amount', 'createdAt', 'date', 'file', 'id', 'note', 'updatedAt']);
-  const updated = await proof({ action: 'updateRecord', recordId: added.record.id, date: '2026-12-02', amount: 200, note: '舊2', base64: null, removeFile: false });
-  assert.deepEqual(Object.keys(updated.record).sort(), ['amount', 'createdAt', 'date', 'file', 'id', 'note', 'updatedAt']);
-  assert.equal(store.get(HOUSEHOLD).paymentRecords[0].amount, 200);
-});
-
-test('paymentProofApi：預計 → 已繳 → 改回預計的完整流程', async () => {
-  reset({ [HOUSEHOLD]: household({ paymentRecords: [] }) });
-  const plan = await proof({ action: 'addRecord', date: '', amount: null, note: '第3期', expectedDate: '2026-12-20', expectedAmount: 300000, planSource: 'batch' });
-  assert.equal(plan.record.amount, null);
-  assert.equal(plan.record.date, '');
-  assert.equal(plan.record.expectedAmount, 300000);
-  assert.equal(plan.record.planSource, 'batch');
-
-  const marked = await proof({ action: 'updateRecord', recordId: plan.record.id, date: '2026-12-21', amount: 200000, note: '第3期', paidBy: '王', base64: null, removeFile: false });
-  assert.equal(marked.record.amount, 200000);
-  assert.equal(marked.record.expectedDate, '2026-12-20');
-  assert.equal(marked.record.paidBy, '王');
-  assert.ok(marked.record.paidAt);
-
-  const reverted = await proof({ action: 'updateRecord', recordId: plan.record.id, date: '', amount: null, note: '第3期', removeFile: true, base64: null });
-  assert.equal(reverted.record.date, '');
-  assert.equal(reverted.record.amount, null);
-  assert.equal(reverted.record.paidAt, null);
-  assert.equal(reverted.record.paidBy, null);
-  assert.equal(reverted.record.expectedDate, '2026-12-20');
-  assert.equal(reverted.trashWarning, false);
-});
-
-test('paymentProofApi：拒絕不合法的輸入，不動資料', async () => {
-  reset({ [HOUSEHOLD]: household({ paymentRecords: [paid] }) });
-  const invalid = err => err.code === 'invalid-argument';
-  await assert.rejects(proof({ action: 'addRecord', date: '', amount: null, note: 'x' }), invalid);
-  await assert.rejects(proof({ action: 'addRecord', date: '', amount: null, expectedDate: '2026-12-20', base64: 'QUJD' }), invalid);
-  await assert.rejects(proof({ action: 'addRecord', date: '2026-02-30', amount: 1, expectedDate: '2026-02-10' }), invalid);
-  await assert.rejects(proof({ action: 'addRecord', date: '', amount: null, expectedDate: '2026-12-20', expectedAmount: -1 }), invalid);
-  // 已繳紀錄沒有預計日，不可變成未繳
-  await assert.rejects(proof({ action: 'updateRecord', recordId: 'pr_d', date: '', amount: null, removeFile: true }), invalid);
-  assert.deepEqual(store.get(HOUSEHOLD).paymentRecords.map(r => r.id), ['pr_d']);
-});
-
-test('paymentProofApi：有憑證的已繳改回預計要先移除憑證；Drive 失敗只回警告', async () => {
-  const proofRecord = { ...paid, expectedDate: '2026-11-30', expectedAmount: 5 };
-  reset({ [HOUSEHOLD]: household({ paymentRecords: [proofRecord] }) });
-  await assert.rejects(
-    proof({ action: 'updateRecord', recordId: 'pr_d', date: '', amount: null, note: 'n', removeFile: false }),
-    err => err.code === 'invalid-argument' && /移除憑證/.test(err.message),
-  );
-  const result = await proof({ action: 'updateRecord', recordId: 'pr_d', date: '', amount: null, note: 'n', removeFile: true });
-  assert.equal(result.record.file, null);
-  assert.equal(result.record.date, '');
-  assert.equal(result.trashWarning, true);
 });
 
 const api = data => index.paymentReminderApi.run({ data: { projectId: 'p1', ...data } });

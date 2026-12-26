@@ -41,9 +41,23 @@ async function decrypt(payload) {
   return Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString('utf8');
 }
 
+/** 檔案內容：格式同上，但輸入輸出都是 Buffer */
+async function encryptBuffer(buffer) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', await getKey(), iv);
+  const data = Buffer.concat([cipher.update(buffer), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), data]);
+}
+
+async function decryptBuffer(buffer) {
+  const decipher = crypto.createDecipheriv('aes-256-gcm', await getKey(), buffer.subarray(0, 12));
+  decipher.setAuthTag(buffer.subarray(12, 28));
+  return Buffer.concat([decipher.update(buffer.subarray(28)), decipher.final()]);
+}
+
 /** 可比對但無法還原的雜湊（當文件 ID 或查詢條件用） */
 async function hmac(text) {
   return crypto.createHmac('sha256', await getKey()).update(String(text)).digest('hex');
 }
 
-module.exports = { encrypt, decrypt, hmac };
+module.exports = { encrypt, decrypt, encryptBuffer, decryptBuffer, hmac };

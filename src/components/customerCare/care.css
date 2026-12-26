@@ -1,0 +1,13 @@
+/* 簽約客戶管理共用：全站樣式把原生下拉選單的箭頭清掉了，這裡補回 */
+.care-select {
+  padding-right: 30px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236e6e73' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 7px center !important;
+  background-size: 18px !important;
+  appearance: none;
+  cursor: pointer;
+}
+/* 日期輸入框與同列的下拉選單等高 */
+.care .date-input--field, .cs .date-input--field { max-width: none; height: 36px; }
+.cs .cd-two .date-input--field, .cs .nc-time .date-input--field { height: 40px; }

@@ -840,6 +840,29 @@ const routes = [
   },
 
   // ✅ 繳款到期入口頁（LINE／Email 繳款提醒連結導向；LIFF 自動登入後轉入到期清單）
+  // 簽約客戶管理（簽約後客服）；與銷售階段的客資系統、「客戶管理」權限無關
+  {
+    path: '/customer-care/:projectId?',
+    name: 'CustomerCare',
+    component: () => import('@/views/CustomerCare.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresPermission: 'canUseCustomerCare', // 各建案的權限由後端檢查
+      layout: DefaultLayout,
+      title: '簽約客戶管理'
+    }
+  },
+  {
+    path: '/customer-care-entry/:projectId',
+    name: 'CustomerCareEntry',
+    component: () => import('@/views/CustomerCareEntry.vue'),
+    props: true,
+    meta: {
+      requiresAuth: false, // LINE 通知連結，由組件內 LIFF 驗證
+      layout: PublicLayout,
+      title: '簽約客戶管理'
+    }
+  },
   {
     path: '/payment-due-entry/:projectId',
     name: 'PaymentDueEntry',
@@ -899,6 +922,18 @@ const routes = [
       layout: PublicLayout,
       title: '填寫表單',
       requiresAuth: false
+    }
+  },
+
+  // 客戶自助查詢：由官方 LINE 開啟，看自己的繳款、文件、預約與提出問題
+  {
+    path: '/my-home/:projectId',
+    name: 'MyHome',
+    component: () => import('@/views/public/MyHome.vue'),
+    meta: {
+      layout: PublicLayout,
+      title: '我的家',
+      requiresAuth: false // 由頁面內 LIFF 驗證
     }
   },
 

@@ -1,5 +1,5 @@
 <template>
-  <div class="pr-panel" :class="{ 'pr-panel--open': isOpen }">
+  <div v-if="!headless" class="pr-panel" :class="{ 'pr-panel--open': isOpen }">
     <!-- 摘要列 -->
     <div
       class="pr-summary"
@@ -15,6 +15,7 @@
         <div class="pr-stat">
           <span class="pr-stat-label">已繳</span>
           <span class="pr-stat-value pr-stat-value--strong">{{ formatMoney(summary.paidYuan) }} 元</span>
+          <span v-if="summary.paidInterestYuan" class="pr-stat-sub">含利息 {{ formatMoney(summary.paidInterestYuan) }}</span>
         </div>
         <div v-if="showRatio" class="pr-stat">
           <span class="pr-stat-label">繳款比例</span>
@@ -24,6 +25,7 @@
         <div class="pr-stat">
           <span class="pr-stat-label">待繳</span>
           <span class="pr-stat-value">{{ formatMoney(summary.pendingYuan) }} 元</span>
+          <span v-if="summary.pendingInterestYuan" class="pr-stat-sub">含利息 {{ formatMoney(summary.pendingInterestYuan) }}</span>
         </div>
         <div class="pr-stat">
           <span class="pr-stat-label">下次到期</span>
@@ -46,6 +48,8 @@
         <button v-if="canImportContract" type="button" class="mac-btn" @click="contractImportOpen = true">
           <v-icon size="16">mdi-file-import-outline</v-icon>帶入合約期款資料
         </button>
+        <button v-if="canWrite" type="button" class="mac-btn" @click="loanOpen = true"><v-icon size="16">mdi-hand-coin-outline</v-icon>公司借貸</button>
+        <button v-if="canWrite" type="button" class="mac-btn" @click="logOpen = true"><v-icon size="16">mdi-history</v-icon>修改紀錄</button>
       </div>
 
       <!-- 預計繳款 -->
@@ -67,6 +71,7 @@
               <div class="pr-field">
                 <span class="pr-field-label">預計金額</span>
                 <span class="pr-field-value pr-num">{{ Number(r.expectedAmount) > 0 ? `${formatMoney(r.expectedAmount)} 元` : '未填' }}</span>
+                <span v-if="interestOf(r)" class="pr-field-sub">含利息 {{ formatMoney(interestOf(r)) }}</span>
               </div>
               <div class="pr-field">
                 <span class="pr-field-label">期別</span>
@@ -78,23 +83,25 @@
               </div>
             </div>
             <div class="pr-row-side">
+              <slot name="planned-tags" :record="r"></slot>
               <span class="mac-tag" :class="dueTagClass(dueOf(r).state)">{{ dueOf(r).label }}</span>
+              <slot name="planned-actions" :record="r"></slot>
               <button
-                v-if="quickUpdateHandler"
+                v-if="canWrite"
                 type="button"
                 class="mac-btn mac-btn--sm mac-btn--primary"
                 :disabled="busyId === r.id"
                 @click="openMarkPaid(r)"
               >標記已繳</button>
-              <v-menu v-if="hasRowMenu" location="bottom end" content-class="mac-menu">
+              <v-menu v-if="canWrite" location="bottom end" content-class="mac-menu">
                 <template #activator="{ props: menuProps }">
                   <button v-bind="menuProps" type="button" class="mac-icon-btn pr-more" title="更多" aria-label="更多操作" :disabled="busyId === r.id">
                     <v-icon size="18">mdi-dots-horizontal</v-icon>
                   </button>
                 </template>
                 <v-list density="compact">
-                  <v-list-item v-if="quickUpdateHandler" title="編輯" @click="openQuickEdit(r)" />
-                  <v-list-item v-if="quickDeleteHandler" title="刪除" @click="confirmQuickDelete(r)" />
+                  <v-list-item title="編輯" @click="openQuickEdit(r)" />
+                  <v-list-item title="刪除" @click="confirmQuickDelete(r)" />
                 </v-list>
               </v-menu>
             </div>
@@ -106,8 +113,7 @@
             <div class="pr-edit-grid">
               <div>
                 <span class="pr-label">預計日</span>
-                <v-text-field aria-label="預計日" :model-value="r.expectedDate" type="date" variant="solo" flat density="compact" hide-details class="mac-vfield"
-                  @update:model-value="v => update(index, 'expectedDate', v)" />
+                <MacDateInput aria-label="預計日" :model-value="r.expectedDate" class="pay-date" @update:model-value="v => update(index, 'expectedDate', v)" />
               </div>
               <div>
                 <span class="pr-label">預計金額</span>
@@ -123,6 +129,11 @@
                 <span class="pr-label">備註</span>
                 <v-text-field aria-label="備註" :model-value="editPeriodNote(r).note" variant="solo" flat density="compact" hide-details class="mac-vfield"
                   @update:model-value="v => updatePeriodNote(index, 'note', v)" />
+              </div>
+              <div v-if="hasInterest(r)">
+                <span class="pr-label">其中利息</span>
+                <v-text-field aria-label="其中利息" :model-value="r.interest" type="number" min="0" inputmode="numeric" suffix="元" variant="solo" flat density="compact" hide-details class="mac-vfield"
+                  @update:model-value="v => update(index, 'interest', amountInput(v))" />
               </div>
             </div>
             <div class="pr-edit-foot">
@@ -156,6 +167,7 @@
                 <span class="pr-field-value pr-num pr-field-value--strong">
                   <v-icon v-if="isPaidRecord(r)" size="14" class="pr-icon-paid">mdi-check</v-icon>{{ paidAmountText(r) }}
                 </span>
+                <span v-if="interestOf(r)" class="pr-field-sub">含利息 {{ formatMoney(interestOf(r)) }}</span>
               </div>
               <div class="pr-field">
                 <span class="pr-field-label">期別</span>
@@ -185,16 +197,16 @@
                   </div>
                 </template>
               </v-img>
-              <v-menu v-if="hasRowMenu" location="bottom end" content-class="mac-menu">
+              <v-menu v-if="canWrite" location="bottom end" content-class="mac-menu">
                 <template #activator="{ props: menuProps }">
                   <button v-bind="menuProps" type="button" class="mac-icon-btn pr-more" title="更多" aria-label="更多操作" :disabled="busyId === r.id">
                     <v-icon size="18">mdi-dots-horizontal</v-icon>
                   </button>
                 </template>
                 <v-list density="compact">
-                  <v-list-item v-if="quickUpdateHandler" title="編輯" @click="openQuickEdit(r)" />
-                  <v-list-item v-if="quickUpdateHandler && canRevertToPlan(r)" title="改回預計" @click="confirmRevert(r)" />
-                  <v-list-item v-if="quickDeleteHandler" title="刪除" @click="confirmQuickDelete(r)" />
+                  <v-list-item title="編輯" @click="openQuickEdit(r)" />
+                  <v-list-item v-if="canRevertToPlan(r)" title="改回預計" @click="confirmRevert(r)" />
+                  <v-list-item title="刪除" @click="confirmQuickDelete(r)" />
                 </v-list>
               </v-menu>
             </div>
@@ -211,8 +223,7 @@
             <div class="pr-edit-grid">
               <div>
                 <span class="pr-label">繳款日 *</span>
-                <v-text-field aria-label="繳款日" :model-value="r.date" type="date" variant="solo" flat density="compact" hide-details class="mac-vfield"
-                  @update:model-value="v => update(index, 'date', v)" />
+                <MacDateInput aria-label="繳款日" :model-value="r.date" class="pay-date" @update:model-value="v => update(index, 'date', v)" />
               </div>
               <div>
                 <span class="pr-label">實繳金額 *</span>
@@ -231,8 +242,12 @@
               </div>
               <div>
                 <span class="pr-label">預計日</span>
-                <v-text-field aria-label="預計日" :model-value="r.expectedDate" type="date" variant="solo" flat density="compact" hide-details class="mac-vfield"
-                  @update:model-value="v => update(index, 'expectedDate', v)" />
+                <MacDateInput aria-label="預計日" :model-value="r.expectedDate" class="pay-date" @update:model-value="v => update(index, 'expectedDate', v)" />
+              </div>
+              <div v-if="hasInterest(r)">
+                <span class="pr-label">其中利息</span>
+                <v-text-field aria-label="其中利息" :model-value="r.interest" type="number" min="0" inputmode="numeric" suffix="元" variant="solo" flat density="compact" hide-details class="mac-vfield"
+                  @update:model-value="v => update(index, 'interest', amountInput(v))" />
               </div>
               <div class="pr-edit-wide">
                 <span class="pr-label">憑證</span>
@@ -301,7 +316,7 @@
         <div v-if="quick.kind === 'planned'" class="mac-form-group mac-form-pad pr-dialog-grid">
           <div>
             <span class="pr-label">預計日</span>
-            <v-text-field aria-label="預計日" v-model="quick.expectedDate" type="date" variant="solo" flat density="compact" hide-details class="mac-vfield" />
+            <MacDateInput aria-label="預計日" v-model="quick.expectedDate" class="pay-date" />
           </div>
           <div>
             <span class="pr-label">預計金額</span>
@@ -315,13 +330,17 @@
             <span class="pr-label">備註</span>
             <v-text-field aria-label="備註" v-model="quick.note" variant="solo" flat density="compact" hide-details class="mac-vfield" />
           </div>
+          <div v-if="showInterest">
+            <span class="pr-label">其中利息</span>
+            <v-text-field aria-label="其中利息" v-model="quick.interest" type="number" min="0" inputmode="numeric" suffix="元" variant="solo" flat density="compact" hide-details class="mac-vfield" />
+          </div>
         </div>
 
         <template v-else>
           <div class="mac-form-group mac-form-pad pr-dialog-grid">
             <div>
               <span class="pr-label">繳款日 *</span>
-              <v-text-field aria-label="繳款日" v-model="quick.date" type="date" variant="solo" flat density="compact" hide-details class="mac-vfield" />
+              <MacDateInput aria-label="繳款日" v-model="quick.date" class="pay-date" />
             </div>
             <div>
               <span class="pr-label">實繳金額 *</span>
@@ -337,7 +356,11 @@
             </div>
             <div>
               <span class="pr-label">預計日</span>
-              <v-text-field aria-label="預計日" v-model="quick.expectedDate" type="date" variant="solo" flat density="compact" hide-details class="mac-vfield" />
+              <MacDateInput aria-label="預計日" v-model="quick.expectedDate" class="pay-date" />
+            </div>
+            <div v-if="showInterest">
+              <span class="pr-label">其中利息</span>
+              <v-text-field aria-label="其中利息" v-model="quick.interest" type="number" min="0" inputmode="numeric" suffix="元" variant="solo" flat density="compact" hide-details class="mac-vfield" />
             </div>
           </div>
 
@@ -394,6 +417,8 @@
           </div>
         </template>
 
+        <div v-if="quickTouchesPaid" class="mac-form-group mac-form-pad pay-field"><label for="pr-quick-reason">修改原因</label><input id="pr-quick-reason" v-model.trim="quick.reason" class="pay-input" maxlength="200" /></div>
+
         <div v-if="quick.error" class="mac-callout mac-callout--error pr-dialog-error">
           <v-icon size="16">mdi-alert-circle-outline</v-icon>
           <span>{{ quick.error }}</span>
@@ -402,7 +427,7 @@
       <div class="mac-sheet-foot">
         <span class="mac-spacer"></span>
         <button type="button" class="mac-btn" :disabled="quick.saving" @click="closeQuick">取消</button>
-        <button type="button" class="mac-btn mac-btn--primary" :disabled="quick.saving" @click="submitQuick">
+        <button type="button" class="mac-btn mac-btn--primary" :disabled="quick.saving || (quickTouchesPaid && !quick.reason)" @click="submitQuick">
           <v-progress-circular v-if="quick.saving" indeterminate size="14" width="2" />
           儲存
         </button>
@@ -410,9 +435,13 @@
     </v-card>
   </v-dialog>
 
+  <PaymentLogDialog v-if="logOpen" :target="target" :unit-id="unitId" @close="logOpen = false" @saved="applySaved" />
+  <CompanyLoanDialog v-if="loanOpen" :target="target" :unit-id="unitId" @close="loanOpen = false" @saved="applySaved" />
+
   <!-- 標記已繳 -->
   <MarkPaidDialog
     v-model="markPaid.open"
+    :target="canWrite ? target : null"
     :record="markPaid.record"
     :unit-id="unitId"
     :drive-folder-url="driveFolderUrl"
@@ -438,11 +467,12 @@
       <div class="mac-sheet-section pr-confirm-body">
         <div class="pr-confirm-title">{{ confirmState.title }}</div>
         <div v-if="confirmState.message" class="mac-sheet-note">{{ confirmState.message }}</div>
+        <div v-if="confirmState.askReason" class="pay-field"><label for="pr-confirm-reason">原因</label><input id="pr-confirm-reason" v-model.trim="confirmState.reason" class="pay-input" maxlength="200" /></div>
       </div>
       <div class="mac-sheet-foot">
         <span class="mac-spacer"></span>
         <button type="button" class="mac-btn" @click="settleConfirm(false)">取消</button>
-        <button type="button" class="mac-btn" :class="confirmState.danger ? 'mac-btn--danger-fill' : 'mac-btn--primary'" @click="settleConfirm(true)">{{ confirmState.confirmLabel }}</button>
+        <button type="button" class="mac-btn" :class="confirmState.danger ? 'mac-btn--danger-fill' : 'mac-btn--primary'" :disabled="confirmState.askReason && !confirmState.reason" @click="settleConfirm(true)">{{ confirmState.confirmLabel }}</button>
       </div>
     </v-card>
   </v-dialog>
@@ -519,8 +549,9 @@
 
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { useToast, POSITION } from 'vue-toastification';
+import { useToast } from './customerCare/careToast';
 import {
+  interestOf,
   isPaidRecord,
   isValidYmd,
   paidTimingNote,
@@ -531,6 +562,8 @@ import {
 } from '@/utils/paymentRecordStatus';
 import { splitPeriodAndNote } from '@/utils/contractPaymentPlan';
 import { usePaymentPeriodOptions } from '@/composables/usePaymentPeriodOptions';
+import { callPayments, markPaymentRecordPaid, paymentProofFileToBase64, paymentWarnings, recordRef } from '@/utils/paymentRecordActions';
+import MacDateInput from './MacDateInput.vue';
 import MarkPaidDialog from './payment/MarkPaidDialog.vue';
 import PaymentPeriodField from './payment/PaymentPeriodField.vue';
 import { paymentRowKind as rowKind } from './payment/paymentEditRow';
@@ -540,7 +573,11 @@ import {
   isPdfLocalFile,
   proofFileError,
 } from './payment/paymentProofFile';
+import { DUE_TAG } from './payment/paymentLabels';
+import './payment/payment.css';
 
+const PaymentLogDialog = defineAsyncComponent(() => import('./payment/PaymentLogDialog.vue'));
+const CompanyLoanDialog = defineAsyncComponent(() => import('./payment/CompanyLoanDialog.vue'));
 const PaymentContractImportDialog = defineAsyncComponent(() => import('./payment/PaymentContractImportDialog.vue'));
 
 const props = defineProps({
@@ -549,17 +586,19 @@ const props = defineProps({
   totalPriceWan: { type: [Number, String], default: null }, // 成交總價（萬）
   unitId: { type: String, default: '' },
   driveFolderUrl: { type: String, default: '' },
-  allowQuickAdd: { type: Boolean, default: false }, // 檢視模式是否可新增（即時儲存）
-  quickAddHandler: { type: Function, default: null }, // async ({ date, amount, note, file, expectedDate, expectedAmount, planSource, silent })
-  quickUpdateHandler: { type: Function, default: null }, // async ({ recordId, date, amount, note, file, removeFile, expectedDate, expectedAmount, planSource, silent })
-  quickDeleteHandler: { type: Function, default: null }, // async ({ recordId })
+  // 檢視模式可否新增、修改、刪除（即時儲存，由面板直接呼叫 API）；scope 決定檢查「銷控系統」或「簽約客戶管理」權限
+  writable: { type: Boolean, default: false },
+  scope: { type: String, default: 'sales' },
+  // 只用面板的視窗（全案總表點某一期）：不顯示清單，由父層呼叫 defineExpose 的方法
+  headless: { type: Boolean, default: false },
   defaultExpanded: { type: Boolean, default: false }, // 預設展開（不可收合）；否則摘要列可收合
   showRatio: { type: Boolean, default: true },
   projectId: { type: String, default: '' },
   unitData: { type: Object, default: null },
   contractDocOpen: { type: Boolean, default: false }, // 合約製作設定是否開著，關閉時帶入視窗重新讀取
 });
-const emit = defineEmits(['update:modelValue', 'plans-saved', 'open-contract-doc']);
+// saved：即時儲存成功，帶回這一戶最新的完整紀錄
+const emit = defineEmits(['update:modelValue', 'saved', 'open-contract-doc']);
 
 const toast = useToast();
 
@@ -588,7 +627,7 @@ function toggleOpen() {
 const ratioText = computed(() => {
   const totalWan = Number(props.totalPriceWan);
   if (!totalWan || Number.isNaN(totalWan)) return '—';
-  return `${((summary.value.paidYuan / (totalWan * 10000)) * 100).toFixed(1)}%`;
+  return `${((summary.value.paidPrincipalYuan / (totalWan * 10000)) * 100).toFixed(1)}%`;
 });
 
 const plannedRows = computed(() => {
@@ -608,19 +647,25 @@ function dueOf(record) {
   return recordDueState(record, today);
 }
 
-function dueTagClass(state) {
-  return {
-    overdue: 'mac-tag--red',
-    today: 'mac-tag--orange-fill',
-    soon: 'mac-tag--orange',
-    paid: 'mac-tag--green',
-  }[state] || '';
-}
+const dueTagClass = state => DUE_TAG[state] || '';
+// 利息只有公司借貸才有，其他紀錄不顯示這一欄
+const hasInterest = r => !!r.loan || !!interestOf(r) || String(r.period || '').includes('公司借貸');
 
-const canAdd = computed(() => props.editable || (props.allowQuickAdd && typeof props.quickAddHandler === 'function'));
-const hasRowMenu = computed(() => typeof props.quickUpdateHandler === 'function' || typeof props.quickDeleteHandler === 'function');
-const canImportContract = computed(() => !props.editable && canAdd.value
-  && typeof props.quickUpdateHandler === 'function' && !!props.projectId && !!props.unitData);
+const canWrite = computed(() => !props.editable && props.writable && !!props.projectId && !!props.unitId);
+const canAdd = computed(() => props.editable || canWrite.value);
+const canImportContract = computed(() => canWrite.value && !!props.unitData);
+const target = computed(() => ({ scope: props.scope, projectId: props.projectId }));
+const logOpen = ref(false);
+const loanOpen = ref(false);
+
+function applySaved(records) { emit('saved', records); }
+/** 寫入成功：畫面換成後端回傳的最新紀錄，並顯示附帶提醒 */
+function finish(result, message) {
+  applySaved(result.records);
+  toast.success(message);
+  paymentWarnings(result).forEach(toast.warning);
+}
+const write = payload => callPayments(target.value, 'save', { unitId: props.unitId, ...payload });
 
 function startAdd(kind) {
   if (props.editable) addRow(kind);
@@ -628,10 +673,11 @@ function startAdd(kind) {
 }
 
 // ── 確認對話框 ──
-const confirmState = reactive({ open: false, title: '', message: '', confirmLabel: '確定', danger: false });
+const confirmState = reactive({ open: false, title: '', message: '', confirmLabel: '確定', danger: false, askReason: false, reason: '' });
 let confirmResolver = null;
-function askConfirm({ title, message = '', confirmLabel = '確定', danger = false }) {
-  Object.assign(confirmState, { open: true, title, message, confirmLabel, danger });
+/** askReason：動到已繳款要填原因，填的內容在 confirmState.reason */
+function askConfirm({ title, message = '', confirmLabel = '確定', danger = false, askReason = false }) {
+  Object.assign(confirmState, { open: true, title, message, confirmLabel, danger, askReason, reason: '' });
   return new Promise((resolve) => { confirmResolver = resolve; });
 }
 function settleConfirm(value) {
@@ -660,16 +706,18 @@ function isPdfRecord(r) {
   return isPdfFile(r.file);
 }
 
-// ── 新增／編輯（檢視模式，即時儲存；上傳與寫入由父層 handler 執行）──
+// ── 新增／編輯（檢視模式，即時儲存）──
 const quickFileInputRef = ref(null);
 const quick = reactive({
   open: false,
   saving: false,
   mode: 'add',
   kind: 'planned',
-  recordId: '',
+  record: null,
   date: '',
   amount: null,
+  interest: null,
+  reason: '',
   period: '',
   note: '',
   expectedDate: '',
@@ -687,6 +735,12 @@ const quickTitle = computed(() => {
   return quick.kind === 'planned' ? '編輯預計繳款' : '編輯繳款紀錄';
 });
 
+const showInterest = computed(() => (quick.record ? hasInterest(quick.record) : String(quick.period || '').includes('公司借貸')));
+const blankText = value => String(value ?? '').trim();
+// 動到已繳的內容或既有憑證要填原因；補上原本沒有的憑證不用（同後端 touchesPaid）
+const quickTouchesPaid = computed(() => !!quick.record && isPaidRecord(quick.record)
+  && (['date', 'amount', 'interest', 'period', 'note', 'expectedDate'].some(f => blankText(quick[f]) !== blankText(quick.record[f])) || (!!quick.existingFile && (!!quick.file || quick.removeFile))));
+
 function openQuickAdd(kind) {
   removeQuickFile();
   Object.assign(quick, {
@@ -694,9 +748,11 @@ function openQuickAdd(kind) {
     saving: false,
     mode: 'add',
     kind,
-    recordId: '',
+    record: null,
     date: taipeiToday(),
     amount: null,
+    interest: null,
+    reason: '',
     period: '',
     note: '',
     expectedDate: '',
@@ -715,9 +771,11 @@ async function openQuickEdit(r) {
     saving: false,
     mode: 'edit',
     kind: rowKind(r),
-    recordId: r.id,
+    record: r,
     date: r.date || '',
     amount: r.amount,
+    interest: r.interest || null,
+    reason: '',
     period,
     note,
     expectedDate: r.expectedDate || '',
@@ -768,75 +826,61 @@ function removeQuickFile() {
   quick.previewUrl = '';
 }
 
-function buildQuickPayload() {
-  const note = String(quick.note || '');
-  const period = String(quick.period || '').trim();
+function quickFields() {
+  const fields = { period: blankText(quick.period), note: blankText(quick.note), expectedDate: quick.expectedDate || null };
+  const interest = Number(quick.interest) || 0;
+  if (!Number.isInteger(interest) || interest < 0) throw new Error('利息須為整數');
+  if (showInterest.value) fields.interest = interest || null;
   if (quick.kind === 'planned') {
     const expectedAmount = parsePositiveInt(quick.expectedAmount);
     if (Number.isNaN(expectedAmount)) throw new Error('預計金額須為大於 0 的整數');
     if (!isValidYmd(quick.expectedDate) && !expectedAmount) throw new Error('預計日和預計金額至少要填一個');
-    return {
-      date: '',
-      amount: null,
-      period,
-      note,
-      file: null,
-      removeFile: false,
-      expectedDate: isValidYmd(quick.expectedDate) ? quick.expectedDate : null,
-      expectedAmount,
-      ...(quick.mode === 'add' ? { planSource: 'manual' } : {}),
-    };
+    return { ...fields, expectedAmount };
   }
   if (!isValidYmd(quick.date)) throw new Error('請選擇繳款日');
   const amount = parsePositiveInt(quick.amount);
   if (amount === null || Number.isNaN(amount)) throw new Error('實繳金額須為大於 0 的整數');
-  // 已繳表單看不到預計金額，不送出：新增不帶、編輯保留後端原值
-  return {
-    date: quick.date,
-    amount,
-    period,
-    note,
-    file: quick.file,
-    removeFile: quick.mode === 'edit' && quick.removeFile,
-    expectedDate: isValidYmd(quick.expectedDate) ? quick.expectedDate : null,
-  };
+  // 已繳表單看不到預計金額，不送出：編輯時保留原值
+  return { ...fields, date: quick.date, amount };
 }
 
 async function submitQuick() {
-  const isEdit = quick.mode === 'edit';
-  const handler = isEdit ? props.quickUpdateHandler : props.quickAddHandler;
-  if (typeof handler !== 'function') return;
   quick.saving = true;
   quick.error = '';
   try {
-    await handler({ ...buildQuickPayload(), ...(isEdit ? { recordId: quick.recordId } : {}) });
+    const fields = quickFields();
+    const paid = quick.kind === 'paid';
+    const result = await write({
+      reason: quick.reason,
+      items: [{
+        ...(quick.record ? recordRef(quick.record) : { source: paid ? undefined : 'manual' }), fields,
+        base64: paid && quick.file ? await paymentProofFileToBase64(quick.file) : undefined, removeFile: paid && !quick.file && quick.removeFile,
+      }],
+    });
     removeQuickFile();
     quick.open = false;
+    finish(result, quick.record ? '已更新' : '已新增');
   } catch (error) {
-    quick.error = error.message || '請稍後再試';
+    quick.error = error.message;
   } finally {
     quick.saving = false;
   }
 }
 
+async function runRow(r, message, fn) {
+  busyId.value = r.id;
+  try { finish(await fn(), message); } catch (error) { toast.error(error.message); } finally { busyId.value = ''; }
+}
+
 async function confirmQuickDelete(r) {
-  if (typeof props.quickDeleteHandler !== 'function') return;
-  const hasFile = !!(r.file && r.file.fileId);
   const confirmed = await askConfirm({
     title: '確定刪除這筆紀錄？',
-    message: hasFile ? '憑證檔案會一併移至垃圾桶。' : '',
+    message: r.file?.fileId ? '憑證檔案會一併移至垃圾桶。' : '',
     confirmLabel: '刪除',
     danger: true,
+    askReason: isPaidRecord(r),
   });
-  if (!confirmed) return;
-  busyId.value = r.id;
-  try {
-    await props.quickDeleteHandler({ recordId: r.id });
-  } catch (error) {
-    toast.error(`刪除失敗：${error.message}`, { position: POSITION.BOTTOM_CENTER });
-  } finally {
-    busyId.value = '';
-  }
+  if (confirmed) await runRow(r, '已刪除', () => write({ remove: [recordRef(r)], reason: confirmState.reason }));
 }
 
 // 改回預計後要有預計日或預計金額，否則會變成空白紀錄
@@ -845,29 +889,14 @@ function canRevertToPlan(r) {
 }
 
 async function confirmRevert(r) {
-  const hasFile = !!(r.file && r.file.fileId);
   const confirmed = await askConfirm({
     title: '改回預計繳款？',
-    message: hasFile ? '實繳內容會清除，憑證檔案移至垃圾桶。' : '實繳內容會清除。',
+    message: r.file?.fileId ? '實繳內容會清除，憑證檔案移至垃圾桶。' : '實繳內容會清除。',
     confirmLabel: '改回預計',
     danger: true,
+    askReason: true,
   });
-  if (!confirmed) return;
-  busyId.value = r.id;
-  try {
-    await props.quickUpdateHandler({
-      recordId: r.id,
-      date: '',
-      amount: null,
-      note: r.note || '',
-      file: null,
-      removeFile: true,
-    });
-  } catch (error) {
-    toast.error(`操作失敗：${error.message}`, { position: POSITION.BOTTOM_CENTER });
-  } finally {
-    busyId.value = '';
-  }
+  if (confirmed) await runRow(r, '已改回預計', () => write({ items: [{ ...recordRef(r), fields: { date: null, amount: null }, removeFile: !!r.file }], reason: confirmState.reason }));
 }
 
 // ── 標記已繳 ──
@@ -877,37 +906,7 @@ function openMarkPaid(r) {
   markPaid.open = true;
 }
 
-async function submitMarkPaidQuick({ record, date, amount, note, file, balancePlan }) {
-  await props.quickUpdateHandler({
-    recordId: record.id,
-    date,
-    amount,
-    note,
-    file,
-    removeFile: false,
-    silent: true,
-  });
-  if (balancePlan) {
-    try {
-      await props.quickAddHandler({
-        date: '',
-        amount: null,
-        ...(balancePlan.period ? { period: balancePlan.period } : {}),
-        note: balancePlan.note,
-        file: null,
-        expectedDate: balancePlan.expectedDate,
-        expectedAmount: balancePlan.expectedAmount,
-        planSource: 'balance',
-        silent: true,
-      });
-    } catch (error) {
-      // 這筆已標記已繳，差額失敗不重新送出，避免對話框重試時重複操作
-      toast.warning(`已標記已繳，但差額新增失敗：${error.message}`, { position: POSITION.BOTTOM_CENTER });
-    }
-  }
-  emit('plans-saved');
-  toast.success('已標記已繳', { position: POSITION.BOTTOM_CENTER });
-}
+const submitMarkPaidQuick = async input => finish(await markPaymentRecordPaid(target.value, props.unitId, input), '已標記已繳');
 
 function newRow(kind, fields = {}) {
   const nowIso = new Date().toISOString();
@@ -926,16 +925,16 @@ function newRow(kind, fields = {}) {
   };
 }
 
-function submitMarkPaidLocal({ record, date, amount, note, file, balancePlan }) {
+function submitMarkPaidLocal({ record, date, amount, interest, note, file, balancePlan }) {
   const nowIso = new Date().toISOString();
   const next = records.value.map((r) => {
     if (r !== record && r.id !== record.id) return r;
     return {
       ...r,
       _kind: 'paid',
-      _markedPaid: true, // 儲存時據此寫入 paidAt、paidBy，不會進 Firestore
       date,
       amount,
+      ...(interest === undefined ? {} : { interest }),
       note,
       updatedAt: nowIso,
       ...(file ? { _pendingFile: file, _pendingPreviewUrl: URL.createObjectURL(file) } : {}),
@@ -947,6 +946,7 @@ function submitMarkPaidLocal({ record, date, amount, note, file, balancePlan }) 
       expectedAmount: balancePlan.expectedAmount,
       period: balancePlan.period || '',
       note: balancePlan.note,
+      interest: Math.min(balancePlan.expectedAmount, Math.max(0, interestOf(record) - (interest || 0))) || null,
       planSource: 'balance',
     }));
   }
@@ -955,28 +955,17 @@ function submitMarkPaidLocal({ record, date, amount, note, file, balancePlan }) 
 
 // ── 帶入合約期款資料 ──
 const contractImportOpen = ref(false);
-async function submitContractPlans(plans, { onPlanSaved } = {}) {
-  // 逐筆寫入，先標已繳款的期別再寫預計；中途失敗不會還原已寫入的筆數，以 onPlanSaved 回報成功筆數，錯誤由對話框顯示
-  let savedCount = 0;
-  try {
-    for (const plan of plans) {
-      if (plan.kind === 'assign') {
-        await props.quickUpdateHandler({
-          recordId: plan.recordId, date: plan.date, amount: plan.amount, period: plan.period, note: plan.note, file: null, removeFile: false, silent: true,
-        });
-      } else {
-        const fields = {
-          date: '', amount: null, note: plan.note, file: null, expectedDate: plan.expectedDate, expectedAmount: plan.expectedAmount, silent: true,
-        };
-        if (plan.kind === 'update') await props.quickUpdateHandler({ ...fields, recordId: plan.recordId, removeFile: false });
-        else await props.quickAddHandler({ ...fields, period: plan.period, planSource: 'contract' });
-      }
-      savedCount += 1;
-      onPlanSaved?.(plan);
-    }
-  } finally {
-    if (savedCount > 0) emit('plans-saved');
-  }
+async function submitContractPlans(plans) {
+  const byId = new Map(records.value.map(r => [r.id, r]));
+  // 一次寫入：全部成功或全部不變。對應已繳款只補期別，不是更正實繳內容，原因自動帶入
+  const result = await write({
+    reason: plans.some(plan => plan.kind === 'assign') ? '對應合約期別' : '',
+    items: plans.map((plan) => {
+      if (plan.kind === 'assign') return { ...recordRef(byId.get(plan.recordId)), fields: { period: plan.period, note: plan.note } };
+      const fields = { note: plan.note, expectedDate: plan.expectedDate, expectedAmount: plan.expectedAmount };
+      return plan.kind === 'update' ? { ...recordRef(byId.get(plan.recordId)), fields } : { fields: { ...fields, period: plan.period }, source: 'contract' };
+    }),
+  });
   const countOf = kind => plans.filter(plan => plan.kind === kind).length;
   const planParts = [
     countOf('add') && `新增 ${countOf('add')} 筆`,
@@ -986,7 +975,7 @@ async function submitContractPlans(plans, { onPlanSaved } = {}) {
     countOf('assign') && `對應 ${countOf('assign')} 筆已繳款`,
     planParts.length && `${planParts.join('、')}預計繳款`,
   ].filter(Boolean);
-  toast.success(`已${parts.join('、')}`, { position: POSITION.BOTTOM_CENTER });
+  finish(result, `已${parts.join('、')}`);
 }
 
 // ── 燈箱 ──
@@ -1157,7 +1146,7 @@ async function confirmRevertLocal(idx) {
   const nowIso = new Date().toISOString();
   commit(records.value.map((r, i) => {
     if (i !== idx) return r;
-    const { _pendingFile, _pendingPreviewUrl, _markedPaid, ...rest } = r;
+    const { _pendingFile, _pendingPreviewUrl, ...rest } = r;
     return { ...rest, _kind: 'planned', planSource: rest.planSource || 'manual', date: '', amount: null, file: null, paidAt: null, paidBy: null, updatedAt: nowIso };
   }));
 }
@@ -1181,7 +1170,7 @@ function applyFileToRecord(idx, file) {
   if (!file || idx < 0 || idx >= records.value.length) return;
   const message = proofFileError(file);
   if (message) {
-    toast.error(message, { position: POSITION.BOTTOM_CENTER });
+    toast.error(message);
     return;
   }
   const nowIso = new Date().toISOString();
@@ -1205,6 +1194,8 @@ function removePendingFile(idx) {
     return rest;
   }));
 }
+
+defineExpose({ add: openQuickAdd, edit: openQuickEdit, remove: confirmQuickDelete, revert: confirmRevert, canRevert: canRevertToPlan, markPaid: openMarkPaid, openLoan: () => { loanOpen.value = true; }, openLogs: () => { logOpen.value = true; } });
 
 onBeforeUnmount(() => {
   records.value.forEach((r) => {
@@ -1241,6 +1232,7 @@ function formatYmd(value) {
 </script>
 
 <style scoped>
+.pr-confirm-body > .pay-field { margin-top: 8px; }
 .pr-panel {
   display: flex;
   flex-direction: column;

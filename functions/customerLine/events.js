@@ -1,10 +1,12 @@
 // 客戶 LINE 綁定：官方帳號 webhook 事件（綁定碼訊息、加好友、封鎖）
-// 由 webhook.js 呼叫；其他客戶私訊不處理也不儲存。
+// 由 webhook.js 呼叫；其他客戶私訊轉給「簽約客戶管理」，沒有使用該功能的建案不儲存。
 
 const { getDb } = require('../lineAi/db');
 const store = require('./store');
 const { extractBuyer, compareBuyer, maskName } = require('./card');
 const { notifyStaff } = require('./notify');
+const care = require('../customerCare/hooks');
+const { wantsMessage } = require('../customerCare/threads');
 
 const CODE_RE = new RegExp(`綁定碼[\\s:：]*([${store.CODE_ALPHABET}]{${store.CODE_LENGTH}})(?![A-Z0-9])`, 'i');
 
@@ -16,7 +18,7 @@ function codeFromEvent(event) {
 
 function wantsEvent(event) {
   if (event?.source?.type !== 'user') return false;
-  return event.type === 'follow' || event.type === 'unfollow' || codeFromEvent(event) !== null;
+  return event.type === 'follow' || event.type === 'unfollow' || codeFromEvent(event) !== null || wantsMessage(event);
 }
 
 const REPLY = {
@@ -62,15 +64,14 @@ async function unitContext(db, { projectId, unitId, submissionId = null }) {
 async function handleCode(db, channel, event, client, code) {
   const lineUserId = event.source.userId;
   let outcome;
+  let profile;
   try {
     const p = await client.userProfile(lineUserId).catch((e) => {
       console.warn(`[customerLine] 讀取客戶 LINE 資料失敗: ${e.message}`);
       return {};
     });
-    outcome = await store.bindWithCode(db, {
-      code, channel,
-      profile: { lineUserId, name: p.displayName || '', pictureUrl: p.pictureUrl || null },
-    });
+    profile = { lineUserId, name: p.displayName || '', pictureUrl: p.pictureUrl || null };
+    outcome = await store.bindWithCode(db, { code, channel, profile });
     outcome.lineName = p.displayName || '';
   } catch (e) {
     console.error(`[customerLine] 綁定失敗: ${e.message}`);
@@ -88,7 +89,10 @@ async function handleCode(db, channel, event, client, code) {
     return { projectName: '', buyerName: '', formId: null, mismatch: [] };
   });
   await respond(client, event, lineUserId, REPLY[result]({ unitId, masked: maskName(ctx.buyerName) }));
-  if (result === 'bound') await notifyStaff(db, { type: 'bind', projectId, unitId, lineName: outcome.lineName, ...ctx });
+  if (result === 'bound') {
+    await care.onBound(db, channel, { unitId, profile });
+    await notifyStaff(db, { type: 'bind', projectId, unitId, lineName: outcome.lineName, ...ctx });
+  }
 }
 
 async function handleBlockChange(db, channel, event) {
@@ -96,6 +100,7 @@ async function handleBlockChange(db, channel, event) {
   if (!lineUserId) return;
   const blocked = event.type === 'unfollow';
   const units = await store.setBlocked(db, { botUserId: channel.botUserId, lineUserId, blocked });
+  await care.onBlockChange(db, channel, lineUserId, blocked);
   if (!blocked) return;
   for (const { projectId, unitId } of units.filter(u => u.projectId === channel.projectId)) {
     const [ctx, binding] = await Promise.all([unitContext(db, { projectId, unitId }), store.bindingRef(db, projectId, unitId).get()]);
@@ -109,6 +114,7 @@ async function handleEvent(channel, event, client) {
   const db = getDb();
   const code = codeFromEvent(event);
   if (code) await handleCode(db, channel, event, client, code);
+  else if (wantsMessage(event)) await care.onMessage(db, channel, event, client);
   else await handleBlockChange(db, channel, event);
 }
 

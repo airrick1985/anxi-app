@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { isLeadLiffLaunch, readLeadReportId, legacyLeadReportRedirect, pendingLeadReportCallback } from '../../src/utils/leadReportLink.js';
-import { findLiffLaunch, liffLaunchUrl, paymentDueLoginRedirectUri, LIFF_IDS } from '../../src/utils/liffApps.js';
+import { careLoginRedirectUri, findLiffLaunch, liffLaunchUrl, myHomeLoginRedirectUri, paymentDueLoginRedirectUri, LIFF_IDS } from '../../src/utils/liffApps.js';
 
 // LINE 內開啟賞屋預約：實際 Endpoint + LIFF 放在 hash 的登入憑證（假值）
 const inClientLaunch = 'https://anxismart.com/?liff_path=viewing-reservation-entry#access_token=fake&context_token=fake&feature_token=fake&id_token=fake&client_id=2008257338';
@@ -112,6 +112,31 @@ test('登入回跳網址以 Endpoint 開頭、留在根目錄，回來後對到�
   const wrapped = new URL('https://anxismart.com/?liff_path=customer-management-entry');
   wrapped.searchParams.set('liff.state', new URL(uri).search.replace('liff_path=customer-management-entry&', ''));
   assert.deepEqual(findLiffLaunch(`${wrapped}&code=c&state=s`), { liffId: LIFF_IDS.customerManagement, route });
+});
+
+test('簽約客戶管理的 LINE 通知：開到指定對話、戶別，登入回跳與重新整理都對到同一處', () => {
+  const route = '/customer-care-entry/p1?tab=inbox&thread=t1';
+  const query = 'careProjectId=p1&careTab=inbox&careThread=t1';
+  const secondary = `https://anxismart.com/?liff_path=customer-management-entry&${query}`;
+  for (const href of [
+    `https://anxismart.com/?liff_path=customer-management-entry&liff.state=${encodeURIComponent(`?${query}`)}#access_token=fake`, secondary,
+    `${careLoginRedirectUri('https://anxismart.com', 'p1', { tab: 'inbox', thread: 't1' })}&code=c&state=s`,
+  ]) assert.deepEqual(findLiffLaunch(href), { liffId: LIFF_IDS.customerManagement, route }, href);
+  const url = new URL(liffLaunchUrl(secondary, route));
+  assert.equal(url.hash, `#${route}`);
+  assert.equal(url.searchParams.get('liff_path'), route.slice(1));
+  assert.deepEqual(findLiffLaunch(url.toString().replace(/#.*$/, '')), { liffId: LIFF_IDS.customerManagement, route });
+  assert.deepEqual(findLiffLaunch('https://anxismart.com/?liff_path=customer-management-entry&careProjectId=p1&careUnit=A%2F1'), { liffId: LIFF_IDS.customerManagement, route: '/customer-care-entry/p1?unit=A%2F1' });
+});
+
+test('客戶自助查詢：沒有 liff_path 的 Endpoint，回跳後只剩參數也能開啟；一般首頁不受影響', () => {
+  const launch = { liffId: LIFF_IDS.form, route: '/my-home/p1?tab=payments' };
+  for (const href of [
+    `https://anxismart.com/?liff.state=${encodeURIComponent('?myHome=p1&tab=payments')}#access_token=fake`, 'https://anxismart.com/?myHome=p1&tab=payments',
+    `${myHomeLoginRedirectUri('https://anxismart.com', 'p1', 'payments')}&code=c&state=s`,
+  ]) assert.deepEqual(findLiffLaunch(href), launch, href);
+  assert.equal(new URL(liffLaunchUrl('https://anxismart.com/?myHome=p1&tab=payments', launch.route)).hash, '#/my-home/p1?tab=payments');
+  assert.equal(findLiffLaunch('https://anxismart.com/'), null);
 });
 
 test('bootstrap 等 LINE 取走 hash 憑證後才改網址並建立主程式', async () => {

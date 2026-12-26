@@ -7,6 +7,7 @@ export const PAYMENT_DUE_STATE_LABELS = Object.freeze({
   soon: '7 天內',
   upcoming: '未到期',
   undated: '未定日期',
+  bank: '銀行貸款',
   none: '',
 });
 
@@ -35,8 +36,9 @@ export function paymentRecordColumnFields(records, totalTransactionWan, today = 
     payment_records_count: summary.paidCount,
     planned_records_count: summary.plannedCount,
     paid_total: toWan(summary.paidYuan),
+    paid_principal_total: toWan(summary.paidPrincipalYuan),
     payment_ratio: totalTransactionWan > 0
-      ? Math.round((summary.paidYuan / (totalTransactionWan * 10000)) * 1000) / 10
+      ? Math.round((summary.paidPrincipalYuan / (totalTransactionWan * 10000)) * 1000) / 10
       : null,
     next_expected_date: summary.next ? summary.next.record.expectedDate : '',
     next_expected_state: summary.dueState,

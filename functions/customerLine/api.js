@@ -1,7 +1,7 @@
 // 客戶 LINE 綁定：callable API
 // 公開（客戶端，只憑連結或綁定碼）：formInvite、inviteInfo
-// 員工（userKey＋sessionId，需本案「銷控系統」權限或管理員）：unitStatus、overview、createInvites、unbind
-//   account、accountSave、accountConnect、accountRemove：本案的官方帳號設定，見 account.js
+// 員工（需本案「銷控系統」或「簽約客戶管理」權限，或管理員）：unitStatus、overview、createInvites、unbind
+//   account、accountSave、accountConnect、accountRemove：本案的官方帳號設定（只限「銷控系統」），見 account.js
 
 const { HttpsError } = require('firebase-functions/v2/https');
 const { getDb, toIso } = require('../lineAi/db');
@@ -9,6 +9,8 @@ const { authenticate, loadPermissions } = require('../lineAi/auth');
 const store = require('./store');
 const { channelOfProject, APP_URL } = require('./channels');
 const account = require('./account');
+const { CARE_SYSTEM } = require('../customerCare/access');
+const care = require('../customerCare/hooks');
 const { isCustomerDataCardForm, extractBuyer, compareBuyer, maskName, text } = require('./card');
 
 const SALES_SYSTEM = '銷控系統';
@@ -68,16 +70,20 @@ async function inviteInfo(db, { code }) {
 
 // ───────── 員工 ─────────
 
-async function requireSales(data) {
+async function requireSystems(data, systems) {
   const projectId = text(data.projectId);
   if (!projectId || projectId.includes('/')) throw new HttpsError('invalid-argument', '缺少建案');
-  const user = await authenticate({ userKey: data.userKey, sessionId: data.sessionId });
+  const user = await authenticate({ userKey: data.userKey, sessionId: data.sessionId, liffAccessToken: data.liffAccessToken });
   if (!user.isAdmin) {
-    const systems = (await loadPermissions(user))?.[projectId]?.systems || [];
-    if (!systems.includes(SALES_SYSTEM)) throw new HttpsError('permission-denied', '您沒有此建案的「銷控系統」權限');
+    const own = (await loadPermissions(user))?.[projectId]?.systems || [];
+    if (!systems.some(s => own.includes(s))) throw new HttpsError('permission-denied', `您沒有此建案的「${systems[0]}」權限`);
   }
   return { user, projectId };
 }
+
+const requireSales = data => requireSystems(data, [SALES_SYSTEM]);
+/** 綁定狀態與 QR Code：銷售與簽約後的客服都會用到 */
+const requireBinding = data => requireSystems(data, [SALES_SYSTEM, CARE_SYSTEM]);
 
 function requireUnit(data) {
   const unitId = text(data.unitId);
@@ -202,22 +208,24 @@ async function handleApi(request) {
     case 'formInvite': return formInvite(db, data);
     case 'inviteInfo': return inviteInfo(db, data);
     case 'unitStatus': {
-      const { projectId } = await requireSales(data);
+      const { projectId } = await requireBinding(data);
       return unitStatus(db, projectId, requireUnit(data));
     }
     case 'overview': {
-      const { projectId } = await requireSales(data);
+      const { projectId } = await requireBinding(data);
       return overview(db, projectId);
     }
     case 'createInvites': {
-      const { projectId, user } = await requireSales(data);
+      const { projectId, user } = await requireBinding(data);
       return createInvites(db, { projectId, user, unitIds: data.unitIds, renew: data.renew });
     }
     case 'unbind': {
-      const { projectId, user } = await requireSales(data);
+      const { projectId, user } = await requireBinding(data);
       const unitId = requireUnit(data);
+      const before = (await store.bindingRef(db, projectId, unitId).get()).data();
       const done = await store.unbind(db, { projectId, unitId, operator: user });
       if (!done) throw new HttpsError('failed-precondition', '此戶目前沒有綁定');
+      await care.onUnbound(db, projectId, before);
       return unitStatus(db, projectId, unitId);
     }
     case 'account': {

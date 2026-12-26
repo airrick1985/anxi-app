@@ -128,6 +128,16 @@ export const homeFeatures = [
     nav: { name: 'AiAssistantAdmin' }
   },
 
+  // ✅ 簽約客戶管理（簽約後客服）；與銷售階段的客資系統分開，需「簽約客戶管理」權限
+  {
+    id: 'customerCare',
+    text: '簽約客戶管理',
+    icon: customerIcon,
+    permissionType: 'getter',
+    permissionArgs: ['canUseCustomerCare'],
+    nav: { name: 'CustomerCare' }
+  },
+
   // ✅ LINE AI 助理：需「LINE AI 助理」權限（超級管理員免勾）；可看的對話由後端依群組成員／負責業務決定
   {
     id: 'lineAi',
@@ -173,7 +183,7 @@ export const homeFeatures = [
 const HIDE_FOR_TRIAL = new Set([
   'backupManagement', 'subscriptionManagement', 'UserManagement', 'subscriptionStatus',
   'sendMessage', 'smsMonitor', 'adminToolsCenter', 'bookingTest', 'trialLeads', 'prospecting',
-  'lineAi', 'lineAiAdmin',
+  'lineAi', 'lineAiAdmin', 'customerCare',
 ]);
 
 // Home 與全站選單共用權限規則，功能入口本身仍由路由守衛驗證。

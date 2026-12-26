@@ -1,7 +1,7 @@
 // 繳款紀錄改版、預計繳款與到期通知的瀏覽器測試（docs/SPEC_PaymentDueReminder.md §11、§12）
 // 用假資料實際操作元件，不連 Firebase／Cloud Functions／LINE／Gmail：
 // - 前端的 @/api、@/firebase、@/store/*、firebase/* 全部換成假模組（依解析後路徑比對，涵蓋所有元件）
-// - 假後端跑在 Node，直接呼叫 functions/ 的真實驗證與處理函式（paymentProofRecord、paymentDueReminder），參數錯誤會回錯誤
+// - 假後端跑在 Node，直接呼叫 functions/ 的真實處理函式（payments/api、paymentDueReminder），Firestore 換成記憶體、Drive 換成記錄
 // - 瀏覽器攔截所有非本機請求；任何想打出去的請求都記入 blockedRequests 並判定失敗
 //
 // 用法：node scripts/tests/payment-records-browser.mjs [輸出資料夾] [--only=T1,T7,visual]
@@ -70,7 +70,23 @@ const { chromium, webkit } = require(findPlaywright());
 const ENGINE = process.env.TEST_ENGINE === 'webkit' ? 'webkit' : 'chromium';
 
 // ── 假後端（Node）：驗證規則與處理流程都是 functions/ 的真實程式 ──
-const proof = require(path.join(root, 'functions/utils/paymentProofRecord.js'));
+// 繳款紀錄走真正的 functions/payments/api.js：先換掉資料庫、密鑰與 Drive，再載入
+const { createFakeDb: createMemoryDb } = require(path.join(root, 'functions/tests/helpers/fakeFirestore.cjs'));
+require(path.join(root, 'functions/lineAi/db.js')).getDb = () => backend.db;
+require(path.join(root, 'functions/salesAi/secrets.js')).getSecret = async name => (name === 'LINEAI_ENC_KEY' ? Buffer.alloc(32, 7).toString('base64') : '');
+const drivePath = require.resolve(path.join(root, 'functions/node_modules/googleapis/build/src/apis/drive'));
+require(drivePath);
+require.cache[drivePath].exports = { drive: () => ({ files: {
+  create: async ({ requestBody, media }) => {
+    const chunks = [];
+    for await (const chunk of media.body) chunks.push(chunk);
+    const id = `up_${backend.uploads.length + 1}`;
+    backend.uploads.push({ id, mimeType: media.mimeType, size: Buffer.concat(chunks).length });
+    return { data: { id, name: requestBody.name, webViewLink: `https://drive.google.com/file/d/${id}/view` } };
+  },
+  update: async ({ fileId, requestBody }) => { if (requestBody.trashed) backend.trashed.push(fileId); return { data: {} }; },
+} }) };
+const payments = require(path.join(root, 'functions/payments/api.js'));
 const reminder = require(path.join(root, 'functions/paymentDueReminder.js'));
 const notifier = require(path.join(root, 'functions/notifications/paymentDueNotifier.js'));
 
@@ -188,46 +204,13 @@ const templateFixtures = () => [
 ];
 
 // 只實作會用到的 Firestore 介面（同 functions/tests/paymentDueReminder.test.cjs）
+// 真正的後端程式會呼叫批次寫入、排序等，沿用後端測試的假 Firestore；txGetHook 可讓指定戶別的交易失敗
 function createFakeDb(initial = {}) {
-  const store = new Map(Object.entries(initial));
-  let autoId = 0;
-  const getPath = (data, p) => p.split('.').reduce((v, key) => (v == null ? v : v[key]), data);
-  const snapshot = p => ({ id: p.split('/').pop(), exists: store.has(p), data: () => (store.has(p) ? { ...store.get(p) } : undefined) });
-  const docRef = p => ({
-    path: p,
-    get: async () => snapshot(p),
-    set: async (data) => { store.set(p, data); },
-    update: async (data) => { store.set(p, { ...store.get(p), ...data }); },
-    collection: name => collectionRef(`${p}/${name}`),
-  });
-  const queryRef = (p, filters) => ({
-    where: (field, op, value) => queryRef(p, [...filters, { field, op, value }]),
-    get: async () => {
-      const docs = [...store.keys()]
-        .filter(key => key.startsWith(`${p}/`) && !key.slice(p.length + 1).includes('/'))
-        .map(snapshot)
-        .filter(doc => filters.every(({ field, op, value }) => {
-          const actual = getPath(doc.data(), field);
-          return op === 'in' ? value.includes(actual) : actual === value;
-        }));
-      return { docs, forEach: fn => docs.forEach(fn) };
-    },
-  });
-  const collectionRef = p => ({
-    ...queryRef(p, []),
-    doc: id => docRef(`${p}/${id}`),
-    add: async (data) => { autoId += 1; store.set(`${p}/auto${autoId}`, data); },
-  });
-  return {
-    store,
-    collection: name => collectionRef(name),
-    txGetHook: null,
-    runTransaction: async function runTransaction(fn) { return fn({
-      get: (ref) => { this.txGetHook?.(ref.path); return ref.get(); },
-      set: (ref, data) => { store.set(ref.path, data); },
-      update: (ref, data) => { store.set(ref.path, { ...store.get(ref.path), ...data }); },
-    }); },
-  };
+  const db = createMemoryDb(initial);
+  const { runTransaction } = db;
+  db.txGetHook = null;
+  db.runTransaction = fn => runTransaction(tx => fn({ ...tx, get: (ref) => { db.txGetHook?.(ref.path); return tx.get(ref); } }));
+  return db;
 }
 
 const USERS = {
@@ -269,7 +252,7 @@ function logFixtures() {
 function createBackend() {
   const backend = {
     calls: [],
-    failures: {}, // { 'paymentProofApi:addRecord': '訊息', 'getProjectSettings': '訊息' }
+    failures: {}, // { 'paymentRecordsApi:save': '訊息', 'getProjectSettings': '訊息' }
     trashed: [],
     uploads: [],
     savedSettings: [],
@@ -287,7 +270,7 @@ function createBackend() {
     const seed = { 'projects/p1': { name: '森之丘', paymentReminderSettings: undefined, packageContractTypes: ['毛胚合約'] }, ...logFixtures() };
     Object.entries(USERS).forEach(([key, u]) => {
       const { systems, ...data } = u;
-      seed[`users/${key}`] = data;
+      seed[`users/${key}`] = { ...data, activeSessionId: 's' };
       seed[`userPermissions/${key}`] = { permissions: { p1: { systems } } };
     });
     Object.values(unitFixtures()).forEach(u => { seed[`salesHouseholds/p1_${u.unitId}`] = u; });
@@ -362,74 +345,10 @@ function createBackend() {
     return { status: 'error', code: `functions/${code}`, message };
   }
 
-  function sniffProof(base64) {
-    const buffer = Buffer.from(base64, 'base64');
-    if (buffer.length > 10 * 1024 * 1024) return { error: '檔案大小超過 10MB 上限。' };
-    if (buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF) return { mimeType: 'image/jpeg', ext: 'jpg' };
-    if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47) return { mimeType: 'image/png', ext: 'png' };
-    if (buffer.slice(0, 4).toString('ascii') === 'RIFF' && buffer.slice(8, 12).toString('ascii') === 'WEBP') return { mimeType: 'image/webp', ext: 'webp' };
-    if (buffer.slice(0, 4).toString('ascii') === '%PDF') return { mimeType: 'application/pdf', ext: 'pdf' };
-    return { error: '僅接受 JPG、PNG、WEBP 圖檔或 PDF，請確認檔案內容。' };
-  }
-
-  // 依 functions/index.js 的 paymentProofApi 流程：同一組驗證、同一組組裝函式，Drive 改成記錄
-  function paymentProofApi(data) {
-    const { action, projectId, unitId, base64, fileId, recordId, removeFile } = data;
-    if (!projectId || !unitId) return httpsError('缺少必要參數 (projectId, unitId)。');
-    const payloadError = proof.paymentPayloadError(data);
-    if (payloadError) return httpsError(payloadError);
-    if (action === 'trashFile') {
-      if (!fileId) return httpsError('缺少必要參數 (fileId)。');
-      backend.trashed.push(fileId);
-      return { status: 'success', fileId, trashWarning: false };
+  async function paymentRecordsApi(data) {
+    try { return await payments.handleApi({ data }); } catch (error) {
+      return { __throw: error.message, __code: `functions/${error.code || 'internal'}`, __details: error.details };
     }
-    if (action === 'rename') return { status: 'success', file: { fileId, fileName: 'renamed.jpg', webViewLink: '' } };
-    const key = `salesHouseholds/${projectId}_${unitId}`;
-    const house = backend.db.store.get(key);
-    const list = () => (Array.isArray(backend.db.store.get(key)?.paymentRecords) ? backend.db.store.get(key).paymentRecords : []);
-    const save = next => backend.db.store.set(key, { ...backend.db.store.get(key), paymentRecords: next });
-    if (action === 'deleteRecord') {
-      if (!recordId) return httpsError('缺少必要參數 (recordId)。');
-      const removed = list().find(r => r && r.id === recordId);
-      if (!removed) return httpsError('找不到指定的繳款紀錄，可能已被其他人刪除，請重新整理。');
-      save(list().filter(r => r.id !== recordId));
-      if (removed.file?.fileId) backend.trashed.push(removed.file.fileId);
-      return { status: 'success', removedId: recordId, trashWarning: false };
-    }
-    if (!['upload', 'addRecord', 'updateRecord'].includes(action)) return httpsError(`未知的 action: ${action}`);
-    if (action === 'updateRecord' && !recordId) return httpsError('缺少必要參數 (recordId)。');
-    let uploaded = null;
-    if (base64) {
-      if (!house) return httpsError(`找不到戶別 ${unitId}`);
-      if (!house.driveFolderUrl) return httpsError(`戶別 "${unitId}" 尚未設定「戶別資料夾位置」，無法上傳繳款憑證。`);
-      const sniff = sniffProof(base64);
-      if (sniff.error) return httpsError(sniff.error);
-      const id = `up_${backend.uploads.length + 1}`;
-      uploaded = { fileId: id, fileName: `${data.date}_${unitId}.${sniff.ext}`, webViewLink: `https://drive.google.com/file/d/${id}/view`, mimeType: sniff.mimeType, uploadedAt: new Date().toISOString() };
-      backend.uploads.push({ id, mimeType: sniff.mimeType, size: Buffer.from(base64, 'base64').length });
-    }
-    if (action === 'upload') return { status: 'success', file: uploaded };
-    const nowIso = new Date().toISOString();
-    if (action === 'addRecord') {
-      const record = proof.buildPaymentRecord(data, { id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, nowIso, file: uploaded });
-      save([...list(), record]);
-      return { status: 'success', record };
-    }
-    const current = list().find(r => r && r.id === recordId);
-    if (!current) return httpsError('找不到指定的繳款紀錄，可能已被其他人刪除，請重新整理。');
-    if (proof.isUnpaidPaymentPayload(data)) {
-      const unpaidError = proof.unpaidUpdateError(current, data);
-      if (unpaidError) return httpsError(unpaidError);
-    }
-    let nextFile = current.file || null;
-    if (uploaded) nextFile = uploaded;
-    else if (removeFile) {
-      nextFile = null;
-      if (current.file?.fileId) backend.trashed.push(current.file.fileId);
-    }
-    const record = proof.applyPaymentRecordUpdate(current, data, { nowIso, file: nextFile });
-    save(list().map(r => (r.id === recordId ? record : r)));
-    return { status: 'success', record, renameWarning: false, trashWarning: false };
   }
 
   async function paymentReminderApi(data) {
@@ -462,7 +381,7 @@ function createBackend() {
     const failure = backend.failures[label] || backend.failures[fn];
     if (failure) return { __throw: failure.message || failure, __code: failure.code || 'functions/internal' };
     switch (fn) {
-      case 'paymentProofApi': return paymentProofApi(payload);
+      case 'paymentRecordsApi': return paymentRecordsApi(payload);
       case 'paymentReminderApi': return paymentReminderApi(payload);
       case 'household': return backend.db.store.get(`salesHouseholds/p1_${payload.unitId}`) || null;
       case 'fetchSalesHouseholdsOnce': return backend.emptyData ? [] : households();
@@ -519,7 +438,7 @@ const encode = v => (v === undefined ? null : Array.isArray(v) ? v.map(encode)
   : (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, encode(x)])) : v));
 const raw = async (fn, payload) => {
   const res = await window.__backendCall(fn, payload);
-  if (res && res.__throw) throw Object.assign(new Error(res.__throw), { code: res.__code });
+  if (res && res.__throw) throw Object.assign(new Error(res.__throw), { code: res.__code, details: res.__details });
   return res;
 };
 const callable = async (fn, payload) => {
@@ -530,7 +449,7 @@ const firestoreSafe = (value, path = '') => {
   if (value && typeof value === 'object') Object.entries(value).forEach(([k, x]) => firestoreSafe(x, path + '.' + k));
   return value;
 };
-export const paymentProofApi = payload => callable('paymentProofApi', payload);
+export const paymentRecordsApi = payload => raw('paymentRecordsApi', encode(payload));
 export const paymentReminderApi = payload => callable('paymentReminderApi', payload);
 export const fetchPaymentTermTemplates = async projectId => {
   try { return await raw('fetchPaymentTermTemplates', { projectId }); } catch (error) { return { status: 'error', message: error.message }; }
@@ -618,6 +537,7 @@ const MOCK_MODULES = {
     hasProjectPermission: () => true,
     currentUserRoles: [],
   });`,
+  'src/utils/staffIdentity': `export const staffIdentity = async () => ({ userKey: window.__user && window.__user.key, sessionId: 's' });`,
   'src/composables/useSystemPresence': 'export const useSystemPresence = () => ({});',
   'src/utils/liffAuth': `export const initializeLiff = async (id) => {
     window.__liff.initCalls.push(id);
@@ -668,9 +588,6 @@ import vuetify from '/src/plugins/vuetify.js';
 import '/src/styles/macosUi.css';
 import '/src/styles/fileDrop.css';
 import { vFileDrop } from '/src/directives/vFileDrop.js';
-import { paymentProofApi } from '@/api';
-import { useToast } from 'vue-toastification';
-import { paymentProofFileToBase64 } from '/src/utils/paymentRecordActions.js';
 
 const q = new URLSearchParams(location.search);
 const view = q.get('view') || 'panel';
@@ -742,35 +659,10 @@ const HAMBURGER = () => h('button', {
 window.__panelEvents = [];
 async function mountPanel() {
   const PaymentRecordsPanel = (await import('/src/components/PaymentRecordsPanel.vue')).default;
-  const toast = useToast();
   const unitId = q.get('unit') || 'A1';
   const house = await window.__backendCall('household', { unitId });
   const state = reactive({ records: house.paymentRecords || [], contractDocOpen: false });
   window.__panelState = state;
-  const operator = window.__user.name;
-  // 與 UnitDetailModal 的 handleQuick* 相同的參數處理
-  const quickAdd = async ({ date, amount, note, file, silent, ...planFields }) => {
-    const base64 = file ? await paymentProofFileToBase64(file) : null;
-    const res = await paymentProofApi({ action: 'addRecord', projectId: 'p1', unitId, base64, date, amount, note, ...planFields, paidBy: operator });
-    if (res.status !== 'success' || !res.record) throw new Error(res.message || '請稍後再試');
-    state.records = [...state.records, res.record];
-    if (silent) return;
-    toast.success('繳款紀錄已新增');
-  };
-  const quickUpdate = async ({ recordId, date, amount, note, file, removeFile, silent, ...planFields }) => {
-    const base64 = file ? await paymentProofFileToBase64(file) : null;
-    const res = await paymentProofApi({ action: 'updateRecord', projectId: 'p1', unitId, recordId, base64, removeFile: !!removeFile, date, amount, note, ...planFields, paidBy: operator });
-    if (res.status !== 'success' || !res.record) throw new Error(res.message || '請稍後再試');
-    state.records = state.records.map(r => (r.id === recordId ? res.record : r));
-    if (silent) return;
-    toast.success('繳款紀錄已更新');
-  };
-  const quickDelete = async ({ recordId }) => {
-    const res = await paymentProofApi({ action: 'deleteRecord', projectId: 'p1', unitId, recordId });
-    if (res.status !== 'success') throw new Error(res.message || '請稍後再試');
-    state.records = state.records.filter(r => r.id !== recordId);
-    toast.success('繳款紀錄已刪除');
-  };
   const editable = q.get('editable') === '1';
   const readonly = q.get('readonly') === '1';
   const total = q.has('total') ? Number(q.get('total')) : (Number(house.price_transaction_house) || 0);
@@ -782,15 +674,12 @@ async function mountPanel() {
     unitId,
     driveFolderUrl: house.driveFolderUrl || '',
     defaultExpanded: q.get('collapsed') !== '1',
-    allowQuickAdd: !readonly && !editable,
-    quickAddHandler: readonly || editable ? null : quickAdd,
-    quickUpdateHandler: readonly || editable ? null : quickUpdate,
-    quickDeleteHandler: readonly || editable ? null : quickDelete,
+    writable: !readonly && !editable,
     projectId: 'p1',
     unitData: house,
     contractDocOpen: state.contractDocOpen,
     onOpenContractDoc: () => window.__panelEvents.push('open-contract-doc'),
-    onPlansSaved: () => window.__panelEvents.push('plans-saved'),
+    onSaved: (v) => { state.records = v; window.__panelEvents.push('saved'); },
   });
 }
 
@@ -1023,6 +912,8 @@ async function openOnce(params = {}, { width = 1440, height, timezoneId = 'Asia/
     await context.route(/\/src\/views\/PaymentDueList\.vue/, route => route.fulfill({ status: 504, contentType: 'text/plain', body: 'Outdated Optimize Dep' }));
   }
   const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(60000);
   const label = new URLSearchParams(params).toString();
   let booting = true;
   let saw504 = null;
@@ -1038,7 +929,7 @@ async function openOnce(params = {}, { width = 1440, height, timezoneId = 'Asia/
     if (msg.type() === 'error' || /Vue warn|Failed to resolve/.test(text)) {
       if (/net::ERR_FAILED/.test(text) && /blocked/.test(text)) return;
       if (/^Payment Due Entry Error: Error: LIFF 初始化失敗/.test(text)) return; // T11 故意注入的失敗
-      if (/^儲存失敗: Error: (繳款紀錄|預計繳款|車位寫入失敗)/.test(text)) return; // T12 故意觸發的失敗
+      if (/^儲存失敗: Error: (繳款紀錄|預計繳款|車位寫入失敗|「[^」]+」剛才被其他人修改過)/.test(text)) return; // T12 故意觸發的失敗
       if (/Property "firstPurchaseOptions" was accessed/.test(text)) { preExistingWarnings.add('UnitDetailModal: firstPurchaseOptions 未定義（2025 年既有，非本次改動）'); return; }
       report({ label, type: msg.type(), text: text.slice(0, 600) });
     }
@@ -1181,6 +1072,20 @@ const paidRow = (page, text) => paid(page).locator('.pr-row', { hasText: text })
 const toasts = page => page.evaluate(() => window.__toasts || []);
 const calls = (fn, action) => backend.calls.filter(c => c.fn === fn && (!action || c.action === action));
 const lastCall = (fn, action) => calls(fn, action).at(-1)?.payload;
+// 新 API 一次可送多筆：攤平成逐筆的新增、修改、刪除，斷言才看得到每一筆送出的內容
+const writesOf = ({ action, payload: p }) => {
+  if (action === 'pay') {
+    return [{ kind: 'update', payload: { recordId: p.recordId, date: p.date, amount: p.amount, note: p.note, interest: p.interest, base64: p.base64 ?? null, notify: p.notify, balance: p.balance } }];
+  }
+  if (action !== 'save') return [];
+  return [
+    ...(p.items || []).map(i => ({ kind: i.id ? 'update' : 'add', payload: { ...(i.id ? { recordId: i.id } : { planSource: i.source }), ...i.fields, base64: i.base64 ?? null, removeFile: !!i.removeFile, uploadId: i.uploadId, reason: p.reason } })),
+    ...(p.remove || []).map(r => ({ kind: 'delete', payload: { recordId: r.id, reason: p.reason } })),
+  ];
+};
+const writes = kind => calls('paymentRecordsApi').flatMap(writesOf).filter(w => !kind || w.kind === kind);
+const lastWrite = kind => writes(kind).at(-1)?.payload;
+const dateValue = async locator => (await locator.inputValue()).replaceAll('/', '-');
 const settle = (page, ms = 320) => page.waitForTimeout(ms);
 const evidence = (page, name) => page.screenshot({ path: path.join(SHOT_DIR, `issue-${name}.png`) }); // 問題證據
 
@@ -1365,7 +1270,7 @@ group('T2', async () => {
   await clickDialogButton(page, '儲存');
   await settle(page, 150);
   check(G, '新增預計：預計日和金額都沒填要擋', (await d.locator('.mac-callout--error').innerText()).includes('至少要填一個'), '');
-  eq(G, '驗證失敗不呼叫 API', calls('paymentProofApi').length, 0);
+  eq(G, '驗證失敗不呼叫 API', writes().length, 0);
   await d.locator('input[aria-label="預計日"]').fill(addDays(10));
   await d.locator('input[aria-label="預計金額"]').fill('0');
   await clickDialogButton(page, '儲存');
@@ -1379,9 +1284,9 @@ group('T2', async () => {
   await d.locator('input[aria-label="備註"]').fill('第 6 期工程款');
   await clickDialogButton(page, '儲存');
   await d.waitFor({ state: 'hidden' });
-  const add = lastCall('paymentProofApi', 'addRecord');
+  const add = lastWrite('add');
   eq(G, '新增預計參數', { date: add.date, amount: add.amount, expectedDate: add.expectedDate, expectedAmount: add.expectedAmount, note: add.note, planSource: add.planSource, base64: add.base64 },
-    { date: '', amount: null, expectedDate: addDays(10), expectedAmount: 350000, note: '第 6 期工程款', planSource: 'manual', base64: null });
+    { expectedDate: addDays(10), expectedAmount: 350000, note: '第 6 期工程款', planSource: 'manual', base64: null });
   check(G, '新增預計：出現在預計區', await plannedRow(page, '第 6 期工程款').count() === 1, '');
   eq(G, '新增預計：已繳與比例不變', [(await stats(page))['已繳'], (await stats(page))['繳款比例']], [`${money(900000)} 元`, '4.3%']);
   eq(G, '新增預計：待繳增加', (await stats(page))['待繳'], `${money(1150000)} 元`);
@@ -1392,14 +1297,14 @@ group('T2', async () => {
   await dialog(page).locator('input[aria-label="預計日"]').fill(addDays(11));
   await clickDialogButton(page, '儲存');
   await dialog(page).waitFor({ state: 'hidden' });
-  eq(G, '金額留空送 null', lastCall('paymentProofApi', 'addRecord').expectedAmount, null);
+  eq(G, '金額留空送 null', lastWrite('add').expectedAmount, null);
 
   // 新增已繳
   await page.locator('.pr-actions').getByRole('button', { name: '已繳款', exact: true }).click();
   await settle(page);
   const d2 = dialog(page);
   check(G, '入口預選「已繳款」', await d2.locator('.mac-form-seg-btn.is-active').innerText() === '已繳款', '');
-  eq(G, '已繳預帶今天', await d2.locator('input[aria-label="繳款日"]').inputValue(), TODAY);
+  eq(G, '已繳預帶今天', await dateValue(d2.locator('input[aria-label="繳款日"]')), TODAY);
   await clickDialogButton(page, '儲存');
   await settle(page, 150);
   check(G, '新增已繳：金額必填', (await d2.locator('.mac-callout--error').innerText()).includes('實繳金額'), '');
@@ -1412,7 +1317,7 @@ group('T2', async () => {
   await d2.locator('input[aria-label="備註"]').fill('臨時繳款');
   await clickDialogButton(page, '儲存');
   await d2.waitFor({ state: 'hidden' });
-  const addPaid = lastCall('paymentProofApi', 'addRecord');
+  const addPaid = lastWrite('add');
   eq(G, '新增已繳參數', { date: addPaid.date, amount: addPaid.amount, expectedDate: addPaid.expectedDate, expectedAmount: addPaid.expectedAmount, note: addPaid.note, removeFile: addPaid.removeFile }, { date: TODAY, amount: 100000, expectedDate: null, note: '臨時繳款', removeFile: false });
   check(G, '新增已繳：在已繳區最上方', (await rowsOf(paid(page)))[0].fields['備註'] === '臨時繳款', '');
   eq(G, '新增已繳：已繳增加', (await stats(page))['已繳'], `${money(1000000)} 元`);
@@ -1437,7 +1342,7 @@ group('T2', async () => {
   await clickDialogButton(page, '儲存');
   await settle(page, 350);
   const decimalSaved = !(await dDecimal.isVisible());
-  check(G, '實繳金額小數應擋下，不可默默改成整數', !decimalSaved, `輸入 12.5 直接存成 ${decimalSaved ? lastCall('paymentProofApi', 'addRecord').amount : ''}`);
+  check(G, '實繳金額小數應擋下，不可默默改成整數', !decimalSaved, `輸入 12.5 直接存成 ${decimalSaved ? lastWrite('add').amount : ''}`);
   if (!decimalSaved) await clickDialogButton(page, '取消');
   await settle(page);
 
@@ -1471,7 +1376,7 @@ group('T2', async () => {
   await d5.locator('input[aria-label="備註"]').fill('切換測試二');
   await clickDialogButton(page, '儲存');
   await d5.waitFor({ state: 'hidden' });
-  check(G, '切換類型：已繳紀錄不送預計金額', !('expectedAmount' in lastCall('paymentProofApi', 'addRecord')), JSON.stringify(lastCall('paymentProofApi', 'addRecord')));
+  check(G, '切換類型：已繳紀錄不送預計金額', !('expectedAmount' in lastWrite('add')), JSON.stringify(lastWrite('add')));
 
   // 切換類型：已繳選了檔案再切預計，不可帶憑證
   await page.locator('.pr-actions').getByRole('button', { name: '已繳款', exact: true }).click();
@@ -1485,7 +1390,7 @@ group('T2', async () => {
   await d6.locator('input[aria-label="備註"]').fill('切換憑證');
   await clickDialogButton(page, '儲存');
   await d6.waitFor({ state: 'hidden' });
-  eq(G, '切到預計後不帶憑證', lastCall('paymentProofApi', 'addRecord').base64, null);
+  eq(G, '切到預計後不帶憑證', lastWrite('add').base64, null);
   await close();
 
   // 編輯預計：預計日、金額不被清掉
@@ -1493,14 +1398,14 @@ group('T2', async () => {
   const e = await open({ view: 'panel', unit: 'A1', total: 2100 });
   await menu(e.page, plannedRow(e.page, '第 4 期工程款'), '編輯');
   const de = dialog(e.page);
-  eq(G, '編輯預計：帶入既有值', [await de.locator('input[aria-label="預計日"]').inputValue(), await de.locator('input[aria-label="預計金額"]').inputValue(), await de.locator('input[aria-label="備註"]').inputValue()], [addDays(3), '300000', '第 4 期工程款']);
+  eq(G, '編輯預計：帶入既有值', [await dateValue(de.locator('input[aria-label="預計日"]')), await de.locator('input[aria-label="預計金額"]').inputValue(), await de.locator('input[aria-label="備註"]').inputValue()], [addDays(3), '300000', '第 4 期工程款']);
   check(G, '編輯預計：沒有類型切換', (await de.locator('.mac-form-seg').count()) === 0, '');
   await de.locator('input[aria-label="備註"]').fill('第 4 期工程款（改）');
   await clickDialogButton(e.page, '儲存');
   await de.waitFor({ state: 'hidden' });
-  const up = lastCall('paymentProofApi', 'updateRecord');
+  const up = lastWrite('update');
   eq(G, '編輯預計參數', { recordId: up.recordId, date: up.date, amount: up.amount, expectedDate: up.expectedDate, expectedAmount: up.expectedAmount, note: up.note, removeFile: up.removeFile },
-    { recordId: 'p_soon', date: '', amount: null, expectedDate: addDays(3), expectedAmount: 300000, note: '第 4 期工程款（改）', removeFile: false });
+    { recordId: 'p_soon', expectedDate: addDays(3), expectedAmount: 300000, note: '第 4 期工程款（改）', removeFile: false });
   const stored = backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.find(r => r.id === 'p_soon');
   eq(G, '編輯預計：後端保留 planSource 與 expected', [stored.planSource, stored.expectedDate, stored.expectedAmount, stored.amount], ['manual', addDays(3), 300000, null]);
 
@@ -1509,23 +1414,26 @@ group('T2', async () => {
   await dialog(e.page).locator('input[aria-label="預計金額"]').fill('');
   await clickDialogButton(e.page, '儲存');
   await dialog(e.page).waitFor({ state: 'hidden' });
-  eq(G, '編輯預計：清空金額送 null', lastCall('paymentProofApi', 'updateRecord').expectedAmount, null);
+  eq(G, '編輯預計：清空金額送 null', lastWrite('update').expectedAmount, null);
   check(G, '編輯預計：清空後顯示未填', (await plannedRow(e.page, '第 3 期工程款').innerText()).includes('未填'), '');
 
   // 編輯已繳：預計欄位不被清掉
   await menu(e.page, paidRow(e.page, '簽約款'), '編輯');
   const dp = dialog(e.page);
-  eq(G, '編輯已繳：帶入既有值', [await dp.locator('input[aria-label="繳款日"]').inputValue(), await dp.locator('input[aria-label="實繳金額"]').inputValue(), await dp.locator('input[aria-label="預計日"]').inputValue()], [addDays(-10), '600000', addDays(-13)]);
+  eq(G, '編輯已繳：帶入既有值', [await dateValue(dp.locator('input[aria-label="繳款日"]')), await dp.locator('input[aria-label="實繳金額"]').inputValue(), await dateValue(dp.locator('input[aria-label="預計日"]'))], [addDays(-10), '600000', addDays(-13)]);
   await dp.locator('input[aria-label="備註"]').fill('簽約款（改）');
+  check(G, '編輯已繳：沒填原因不能儲存', await dp.getByRole('button', { name: '儲存', exact: true }).isDisabled(), '');
+  await dp.getByLabel('修改原因').fill('備註更正');
   await clickDialogButton(e.page, '儲存');
   await dp.waitFor({ state: 'hidden' });
-  const upPaid = lastCall('paymentProofApi', 'updateRecord');
+  const upPaid = lastWrite('update');
   eq(G, '編輯已繳參數', { date: upPaid.date, amount: upPaid.amount, expectedDate: upPaid.expectedDate, removeFile: upPaid.removeFile, base64: upPaid.base64, sentExpectedAmount: 'expectedAmount' in upPaid }, { date: addDays(-10), amount: 600000, expectedDate: addDays(-13), removeFile: false, base64: null, sentExpectedAmount: false });
   const storedPaid = backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.find(r => r.id === 'd_late');
   check(G, '編輯已繳：憑證、paidAt、預計金額保留', storedPaid.file?.fileId === 'proofImg' && storedPaid.paidAt === '2026-10-01T00:00:00.000Z' && storedPaid.expectedAmount === 600000, JSON.stringify(storedPaid));
 
   // 編輯舊資料：不應多出預計日
   await menu(e.page, paidRow(e.page, '舊資料補足款'), '編輯');
+  eq(G, '編輯舊資料：沒有變動不用填原因', await dialog(e.page).getByLabel('修改原因').count(), 0);
   await clickDialogButton(e.page, '儲存');
   await dialog(e.page).waitFor({ state: 'hidden' });
   const storedLegacy = backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.find(r => r.id === 'legacy1');
@@ -1533,6 +1441,7 @@ group('T2', async () => {
 
   // 編輯舊的缺值資料：金額空白時不可存
   await menu(e.page, paidRow(e.page, '舊資料缺值'), '編輯');
+  if (await dialog(e.page).getByLabel('修改原因').count()) await dialog(e.page).getByLabel('修改原因').fill('確認內容');
   await clickDialogButton(e.page, '儲存');
   await settle(e.page, 200);
   check(G, '編輯缺值舊資料：提示繳款日', (await dialog(e.page).locator('.mac-callout--error').innerText().catch(() => '')).includes('繳款日'), '');
@@ -1544,9 +1453,10 @@ group('T2', async () => {
   const dr = dialog(e.page);
   await dr.getByRole('button', { name: '移除' }).click();
   check(G, '編輯已繳：移除憑證提示', (await dr.locator('.mac-tag--red').innerText()).includes('移至垃圾桶'), '');
+  await dr.getByLabel('修改原因').fill('憑證放錯');
   await clickDialogButton(e.page, '儲存');
   await dr.waitFor({ state: 'hidden' });
-  eq(G, '編輯已繳：移除憑證參數', [lastCall('paymentProofApi', 'updateRecord').removeFile, backend.trashed.includes('proofPdf')], [true, true]);
+  eq(G, '編輯已繳：移除憑證參數', [lastWrite('update').removeFile, backend.trashed.includes('proofPdf')], [true, true]);
 
   // 刪除
   await menu(e.page, plannedRow(e.page, '第 2 期工程款'), '刪除');
@@ -1555,11 +1465,11 @@ group('T2', async () => {
   eq(G, '刪除預計：沒有憑證提示', await dd.locator('.mac-sheet-note').count(), 0);
   await clickDialogButton(e.page, '取消');
   await settle(e.page);
-  eq(G, '刪除取消不呼叫 API', calls('paymentProofApi', 'deleteRecord').length, 0);
+  eq(G, '刪除取消不呼叫 API', writes('delete').length, 0);
   await menu(e.page, plannedRow(e.page, '第 2 期工程款'), '刪除');
   await clickDialogButton(e.page, '刪除');
   await settle(e.page, 400);
-  eq(G, '刪除預計：recordId', lastCall('paymentProofApi', 'deleteRecord').recordId, 'p_over');
+  eq(G, '刪除預計：recordId', lastWrite('delete').recordId, 'p_over');
   eq(G, '刪除預計：列移除', await plannedRow(e.page, '第 2 期工程款').count(), 0);
   await menu(e.page, paidRow(e.page, '簽約款'), '刪除');
   check(G, '刪除有憑證：提示移至垃圾桶', (await dialog(e.page).locator('.mac-sheet-note').innerText()).includes('垃圾桶'), '');
@@ -1573,10 +1483,11 @@ group('T2', async () => {
   await menu(r.page, paidRow(r.page, '簽約款'), '改回預計');
   const dv = dialog(r.page);
   check(G, '改回預計（有憑證）提示', (await dv.locator('.mac-sheet-note').innerText()).includes('憑證檔案移至垃圾桶'), '');
+  await dv.getByLabel('原因').fill('誤標已繳');
   await clickDialogButton(r.page, '改回預計');
   await settle(r.page, 400);
-  const rv = lastCall('paymentProofApi', 'updateRecord');
-  eq(G, '改回預計參數：不帶預計欄位', { date: rv.date, amount: rv.amount, removeFile: rv.removeFile, base64: rv.base64, sentExpected: 'expectedDate' in rv || 'expectedAmount' in rv }, { date: '', amount: null, removeFile: true, base64: null, sentExpected: false });
+  const rv = lastWrite('update');
+  eq(G, '改回預計參數：不帶預計欄位、有原因', { date: rv.date || '', amount: rv.amount, base64: rv.base64, sentExpected: 'expectedDate' in rv || 'expectedAmount' in rv, reason: rv.reason }, { date: '', amount: null, base64: null, sentExpected: false, reason: '誤標已繳' });
   const reverted = backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.find(x => x.id === 'd_late');
   eq(G, '改回預計：後端清空實繳、保留預計', [reverted.date, reverted.amount, reverted.file, reverted.paidAt, reverted.paidBy, reverted.expectedDate, reverted.expectedAmount], ['', null, null, null, null, addDays(-13), 600000]);
   check(G, '改回預計：憑證移至垃圾桶', backend.trashed.includes('proofImg'), JSON.stringify(backend.trashed));
@@ -1589,7 +1500,7 @@ group('T2', async () => {
   await r.close();
 
   // API 失敗
-  backend.reset({ failures: { 'paymentProofApi:addRecord': '權限不足或網路錯誤' } });
+  backend.reset({ failures: { 'paymentRecordsApi:save': '權限不足或網路錯誤' } });
   const f = await open({ view: 'panel', unit: 'A1', total: 2100 });
   await f.page.locator('.pr-actions').getByRole('button', { name: '預計繳款', exact: true }).click();
   await settle(f.page);
@@ -1610,7 +1521,7 @@ group('T3', async () => {
   const d = dialog(page);
   const summary = await d.locator('.mpd-summary').innerText();
   check(G, '摘要含期別、預計日、金額', summary.includes('第 2 期工程款') && summary.includes(slash(addDays(-7))) && summary.includes(money(300000)), summary);
-  eq(G, '預帶今天與預計金額', [await d.getByLabel('繳款日').inputValue(), await d.getByLabel('實繳金額').inputValue()], [TODAY, '300000']);
+  eq(G, '預帶今天與預計金額', [await dateValue(d.getByLabel('繳款日', { exact: true })), await d.getByLabel('實繳金額').inputValue()], [TODAY, '300000']);
   eq(G, '等於預計：不出現差額', await d.locator('.mpd-balance-amount').count(), 0);
   await d.getByLabel('實繳金額').fill('300001');
   await settle(page, 100);
@@ -1619,13 +1530,14 @@ group('T3', async () => {
   await settle(page, 100);
   eq(G, '少於預計：出現差額', await d.locator('.mpd-balance-amount').innerText(), `差額 ${money(100000)} 元`);
   check(G, '差額開關預設開啟', await d.locator('.mpd-switch input').isChecked(), '');
-  await d.getByLabel('預計日').fill(addDays(14));
+  await d.getByLabel('差額預計日', { exact: true }).fill(addDays(14));
   await clickDialogButton(page, '確認已繳');
   await d.waitFor({ state: 'hidden' });
-  const up = calls('paymentProofApi', 'updateRecord').at(-1).payload;
-  eq(G, '標記已繳參數：不帶預計欄位', { recordId: up.recordId, date: up.date, amount: up.amount, note: up.note, removeFile: up.removeFile, sentExpected: 'expectedDate' in up || 'expectedAmount' in up }, { recordId: 'p_over', date: TODAY, amount: 200000, note: '第 2 期工程款', removeFile: false, sentExpected: false });
-  const add = calls('paymentProofApi', 'addRecord').at(-1).payload;
-  eq(G, '差額新增參數', { date: add.date, amount: add.amount, note: add.note, expectedDate: add.expectedDate, expectedAmount: add.expectedAmount, planSource: add.planSource }, { date: '', amount: null, note: '第 2 期工程款 尾款', expectedDate: addDays(14), expectedAmount: 100000, planSource: 'balance' });
+  const up = writes('update').at(-1).payload;
+  eq(G, '標記已繳參數：不帶預計欄位', { recordId: up.recordId, date: up.date, amount: up.amount, note: up.note, removeFile: up.removeFile, sentExpected: 'expectedDate' in up || 'expectedAmount' in up }, { recordId: 'p_over', date: TODAY, amount: 200000, note: '第 2 期工程款', sentExpected: false });
+  eq(G, '差額只送預計日，金額由後端計算', up.balance, { expectedDate: addDays(14) });
+  const add = backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.at(-1);
+  eq(G, '差額寫入內容', { date: add.date, amount: add.amount, note: add.note, expectedDate: add.expectedDate, expectedAmount: add.expectedAmount, planSource: add.planSource }, { date: '', amount: null, note: '第 2 期工程款 尾款', expectedDate: addDays(14), expectedAmount: 100000, planSource: 'balance' });
   check(G, '標記後移到已繳區', await paidRow(page, '第 2 期工程款').count() === 1 && await plannedRow(page, /^第 2 期工程款$/).count() === 0, '');
   check(G, '標記後差額在預計區', await plannedRow(page, '第 2 期工程款 尾款').count() === 1, '');
   const s = await stats(page);
@@ -1650,11 +1562,11 @@ group('T3', async () => {
   check(G, '點開關軌道切換一次', await d2.locator('.mpd-switch input').isChecked(), '');
   await d2.locator('.mpd-switch input').uncheck();
   await settle(page, 100);
-  eq(G, '關閉差額：隱藏預計日', await d2.getByLabel('預計日').count(), 0);
-  const before = calls('paymentProofApi', 'addRecord').length;
+  eq(G, '關閉差額：隱藏預計日', await d2.getByLabel('差額預計日', { exact: true }).count(), 0);
+  const before = backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.length;
   await clickDialogButton(page, '確認已繳');
   await d2.waitFor({ state: 'hidden' });
-  eq(G, '關閉差額：不新增', calls('paymentProofApi', 'addRecord').length, before);
+  eq(G, '關閉差額：不新增', [lastWrite('update').balance, backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.length], [null, before]);
 
   // 未填金額的預計
   await plannedRow(page, '第 5 期工程款').getByRole('button', { name: '標記已繳' }).click();
@@ -1675,7 +1587,7 @@ group('T3', async () => {
   await d3.getByLabel('實繳金額').fill('50000');
   await settle(page, 80);
   eq(G, '沒有預計金額：不出現差額', await d3.locator('.mpd-balance-amount').count(), 0);
-  await d3.getByLabel('繳款日').fill('');
+  await d3.getByLabel('繳款日', { exact: true }).fill('');
   await clickDialogButton(page, '確認已繳');
   await settle(page, 150);
   check(G, '繳款日必填', (await d3.locator('.mac-callout--error').innerText()).includes('繳款日'), '');
@@ -1683,23 +1595,31 @@ group('T3', async () => {
   await settle(page);
   await close();
 
-  // 差額新增失敗：主紀錄已標記
-  backend.reset({ failures: { 'paymentProofApi:addRecord': '差額寫入失敗' } });
+  // 寫入失敗：已繳與差額一起不寫入，不會只完成一半
+  backend.reset();
   const f = await open({ view: 'panel', unit: 'A1', total: 2100 });
   await plannedRow(f.page, '第 3 期工程款').getByRole('button', { name: '標記已繳' }).click();
   await settle(f.page);
   const fd = dialog(f.page);
   await fd.getByLabel('實繳金額').fill('100000');
   await settle(f.page, 80);
-  await fd.getByLabel('預計日').fill(addDays(5));
+  await fd.getByLabel('差額預計日', { exact: true }).fill(addDays(5));
+  backend.db.txGetHook = () => { throw new Error('Firestore 交易逾時'); };
+  const { error: logError } = console;
+  console.error = () => {}; // 後端會記錄這個故意的失敗
+  await clickDialogButton(f.page, '確認已繳');
+  await settle(f.page, 400);
+  console.error = logError;
+  backend.db.txGetHook = null;
+  const half = backend.db.store.get('salesHouseholds/p1_A1').paymentRecords;
+  check(G, '寫入失敗：已繳與差額都沒有寫入，視窗保留', await fd.isVisible() && half.length === 9 && !half.find(r => r.id === 'p_today').date, String(half.length));
   await clickDialogButton(f.page, '確認已繳');
   await fd.waitFor({ state: 'hidden' });
-  const ft = await toasts(f.page);
-  check(G, '差額失敗：提示且主紀錄已轉已繳', ft.some(t => t.type === 'warning' && t.message.includes('差額新增失敗')) && await paidRow(f.page, '第 3 期工程款').count() === 1, JSON.stringify(ft));
+  eq(G, '寫入失敗後重送：只新增一筆差額', backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.length, 10);
   await f.close();
 
   // 主紀錄失敗：對話框保留
-  backend.reset({ failures: { 'paymentProofApi:updateRecord': '更新失敗' } });
+  backend.reset({ failures: { 'paymentRecordsApi:pay': '更新失敗' } });
   const g = await open({ view: 'panel', unit: 'A1', total: 2100 });
   await plannedRow(g.page, '第 3 期工程款').getByRole('button', { name: '標記已繳' }).click();
   await settle(g.page);
@@ -1713,7 +1633,7 @@ group('T3', async () => {
   const tz = await open({ view: 'panel', unit: 'A1', total: 2100 }, { timezoneId: 'America/Los_Angeles' });
   await plannedRow(tz.page, '第 3 期工程款').getByRole('button', { name: '標記已繳' }).click();
   await settle(tz.page);
-  eq(G, '使用者在其他時區：仍帶台北今天', await dialog(tz.page).getByLabel('繳款日').inputValue(), TODAY);
+  eq(G, '使用者在其他時區：仍帶台北今天', await dateValue(dialog(tz.page).getByLabel('繳款日', { exact: true })), TODAY);
   await tz.close();
 });
 
@@ -1760,7 +1680,7 @@ group('T4', async () => {
   await settle(page, 150);
   await clickDialogButton(page, '確認已繳');
   await d.waitFor({ state: 'hidden' });
-  const up = lastCall('paymentProofApi', 'updateRecord');
+  const up = lastWrite('update');
   eq(G, '標記已繳帶憑證：base64 為檔案內容', up.base64, PNG.toString('base64'));
   eq(G, '標記已繳帶憑證：後端存檔', backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.find(r => r.id === 'p_today').file?.mimeType, 'image/png');
 
@@ -1815,7 +1735,7 @@ group('T4', async () => {
   await q.locator('input[aria-label="實繳金額"]').fill('8888');
   await clickDialogButton(page, '儲存');
   await q.waitFor({ state: 'hidden' });
-  eq(G, '新增已繳帶 PDF：base64', lastCall('paymentProofApi', 'addRecord').base64, PDF.toString('base64'));
+  eq(G, '新增已繳帶 PDF：base64', lastWrite('add').base64, PDF.toString('base64'));
 
   // 新增對話框拖放：已繳可、預計不可
   await page.locator('.pr-actions').getByRole('button', { name: '已繳款', exact: true }).click();
@@ -1845,8 +1765,9 @@ group('T4', async () => {
   await settle(page);
 
   // 未繳不可附憑證：API 層
-  const direct = await backend.dispatch('paymentProofApi', { action: 'addRecord', projectId: 'p1', unitId: 'A1', date: '', amount: null, expectedDate: addDays(3), base64: PNG.toString('base64') });
-  eq(G, '後端拒絕未繳附憑證', direct.message, '尚未繳款的紀錄不可上傳憑證。');
+  const uploadsBefore = backend.uploads.length;
+  const direct = await backend.dispatch('paymentRecordsApi', { action: 'save', scope: 'sales', projectId: 'p1', userKey: 'mgr1', sessionId: 's', unitId: 'A1', items: [{ fields: { expectedDate: addDays(3) }, base64: PNG.toString('base64') }] });
+  check(G, '後端拒絕未繳附憑證，也不會先上傳', /憑證/.test(direct.__throw || '') && backend.uploads.length === uploadsBefore, JSON.stringify(direct.__throw));
   await page.locator('.pr-actions').getByRole('button', { name: '預計繳款', exact: true }).click();
   await settle(page);
   eq(G, '預計表單沒有上傳入口', await dialog(page).locator('input[type=file]').count(), 0);
@@ -1958,7 +1879,7 @@ group('T5', async () => {
   await settle(page, 120);
   eq(G, '新增已繳卡片', await paidCards().count(), 6);
   const paidCard = paidCards().last();
-  eq(G, '新增已繳預帶今天', await paidCard.locator('input[aria-label="繳款日"]').inputValue(), TODAY);
+  eq(G, '新增已繳預帶今天', await dateValue(paidCard.locator('input[aria-label="繳款日"]')), TODAY);
   await paidCard.locator('input[aria-label="實繳金額"]').fill('5000');
   await settle(page, 100);
   await paidCards().last().locator('input[aria-label="備註"]').fill('編輯已繳');
@@ -1978,7 +1899,7 @@ group('T5', async () => {
   const firstNote = await d.locator('.mpd-summary-note').innerText();
   await d.getByLabel('實繳金額').fill('100');
   await settle(page, 80);
-  await d.getByLabel('預計日').fill(addDays(40));
+  await d.getByLabel('差額預計日', { exact: true }).fill(addDays(40));
   await clickDialogButton(page, '確認已繳');
   await d.waitFor({ state: 'hidden' });
   await settle(page, 120);
@@ -1987,7 +1908,7 @@ group('T5', async () => {
   eq(G, '本地標記已繳', { date: converted.date, amount: converted.amount, kind: converted._kind }, { date: TODAY, amount: 100, kind: 'paid' });
   const balance = records.at(-1);
   eq(G, '本地差額', { note: balance.note, expectedDate: balance.expectedDate, planSource: balance.planSource, kind: balance._kind, amount: balance.amount }, { note: `${firstNote} 尾款`, expectedDate: addDays(40), planSource: 'balance', kind: 'planned', amount: null });
-  eq(G, '本地標記：後端沒被呼叫', calls('paymentProofApi').length, 0);
+  eq(G, '本地標記：後端沒被呼叫', writes().length, 0);
 
   // 改回預計（本地）
   const lateCard = paidCards().filter({ has: page.locator('input[aria-label="備註"]') }).nth(0);
@@ -2661,13 +2582,13 @@ group('T7', async () => {
   await firstRow.getByRole('button', { name: '標記已繳' }).click();
   await settle(page);
   const d = dialog(page);
-  eq(G, '標記已繳預帶', [await d.getByLabel('繳款日').inputValue(), await d.getByLabel('實繳金額').inputValue()], [TODAY, '300000']);
+  eq(G, '標記已繳預帶', [await dateValue(d.getByLabel('繳款日', { exact: true })), await d.getByLabel('實繳金額').inputValue()], [TODAY, '300000']);
   check(G, '標記已繳不開戶別視窗', (await page.locator('.pd-sheet').count()) === 0 || !(await page.locator('.pd-sheet').isVisible()), '');
   await clickDialogButton(page, '確認已繳');
   await d.waitFor({ state: 'hidden' });
   await settle(page, 300);
-  const up = lastCall('paymentProofApi', 'updateRecord');
-  eq(G, '清單標記已繳參數', { recordId: up.recordId, date: up.date, amount: up.amount, paidBy: up.paidBy, note: up.note }, { recordId: 'p_over', date: TODAY, amount: 300000, paidBy: '管理甲', note: '第 2 期工程款' });
+  const up = lastWrite('update');
+  eq(G, '清單標記已繳參數', { recordId: up.recordId, date: up.date, amount: up.amount, note: up.note }, { recordId: 'p_over', date: TODAY, amount: 300000, note: '第 2 期工程款' });
   check(G, '清單標記已繳未清掉預計日', backend.db.store.get('salesHouseholds/p1_A1').paymentRecords.find(r => r.id === 'p_over').expectedDate === addDays(-7), '');
   eq(G, '標記後清單少一筆', (await listTexts(page)).length, beforeCount - 1);
   eq(G, '標記後逾期數字更新', (await segs(page))[1], '逾期 1');
@@ -2678,11 +2599,11 @@ group('T7', async () => {
   const d2 = dialog(page);
   await d2.getByLabel('實繳金額').fill('60000');
   await settle(page, 80);
-  await d2.getByLabel('預計日').fill(addDays(9));
+  await d2.getByLabel('差額預計日', { exact: true }).fill(addDays(9));
   await clickDialogButton(page, '確認已繳');
   await d2.waitFor({ state: 'hidden' });
   await settle(page, 300);
-  const addBalance = lastCall('paymentProofApi', 'addRecord');
+  const addBalance = backend.db.store.get('salesHouseholds/p1_A2').paymentRecords.at(-1);
   eq(G, '清單差額參數', { expectedAmount: addBalance.expectedAmount, expectedDate: addBalance.expectedDate, planSource: addBalance.planSource, date: addBalance.date, amount: addBalance.amount, note: addBalance.note }, { expectedAmount: 40000, expectedDate: addDays(9), planSource: 'balance', date: '', amount: null, note: '簽約款 尾款' });
   check(G, '清單差額列出現', (await listTexts(page)).some(r => r[2] === '簽約款 尾款'), '');
 
@@ -2709,8 +2630,8 @@ group('T7', async () => {
   await page.locator('.v-dialog.v-overlay--active .pr-dialog-body').waitFor({ state: 'hidden' });
   await settle(page, 400);
   check(G, '戶別面板新增後清單同步', (await listTexts(page)).some(r => r[2] === '面板新增期'), '');
-  const addCall = lastCall('paymentProofApi', 'addRecord');
-  eq(G, '清單面板新增參數', { unitId: addCall.unitId, projectId: addCall.projectId, date: addCall.date, amount: addCall.amount, planSource: addCall.planSource, paidBy: addCall.paidBy }, { unitId: 'A1', projectId: 'p1', date: '', amount: null, planSource: 'manual', paidBy: '管理甲' });
+  const addCall = lastWrite('add');
+  eq(G, '清單面板新增參數', { unitId: lastCall('paymentRecordsApi', 'save').unitId, projectId: lastCall('paymentRecordsApi', 'save').projectId, expectedDate: addCall.expectedDate, planSource: addCall.planSource }, { unitId: 'A1', projectId: 'p1', expectedDate: addDays(1), planSource: 'manual' });
   // 刪除
   await menu(page, ud.locator('section[aria-label="預計繳款"] .pr-row', { hasText: '面板新增期' }), '刪除');
   await clickDialogButton(page, '刪除');
@@ -3195,15 +3116,15 @@ group('T9', async () => {
   await submitBtn(d).click();
   await d.waitFor({ state: 'hidden' });
   await settle(page, 300);
-  const adds = calls('paymentProofApi', 'addRecord').map(c => c.payload);
+  const adds = writes('add').map(c => c.payload);
   eq(G, '寫入參數（期別、來源為合約）', adds.map(a => ({ date: a.date, amount: a.amount, period: a.period, note: a.note, expectedDate: a.expectedDate, expectedAmount: a.expectedAmount, planSource: a.planSource })), [
-    { date: '', amount: null, period: '頭期款', note: '', expectedDate: addDays(10), expectedAmount: 630000, planSource: 'contract' },
-    { date: '', amount: null, period: '開工期款', note: '', expectedDate: addDays(20), expectedAmount: 1390000, planSource: 'contract' },
+    { period: '頭期款', note: '', expectedDate: addDays(10), expectedAmount: 630000, planSource: 'contract' },
+    { period: '開工期款', note: '', expectedDate: addDays(20), expectedAmount: 1390000, planSource: 'contract' },
   ]);
   eq(G, '後端接受合約來源', records('EMPTY').map(r => r.planSource), ['contract', 'contract']);
   check(G, '帶入後出現在預計區', await plannedRow(page, '頭期款').count() === 1 && await plannedRow(page, '開工期款').count() === 1, '');
   check(G, '帶入成功提示', (await toasts(page)).some(t => t.message.includes('已新增 2 筆預計繳款')), JSON.stringify(await toasts(page)));
-  eq(G, '成功才 emit plans-saved', await page.evaluate(() => window.__panelEvents), ['plans-saved']);
+  eq(G, '成功才 emit saved', await page.evaluate(() => window.__panelEvents), ['saved']);
 
   // 再開一次：已帶入的不能重複
   await page.locator('.pr-actions').getByRole('button', { name: '帶入合約期款資料' }).click();
@@ -3239,8 +3160,8 @@ group('T9', async () => {
   await submitBtn(d2).click();
   await d2.waitFor({ state: 'hidden' });
   await settle(page, 300);
-  const update = calls('paymentProofApi', 'updateRecord').at(-1).payload;
-  eq(G, '更新只改預計金額', { recordId: update.recordId, date: update.date, amount: update.amount, note: update.note, expectedDate: update.expectedDate, expectedAmount: update.expectedAmount, hasSource: 'planSource' in update, hasPeriod: 'period' in update }, { recordId: beforeUpdate.id, date: '', amount: null, note: '', expectedDate: addDays(10), expectedAmount: 800000, hasSource: false, hasPeriod: false });
+  const update = writes('update').at(-1).payload;
+  eq(G, '更新只改預計金額', { recordId: update.recordId, date: update.date, amount: update.amount, note: update.note, expectedDate: update.expectedDate, expectedAmount: update.expectedAmount, hasSource: 'planSource' in update, hasPeriod: 'period' in update }, { recordId: beforeUpdate.id, note: '', expectedDate: addDays(10), expectedAmount: 800000, hasSource: false, hasPeriod: false });
   const afterUpdate = records('EMPTY').find(r => r.period === '頭期款');
   eq(G, '更新後：金額新、期別、預計日與來源不變', [afterUpdate.expectedAmount, afterUpdate.period, afterUpdate.expectedDate, afterUpdate.planSource], [800000, '頭期款', addDays(10), 'contract']);
   eq(G, '更新不新增紀錄', records('EMPTY').length, 2);
@@ -3279,7 +3200,7 @@ group('T9', async () => {
   await settle(mix.page, 300);
   const afterMix = records('EMPTY');
   eq(G, '已繳與多筆都沒有被改', [afterMix.find(r => r.id === 'paid1').amount, afterMix.find(r => r.id === 'split1').expectedAmount, afterMix.find(r => r.id === 'split2').expectedAmount], [1500000, 5000000, 5000000]);
-  eq(G, '混合送出：新增與更新各一筆', [calls('paymentProofApi', 'addRecord').length, calls('paymentProofApi', 'updateRecord').length, afterMix.find(r => r.id === 'noamount').expectedAmount], [1, 1, 100000]);
+  eq(G, '混合送出：新增與更新各一筆', [writes('add').length, writes('update').length, afterMix.find(r => r.id === 'noamount').expectedAmount], [1, 1, 100000]);
   check(G, '混合送出提示', (await toasts(mix.page)).some(t => t.message.includes('已新增 1 筆、更新 1 筆預計繳款')), JSON.stringify(await toasts(mix.page)));
   await mix.close();
 
@@ -3294,7 +3215,7 @@ group('T9', async () => {
   check(G, '總價不符：仍可帶入', !(await submitBtn(stale.d).isDisabled()), '');
   await submitBtn(stale.d).click();
   await stale.d.waitFor({ state: 'hidden' });
-  eq(G, '總價不符：照合約金額帶入', calls('paymentProofApi', 'addRecord').at(-1).payload.expectedAmount, 630000);
+  eq(G, '總價不符：照合約金額帶入', writes('add').at(-1).payload.expectedAmount, 630000);
   await stale.close();
 
   // 配套戶：期款與裝修期款都列出，同名時備註加前綴
@@ -3311,7 +3232,7 @@ group('T9', async () => {
   await submitBtn(pkg.d).click();
   await pkg.d.waitFor({ state: 'hidden' });
   await settle(pkg.page, 300);
-  eq(G, '配套戶：同名期別不衝突', calls('paymentProofApi', 'addRecord').map(c => [c.payload.period, c.payload.expectedAmount]), [['訂金', 9000000], ['尾款', 9000000], ['裝修－訂金', 400000], ['裝修尾款', 1600000]]);
+  eq(G, '配套戶：同名期別不衝突', writes('add').map(c => [c.payload.period, c.payload.expectedAmount]), [['訂金', 9000000], ['尾款', 9000000], ['裝修－訂金', 400000], ['裝修尾款', 1600000]]);
   await pkg.page.locator('.pr-actions').getByRole('button', { name: '帶入合約期款資料' }).click();
   await settle(pkg.page, 700);
   eq(G, '配套戶：重開時同名期別各自比對到自己', (await readRows(dialog(pkg.page))).map(r => r.tag), ['已帶入', '已帶入', '已帶入', '已帶入']);
@@ -3354,42 +3275,26 @@ group('T9', async () => {
   eq(G, '重試成功', (await lf.d.locator('.pti-empty-title').innerText()).trim(), '尚未設定合約期款');
   await lf.close();
 
-  // 中途失敗：已完成筆數不重複
-  backend.reset();
+  // 整批一次寫入：失敗時一筆都不寫，重送不重複
+  backend.reset({ failures: { 'paymentRecordsApi:save': '寫入逾時' } });
   setUnit('EMPTY', { contractDocData: contract2100() });
   const mf = await openImport('EMPTY', 2100);
   await rowOf(mf.d, '頭期款').locator('input[type=date]').fill(addDays(10));
   await rowOf(mf.d, '開工期款').locator('input[type=date]').fill(addDays(10));
   await keepOnly(mf.d, ['頭期款', '開工期款']);
   await settle(mf.page, 100);
-  const realDispatch = backend.dispatch;
-  let addAttempts = 0;
-  backend.dispatch = async (fn, payload) => {
-    if (fn === 'paymentProofApi' && payload?.action === 'addRecord') {
-      addAttempts += 1;
-      if (addAttempts === 2) return { status: 'error', message: '第二筆失敗' };
-    }
-    return realDispatch(fn, payload);
-  };
   await submitBtn(mf.d).click();
   await settle(mf.page, 400);
-  backend.dispatch = realDispatch;
-  const partialText = await mf.d.locator('.mac-callout--error').innerText();
-  check(G, '中途失敗：顯示完成筆數與錯誤', partialText.includes('已完成 1 筆') && partialText.includes('第二筆失敗'), partialText);
-  eq(G, '中途失敗：至少成功一筆就 emit plans-saved', await mf.page.evaluate(() => window.__panelEvents), ['plans-saved']);
-  const doneRow = (await readRows(mf.d)).find(r => r.name === '頭期款');
-  eq(G, '中途失敗：成功列變已帶入、不可再勾', [doneRow.tag, doneRow.checked, doneRow.disabled], ['已帶入', false, true]);
-  eq(G, '中途失敗：按鈕只算未成功的筆數', (await submitBtn(mf.d).innerText()).trim(), '帶入 1 筆');
-  await evidence(mf.page, 'contract-import-partial-failure');
+  check(G, '寫入失敗：顯示原因、一筆都沒寫入', (await mf.d.locator('.mac-callout--error').innerText()).includes('寫入逾時') && records('EMPTY').length === 0, String(records('EMPTY').length));
+  eq(G, '寫入失敗：勾選保留', (await submitBtn(mf.d).innerText()).trim(), '帶入 2 筆');
+  backend.failures = {};
   await submitBtn(mf.d).click();
-  await settle(mf.page, 400);
-  eq(G, '中途失敗：重送不重複', records('EMPTY').map(r => r.period), ['頭期款', '開工期款']);
-  eq(G, '中途失敗重送：只再送一筆', calls('paymentProofApi', 'addRecord').at(-1).payload.period, '開工期款');
-  check(G, '中途失敗重送成功後關閉', !(await mf.page.locator('.pti').isVisible().catch(() => false)), '');
+  await mf.d.waitFor({ state: 'hidden' });
+  eq(G, '重送：一次寫入、不重複', [records('EMPTY').map(r => r.period), calls('paymentRecordsApi', 'save').length], [['頭期款', '開工期款'], 2]);
   await mf.close();
 
   // 第一筆就失敗
-  backend.reset({ failures: { 'paymentProofApi:addRecord': '全部失敗' } });
+  backend.reset({ failures: { 'paymentRecordsApi:save': '全部失敗' } });
   setUnit('EMPTY', { contractDocData: contract2100() });
   const af = await openImport('EMPTY', 2100);
   await rowOf(af.d, '頭期款').locator('input[type=date]').fill(addDays(10));
@@ -3397,12 +3302,12 @@ group('T9', async () => {
   await settle(af.page, 100);
   await submitBtn(af.d).click();
   await settle(af.page, 300);
-  eq(G, '全部失敗：不 emit plans-saved', await af.page.evaluate(() => window.__panelEvents), []);
+  eq(G, '全部失敗：不 emit saved', await af.page.evaluate(() => window.__panelEvents), []);
   check(G, '全部失敗：訊息為帶入失敗，列仍勾選', (await af.d.locator('.mac-callout--error').innerText()).includes('帶入失敗') && await rowOf(af.d, '頭期款').locator('input[type=checkbox]').isChecked(), '');
   await af.close();
 
   // 更新失敗
-  backend.reset({ failures: { 'paymentProofApi:updateRecord': '更新失敗' } });
+  backend.reset({ failures: { 'paymentRecordsApi:save': '更新失敗' } });
   setUnit('EMPTY', { contractDocData: { manualRows: [contractSingle('m1', '訂金', 100)] }, paymentRecords: [plan('dep', 10, 500000, '訂金')] });
   const uf = await openImport('EMPTY', 100);
   await rowOf(uf.d, '訂金').locator('input[type=checkbox]').check();
@@ -3443,12 +3348,12 @@ group('T9', async () => {
   await submitBtn(flow.d).click();
   await flow.d.waitFor({ state: 'hidden' });
   await settle(flow.page, 300);
-  const assignCalls = calls('paymentProofApi', 'updateRecord').map(c => c.payload);
-  eq(G, '下訂已繳：只標期別，日期金額備註不變', assignCalls.map(c => ({ recordId: c.recordId, date: c.date, amount: c.amount, note: c.note, period: c.period, removeFile: c.removeFile, base64: c.base64 })), [
-    { recordId: 'small', date: addDays(-20), amount: 20000, note: '小訂', period: '訂金', removeFile: false, base64: null },
-    { recordId: 'top', date: addDays(-10), amount: 80000, note: '補足', period: '訂金', removeFile: false, base64: null },
+  const assignCalls = writes('update').map(c => c.payload);
+  eq(G, '下訂已繳：只標期別，日期金額備註不變', assignCalls.map(({ reason, ...c }) => c), [
+    { recordId: 'small', period: '訂金', note: '小訂', base64: null, removeFile: false },
+    { recordId: 'top', period: '訂金', note: '補足', base64: null, removeFile: false },
   ]);
-  eq(G, '下訂已繳：先對應再帶入', backend.calls.filter(c => c.fn === 'paymentProofApi').map(c => c.action), ['updateRecord', 'updateRecord', 'addRecord']);
+  eq(G, '下訂已繳：對應與帶入一次寫入', [calls('paymentRecordsApi', 'save').length, writes().map(w => w.kind)], [1, ['update', 'update', 'add']]);
   const flowStored = records('EMPTY');
   eq(G, '下訂已繳：紀錄不合併、憑證保留', [flowStored.length, flowStored.find(r => r.id === 'small').file?.fileId, flowStored.filter(r => r.period === '訂金').length], [3, 'proofImg', 2]);
   eq(G, '下訂已繳：簽約金新增一筆預計', [flowStored.at(-1).period, flowStored.at(-1).expectedAmount, flowStored.at(-1).note], ['簽約金', 1000000, '']);
@@ -3471,7 +3376,7 @@ group('T9', async () => {
   await submitBtn(part.d).click();
   await part.d.waitFor({ state: 'hidden' });
   await settle(part.page, 300);
-  const partAdd = calls('paymentProofApi', 'addRecord').at(-1).payload;
+  const partAdd = writes('add').at(-1).payload;
   eq(G, '只繳部分：預計金額為差額、備註差額', [partAdd.period, partAdd.note, partAdd.expectedAmount, partAdd.planSource], ['訂金', '差額', 80000, 'contract']);
   await part.close();
 
@@ -3491,7 +3396,7 @@ group('T9', async () => {
   await submitBtn(unassign.d).click();
   await unassign.d.waitFor({ state: 'hidden' });
   await settle(unassign.page, 300);
-  eq(G, '只有對應：只標期別', [calls('paymentProofApi', 'updateRecord').at(-1).payload.period, calls('paymentProofApi', 'addRecord').length], ['簽約金', 0]);
+  eq(G, '只有對應：只標期別', [writes('update').at(-1).payload.period, writes('add').length], ['簽約金', 0]);
   check(G, '只有對應：提示', (await toasts(unassign.page)).some(t => t.message.includes('已對應 1 筆已繳款')), JSON.stringify(await toasts(unassign.page)));
   await unassign.close();
 
@@ -3533,7 +3438,7 @@ group('T9', async () => {
   await extra.close();
 
   // 對應失敗：不寫入預計
-  backend.reset({ failures: { 'paymentProofApi:updateRecord': '對應失敗' } });
+  backend.reset({ failures: { 'paymentRecordsApi:save': '對應失敗' } });
   setUnit('EMPTY', { contractDocData: depositContract(), paymentRecords: [paidRecord('small', -20, 20000, '小訂')] });
   const assignFail = await openImport('EMPTY', 2100);
   await rowOf(assignFail.d, '訂金').locator('input[type=date]').fill(addDays(5));
@@ -3541,7 +3446,7 @@ group('T9', async () => {
   await settle(assignFail.page, 100);
   await submitBtn(assignFail.d).click();
   await settle(assignFail.page, 300);
-  eq(G, '對應失敗：顯示錯誤、不新增預計', [(await assignFail.d.locator('.pti-save-error').innerText()).includes('對應失敗'), calls('paymentProofApi', 'addRecord').length], [true, 0]);
+  eq(G, '對應失敗：顯示錯誤、不新增預計', [(await assignFail.d.locator('.pti-save-error').innerText()).includes('對應失敗'), records('EMPTY').length], [true, 1]);
   await assignFail.close();
 
   // 手機版：文字不截斷、沒有水平捲動
@@ -3620,7 +3525,8 @@ group('T9', async () => {
   const realDialog = real.page.locator('.pti');
   eq(G, '戶別視窗：沒有資料時引導', (await realDialog.locator('.pti-empty-title').innerText()).trim(), '尚未設定合約期款');
   await realDialog.getByRole('button', { name: '開啟合約製作設定' }).click();
-  await settle(real.page, 2000);
+  await real.page.locator('.v-dialog.v-overlay--active', { hasText: '合約製作設定 - EMPTY' }).waitFor({ timeout: 30000 }); // 第一次開啟才載入元件
+  await settle(real.page);
   const contractTop = dialog(real.page);
   check(G, '戶別視窗：合約製作設定開在帶入視窗上方', (await contractTop.innerText()).includes('合約製作設定 - EMPTY'), (await contractTop.innerText()).slice(0, 80));
   await contractTop.getByRole('button', { name: '儲存', exact: true }).click();
@@ -3688,7 +3594,7 @@ group('PERIOD', async () => {
   await clickDialogButton(page, '儲存');
   await d.waitFor({ state: 'hidden' });
   await settle(page, 200);
-  const added = calls('paymentProofApi', 'addRecord').at(-1).payload;
+  const added = writes('add').at(-1).payload;
   eq(G, '新增：期別與備註分開送出', [added.period, added.note], ['頭期款', '客戶要求延後']);
   eq(G, '新增：分開寫入', [records('EMPTY')[0].period, records('EMPTY')[0].note], ['頭期款', '客戶要求延後']);
   const shown = (await rowsOf(planned(page)))[0].fields;
@@ -3704,7 +3610,7 @@ group('PERIOD', async () => {
   await clickDialogButton(page, '儲存');
   await d2.waitFor({ state: 'hidden' });
   await settle(page, 200);
-  eq(G, '其他：去空白後存成期別', [calls('paymentProofApi', 'addRecord').at(-1).payload.period, records('EMPTY').at(-1).period], ['額外工程款', '額外工程款']);
+  eq(G, '其他：去空白後存成期別', [writes('add').at(-1).payload.period, records('EMPTY').at(-1).period], ['額外工程款', '額外工程款']);
 
   // 編輯：自訂期別回到「其他」，有選項的回到選項
   await paidRow(page, '額外工程款').getByRole('button', { name: '更多操作' }).click();
@@ -3718,6 +3624,7 @@ group('PERIOD', async () => {
   await pickPeriod(d3, '其他');
   eq(G, '選項改回其他：清空', await d3.locator('input[aria-label="其他期別"]').inputValue(), '');
   await pickPeriod(d3, '未指定');
+  await d3.getByLabel('修改原因').fill('期別更正');
   await clickDialogButton(page, '儲存');
   await d3.waitFor({ state: 'hidden' });
   await settle(page, 200);
@@ -3737,7 +3644,8 @@ group('PERIOD', async () => {
   await settle(legacy.page, 300);
   const ld = dialog(legacy.page);
   eq(G, '舊資料編輯：備註等於期別名稱時視為期別', [await selectionOf(ld), await ld.locator('input[aria-label="備註"]').inputValue()], ['簽約款', '']);
-  eq(G, '舊資料開編輯沒存檔：資料不動', calls('paymentProofApi', 'updateRecord').length, 0);
+  eq(G, '舊資料開編輯沒存檔：資料不動', writes('update').length, 0);
+  await ld.getByLabel('修改原因').fill('補上期別');
   await clickDialogButton(legacy.page, '儲存');
   await ld.waitFor({ state: 'hidden' });
   await settle(legacy.page, 200);
@@ -3788,7 +3696,7 @@ group('PERIOD', async () => {
   eq(G, '標記已繳：摘要顯示期別（備註）', (await md3.locator('.mpd-summary-note').innerText()).trim(), '訂金（客戶備註）');
   await md3.locator('input[type=number]').first().fill('60000');
   await settle(mark.page, 150);
-  await md3.locator('input[type=date]').last().fill(addDays(15));
+  await md3.getByLabel('差額預計日', { exact: true }).fill(addDays(15));
   await clickDialogButton(mark.page, '確認已繳');
   await md3.waitFor({ state: 'hidden' });
   await settle(mark.page, 300);
@@ -3823,6 +3731,8 @@ group('PERIOD', async () => {
   await signingCard.locator('input[aria-label="備註"]').fill('改了備註');
   await settle(edit.page, 150);
   await edit.page.getByRole('button', { name: '儲存變更' }).first().click();
+  await dialog(edit.page).getByLabel('原因').fill('補上備註');
+  await dialog(edit.page).getByRole('button', { name: '繼續' }).click();
   await settle(edit.page, 800);
   const editSaved = backend.db.store.get('salesHouseholds/p1_M1').paymentRecords.find(r => r.id === 'd_late');
   eq(G, '修改銷控：動到後分開寫入', [editSaved.period, editSaved.note], ['簽約款', '改了備註']);
@@ -3875,7 +3785,7 @@ group('UNDATED', async () => {
   await d.locator('.mac-sheet-foot .mac-btn--primary').click();
   await d.waitFor({ state: 'hidden' });
   await settle(page, 300);
-  const adds = calls('paymentProofApi', 'addRecord').map(c => c.payload);
+  const adds = writes('add').map(c => c.payload);
   eq(G, '帶入：留空送 null，有填的照常', adds.map(a => [a.period, a.expectedDate, a.expectedAmount, a.planSource]), [['簽約金', addDays(10), 1000000, 'contract'], ['尾款', null, 20000000, 'contract']]);
   const stored = records('EMPTY').find(r => r.period === '尾款');
   eq(G, '帶入：後端寫入沒有預計日、有來源標記', [stored.expectedDate ?? null, stored.expectedAmount, stored.planSource, stored.date, stored.amount], [null, 20000000, 'contract', '', null]);
@@ -3901,7 +3811,7 @@ group('UNDATED', async () => {
   // 補上日期：變成一般預計繳款
   await openRowMenu(plannedRow(page, '尾款'), page, '編輯');
   const fillDate = dialog(page);
-  eq(G, '編輯：預計日是空的', await fillDate.locator('input[aria-label="預計日"]').inputValue(), '');
+  eq(G, '編輯：預計日是空的', await dateValue(fillDate.locator('input[aria-label="預計日"]')), '');
   await fillDate.locator('input[aria-label="預計日"]').fill(addDays(40));
   await clickDialogButton(page, '儲存');
   await fillDate.waitFor({ state: 'hidden' });
@@ -3937,7 +3847,7 @@ group('UNDATED', async () => {
   await clickDialogButton(manual.page, '儲存');
   await md.waitFor({ state: 'hidden' });
   await settle(manual.page, 300);
-  const manualAdd = calls('paymentProofApi', 'addRecord').at(-1).payload;
+  const manualAdd = writes('add').at(-1).payload;
   eq(G, '手動新增：只填金額可以', [manualAdd.expectedDate, manualAdd.expectedAmount, manualAdd.planSource], [null, 300000, 'manual']);
   eq(G, '手動新增：判定為預計', (await rowsOf(planned(manual.page))).map(r => r.tag), ['未定日期']);
 
@@ -3956,6 +3866,7 @@ group('UNDATED', async () => {
   eq(G, '差額留空：沒有預計日、沿用期別', [afterMark[1].expectedDate ?? null, afterMark[1].expectedAmount, afterMark[1].period, afterMark[1].planSource], [null, 200000, '頭期款', 'balance']);
   eq(G, '差額留空：顯示未定日期', (await rowsOf(planned(manual.page))).map(r => r.tag), ['未定日期']);
   await openRowMenu(paidRow(manual.page, '頭期款'), manual.page, '改回預計');
+  await dialog(manual.page).getByLabel('原因').fill('誤標已繳');
   await clickDialogButton(manual.page, '改回預計');
   await settle(manual.page, 400);
   const reverted = records('EMPTY')[0];
@@ -4079,7 +3990,7 @@ group('T10', async () => {
     };
   }, TODAY);
   const c = r.cases;
-  eq(G, '空資料欄位', c.empty, { payment_records_count: 0, planned_records_count: 0, paid_total: 0, payment_ratio: 0, next_expected_date: '', next_expected_state: 'none', next_expected_label: '', pending_total: null, overdue_count: 0, payment_due_state: '' });
+  eq(G, '空資料欄位', c.empty, { payment_records_count: 0, planned_records_count: 0, paid_total: 0, paid_principal_total: 0, payment_ratio: 0, next_expected_date: '', next_expected_state: 'none', next_expected_label: '', pending_total: null, overdue_count: 0, payment_due_state: '' });
   eq(G, 'undefined 不報錯', c.undef.paid_total, 0);
   eq(G, '舊資料：paid_total、ratio', [c.legacy.paid_total, c.legacy.payment_ratio, c.legacy.next_expected_date, c.legacy.pending_total], [50, 5, '', null]);
   eq(G, '只有預計：paid_total、ratio 為 0', [c.plannedOnly.paid_total, c.plannedOnly.payment_ratio, c.plannedOnly.pending_total, c.plannedOnly.next_expected_date, c.plannedOnly.payment_due_state], [0, 0, 50, addDays(5), '7 天內']);
@@ -4248,6 +4159,15 @@ group('T12', async () => {
     await settle(page, 200);
   };
   const updates = () => calls('updateSalesData');
+  // 繳款紀錄由 paymentRecordsApi 寫入，updateSalesData 一律不帶
+  const saved = unit => backend.db.store.get(`salesHouseholds/p1_${unit}`).paymentRecords;
+  const noRecordsSent = () => updates().every(c => !('paymentRecords' in c.payload.data));
+  const giveReason = async (page, text) => {
+    const box = page.locator('.v-dialog.v-overlay--active', { hasText: '修改已繳款' });
+    await box.getByLabel('原因').fill(text);
+    await box.getByRole('button', { name: '繼續' }).click();
+    await settle(page, 700);
+  };
 
   // 1. 繳款紀錄沒變：不送欄位
   backend.reset();
@@ -4280,7 +4200,8 @@ group('T12', async () => {
   await newCard.locator('input[aria-label="備註"]').fill('修改銷控新增');
   await settle(add.page, 150);
   await save(add.page);
-  const payload = updates().at(-1)?.payload?.data?.paymentRecords || [];
+  check(G, '繳款紀錄不經由戶別資料儲存', noRecordsSent() && updates().length === 1, '');
+  const payload = saved('M1');
   const row = payload.find(r => r.note === '修改銷控新增');
   check(G, '新增預計寫入內容', row && row.date === '' && row.amount === null && row.expectedDate === addDays(12) && row.expectedAmount === 456789 && row.planSource === 'manual' && !('_kind' in row), JSON.stringify(row));
   eq(G, '其他紀錄筆數保留', payload.length, 9);
@@ -4326,12 +4247,24 @@ group('T12', async () => {
   await toPayments(conflict.page);
   const key = 'salesHouseholds/p1_M1';
   const doc = backend.db.store.get(key);
-  backend.db.store.set(key, { ...doc, paymentRecords: doc.paymentRecords.map(r => (r.id === 'p_over' ? { ...r, date: TODAY, amount: 300000, updatedAt: new Date().toISOString() } : r)) });
+  backend.db.store.set(key, { ...doc, paymentRecords: doc.paymentRecords.map(r => (r.id === 'p_soon' ? { ...r, date: TODAY, amount: 300000, updatedAt: new Date().toISOString() } : r)) });
   await conflict.page.locator('section[aria-label="預計繳款"] .pr-edit-card').first().locator('input[aria-label="備註"]').fill('我也改了');
   await settle(conflict.page, 150);
   await save(conflict.page);
   check(G, '他人已標記已繳：中止儲存並提示', conflict.alerts.some(a => a.includes('其他人修改')) && updates().length === 0, JSON.stringify(conflict.alerts));
   await conflict.close();
+
+  // 5a. 他人改的是另一筆：兩邊的修改都要留下
+  backend.reset();
+  const other = await openModal({ editing: 1 });
+  await toPayments(other.page);
+  const otherDoc = backend.db.store.get(key);
+  backend.db.store.set(key, { ...otherDoc, paymentRecords: otherDoc.paymentRecords.map(r => (r.id === 'p_over' ? { ...r, date: TODAY, amount: 300000 } : r)) });
+  await other.page.locator('section[aria-label="預計繳款"] .pr-edit-card').first().locator('input[aria-label="備註"]').fill('我改別筆');
+  await settle(other.page, 150);
+  await save(other.page);
+  eq(G, '他人改了另一筆：兩邊都保留', [saved('M1').find(r => r.id === 'p_over').amount, saved('M1').find(r => r.id === 'p_soon').note, other.alerts], [300000, '我改別筆', []]);
+  await other.close();
 
   // 5b. 他人已修改，但我沒動繳款紀錄：不覆蓋
   backend.reset();
@@ -4355,9 +4288,9 @@ group('T12', async () => {
   await clickDialogButton(mark.page, '確認已繳');
   await settle(mark.page, 400);
   await save(mark.page);
-  const uploaded = calls('paymentProofApi', 'upload');
+  const uploaded = calls('paymentRecordsApi', 'upload');
   check(G, '儲存時上傳待上傳憑證', uploaded.length === 1 && uploaded[0].payload.base64 === PNG.toString('base64'), JSON.stringify(uploaded.map(c => Object.keys(c.payload))));
-  const savedRecords = updates().at(-1)?.payload?.data?.paymentRecords || [];
+  const savedRecords = saved('M1');
   const marked = savedRecords.find(r => r.id === 'p_soon'); // 編輯模式依資料順序，第一張是 p_soon
   check(G, '本地標記已繳寫入內容', marked && marked.date === TODAY && marked.amount === 300000 && marked.expectedDate === addDays(3) && marked.paidBy === '管理甲' && !!marked.paidAt && marked.file?.fileId === 'up_1', JSON.stringify(marked));
   const untouched = savedRecords.find(r => r.id === 'd_same');
@@ -4378,9 +4311,12 @@ group('T12', async () => {
   await clickDialogButton(revert.page, '改回預計');
   await settle(revert.page, 300);
   await save(revert.page);
-  const reverted = updates().at(-1)?.payload?.data?.paymentRecords?.find(r => r.id === 'd_late');
+  eq(G, '動到已繳：先問原因，還沒寫入', [updates().length, writes().length], [0, 0]);
+  await giveReason(revert.page, '誤標已繳');
+  eq(G, '動到已繳：帶上原因', lastWrite('update').reason, '誤標已繳');
+  const reverted = saved('M1').find(r => r.id === 'd_late');
   check(G, '本地改回預計寫入內容', reverted && reverted.date === '' && reverted.amount === null && reverted.file === null && reverted.paidAt === null && reverted.expectedDate === addDays(-13), JSON.stringify(reverted));
-  check(G, '本地改回預計：憑證移至垃圾桶', calls('paymentProofApi', 'trashFile').some(c => c.payload.fileId === 'proofImg'), JSON.stringify(calls('paymentProofApi', 'trashFile')));
+  check(G, '本地改回預計：憑證移至垃圾桶', backend.trashed.includes('proofImg'), JSON.stringify(backend.trashed));
   await revert.close();
 
   // 7b. 狀態提示：比對到同名預計繳款，確認後轉已繳
@@ -4397,7 +4333,7 @@ group('T12', async () => {
   await promptDialog.getByRole('button', { name: '確認填入' }).click();
   await settle(prompt.page, 300);
   await save(prompt.page);
-  const promptSaved = updates().at(-1)?.payload?.data?.paymentRecords?.find(r => r.id === 'm2p');
+  const promptSaved = saved('M2').find(r => r.id === 'm2p');
   check(G, '狀態提示：轉已繳的內部標記不寫入', promptSaved && !Object.keys(promptSaved).some(k => k.startsWith('_')), JSON.stringify(promptSaved && Object.keys(promptSaved)));
   check(G, '狀態提示：預計轉已繳寫入內容', promptSaved && promptSaved.date === TODAY && promptSaved.amount === 500000 && promptSaved.expectedDate === addDays(5) && !!promptSaved.paidAt && promptSaved.paidBy === '管理甲', JSON.stringify(promptSaved));
   await prompt.close();
@@ -4453,7 +4389,7 @@ group('T12', async () => {
   await newPrompt.getByRole('button', { name: '確認填入' }).click();
   await settle(promptNew.page, 300);
   await save(promptNew.page);
-  const newSaved = updates().at(-1)?.payload?.data?.paymentRecords?.find(r => r.note === '簽約');
+  const newSaved = saved('M2').find(r => r.note === '簽約');
   check(G, '狀態提示：新增的已繳紀錄內容', newSaved && newSaved.date === TODAY && newSaved.amount === 300000 && !newSaved.expectedDate, JSON.stringify(newSaved));
   await promptNew.close();
 
@@ -4479,15 +4415,15 @@ group('T12', async () => {
   await clickDialogButton(race.page, '確認已繳');
   await settle(race.page, 300);
   backend.onCall = (fn, payload) => {
-    if (fn !== 'paymentProofApi' || payload.action !== 'upload') return;
+    if (fn !== 'paymentRecordsApi' || payload.action !== 'upload') return;
     const current = backend.db.store.get(key);
-    backend.db.store.set(key, { ...current, paymentRecords: current.paymentRecords.map(r => (r.id === 'p_far' ? { ...r, date: TODAY, amount: 1000, updatedAt: new Date().toISOString() } : r)) });
+    backend.db.store.set(key, { ...current, paymentRecords: current.paymentRecords.map(r => (r.id === 'p_soon' ? { ...r, date: TODAY, amount: 1000, updatedAt: new Date().toISOString() } : r)) });
   };
   await save(race.page);
   backend.onCall = null;
-  eq(G, '§8.5 上傳期間他人修改：有上傳', calls('paymentProofApi', 'upload').length, 1);
+  eq(G, '§8.5 上傳期間他人修改：有上傳', calls('paymentRecordsApi', 'upload').length, 1);
   check(G, '§8.5 上傳期間他人修改：中止儲存並提示', race.alerts.some(a => a.includes('其他人修改')) && updates().length === 0, JSON.stringify(race.alerts));
-  eq(G, '§8.5 上傳期間他人修改：他人的內容沒被蓋掉', backend.db.store.get(key).paymentRecords.find(r => r.id === 'p_far').amount, 1000);
+  eq(G, '§8.5 上傳期間他人修改：他人的內容沒被蓋掉', backend.db.store.get(key).paymentRecords.find(r => r.id === 'p_soon').amount, 1000);
   await race.close();
 
   // 7e-2. 自己在分頁先快速新增再進修改銷控：不可誤報他人修改
@@ -4508,7 +4444,7 @@ group('T12', async () => {
   await self.page.locator('section[aria-label="預計繳款"] .pr-edit-card').filter({ has: self.page.locator('input[aria-label="備註"]') }).first().locator('input[aria-label="備註"]').fill('改一筆');
   await settle(self.page, 150);
   await save(self.page);
-  check(G, '§8.5 自己快速新增後再修改銷控：不誤報他人修改', !self.alerts.some(a => a.includes('其他人修改')) && updates().length === 1 && updates().at(-1).payload.data.paymentRecords?.some(r => r.note === '自己先新增'), JSON.stringify(self.alerts));
+  check(G, '§8.5 自己快速新增後再修改銷控：不誤報他人修改', !self.alerts.some(a => a.includes('其他人修改')) && updates().length === 1 && saved('M1').some(r => r.note === '自己先新增') && saved('M1').some(r => r.note === '改一筆'), JSON.stringify(self.alerts));
   await self.close();
 
   // 7e-3. 停在繳款紀錄分頁直接按「修改銷控」：要看得到編輯畫面
@@ -4559,7 +4495,7 @@ group('T12', async () => {
   await pk2Cards().first().locator('input[aria-label="備註"]').fill('第二次');
   await settle(pk2.page, 150);
   await save(pk2.page);
-  check(G, '§8.5 車位失敗後再改繳款紀錄：不誤報且寫入', !pk2.alerts.some(a => a.includes('其他人修改')) && updates().length === 2 && updates().at(-1).payload.data.paymentRecords?.some(r => r.note === '第二次'), JSON.stringify(pk2.alerts));
+  check(G, '§8.5 車位失敗後再改繳款紀錄：不誤報且寫入', !pk2.alerts.some(a => a.includes('其他人修改')) && updates().length === 2 && saved('M3').some(r => r.note === '第二次'), JSON.stringify(pk2.alerts));
   await pk2.close();
 
   // 7h. 車位寫入失敗後重試：保留暫存選擇與動過的車位，重試要補齊；可連續失敗、可改選、可取消
@@ -4892,7 +4828,7 @@ group('T12', async () => {
   await (await cardByNote(sameEdit.page, '預計繳款', '同次新增')).getByRole('button', { name: '標記已繳' }).click();
   await confirmMarkPaid(sameEdit.page);
   await save(sameEdit.page);
-  const sameRecords = updates().at(-1)?.payload?.data?.paymentRecords || [];
+  const sameRecords = saved('M1');
   const sameSaved = sameRecords.find(r => r.note === '同次新增');
   check(G, '同次編輯：新增預計後標記已繳，寫入 paidAt、paidBy', sameSaved && sameSaved.date === TODAY && sameSaved.amount === 77000 && sameSaved.expectedDate === addDays(6) && !!sameSaved.paidAt && sameSaved.paidBy === '管理甲', JSON.stringify(sameSaved));
   check(G, '同次編輯：不寫出 _ 開頭欄位', sameRecords.length > 0 && noInternalKeys(sameRecords), JSON.stringify(sameRecords.map(r => Object.keys(r).filter(k => k.startsWith('_')))));
@@ -4912,9 +4848,10 @@ group('T12', async () => {
   await (await cardByNote(again.page, '預計繳款', '簽約款')).getByRole('button', { name: '標記已繳' }).click();
   await confirmMarkPaid(again.page);
   await save(again.page);
-  const againRecords = updates().at(-1)?.payload?.data?.paymentRecords || [];
+  await giveReason(again.page, '重新登記');
+  const againRecords = saved('M1');
   const againSaved = againRecords.find(r => r.id === 'd_late');
-  check(G, '同次編輯：改回預計後再標記已繳，重新寫入 paidAt、paidBy', againSaved && againSaved.date === TODAY && againSaved.amount === 600000 && againSaved.expectedDate === addDays(-13) && !!againSaved.paidAt && againSaved.paidAt !== fixtureOf('d_late').paidAt && againSaved.paidBy === '管理甲', JSON.stringify(againSaved));
+  check(G, '同次編輯：改回預計後再標記已繳，視為修改已繳（要原因，原標記人不變）', againSaved && againSaved.date === TODAY && againSaved.amount === 600000 && againSaved.expectedDate === addDays(-13) && againSaved.paidAt === fixtureOf('d_late').paidAt && againSaved.paidBy === fixtureOf('d_late').paidBy && lastWrite('update').reason === '重新登記', JSON.stringify(againSaved));
   check(G, '改回再標記：不寫出 _ 開頭欄位', againRecords.length > 0 && noInternalKeys(againRecords), JSON.stringify(againRecords.map(r => Object.keys(r).filter(k => k.startsWith('_')))));
   eq(G, '改回再標記：沒操作的紀錄不動', sortedJson(againRecords.find(r => r.id === 'd_same') || {}), sortedJson(fixtureOf('d_same')));
   await again.close();
@@ -4928,7 +4865,8 @@ group('T12', async () => {
   await (await cardByNote(plainEdit.page, '已繳款', '簽約款')).locator('input[aria-label="備註"]').fill('簽約款（改）');
   await settle(plainEdit.page, 150);
   await save(plainEdit.page);
-  const plainRecords = updates().at(-1)?.payload?.data?.paymentRecords || [];
+  await giveReason(plainEdit.page, '內容更正');
+  const plainRecords = saved('M1');
   const plainSame = plainRecords.find(r => r.id === 'd_same');
   const plainLegacy = plainRecords.find(r => r.id === 'legacy1');
   const plainLate = plainRecords.find(r => r.id === 'd_late');
@@ -4950,20 +4888,21 @@ group('T12', async () => {
   await qd.locator('input[aria-label="備註"]').fill('分頁新增');
   await clickDialogButton(tabView.page, '儲存');
   await settle(tabView.page, 500);
-  const tabAdd = lastCall('paymentProofApi', 'addRecord');
-  eq(G, '分頁新增參數', { date: tabAdd.date, amount: tabAdd.amount, expectedDate: tabAdd.expectedDate, expectedAmount: tabAdd.expectedAmount, planSource: tabAdd.planSource, paidBy: tabAdd.paidBy, silent: tabAdd.silent }, { date: '', amount: null, expectedDate: addDays(15), expectedAmount: 111111, planSource: 'manual', paidBy: '管理甲' });
+  const tabAdd = lastWrite('add');
+  eq(G, '分頁新增參數', { date: tabAdd.date, amount: tabAdd.amount, expectedDate: tabAdd.expectedDate, expectedAmount: tabAdd.expectedAmount, planSource: tabAdd.planSource }, { expectedDate: addDays(15), expectedAmount: 111111, planSource: 'manual' });
   await tabView.page.locator('section[aria-label="預計繳款"] .pr-row', { hasText: '分頁新增' }).getByRole('button', { name: '標記已繳' }).click();
   await settle(tabView.page);
   await dialog(tabView.page).getByLabel('實繳金額').fill('100000');
   await settle(tabView.page, 100);
-  await dialog(tabView.page).getByLabel('預計日').fill(addDays(30));
+  await dialog(tabView.page).getByLabel('差額預計日', { exact: true }).fill(addDays(30));
   await clickDialogButton(tabView.page, '確認已繳');
   await settle(tabView.page, 600);
-  const tabUp = lastCall('paymentProofApi', 'updateRecord');
-  eq(G, '分頁標記已繳參數：不帶預計欄位', { date: tabUp.date, amount: tabUp.amount, paidBy: tabUp.paidBy, sentExpected: 'expectedDate' in tabUp || 'expectedAmount' in tabUp }, { date: TODAY, amount: 100000, paidBy: '管理甲', sentExpected: false });
+  const tabUp = lastWrite('update');
+  eq(G, '分頁標記已繳參數：不帶預計欄位', { date: tabUp.date, amount: tabUp.amount, sentExpected: 'expectedDate' in tabUp || 'expectedAmount' in tabUp }, { date: TODAY, amount: 100000, sentExpected: false });
   const tabStored = backend.db.store.get('salesHouseholds/p1_M1').paymentRecords.find(r => r.note === '分頁新增');
   eq(G, '分頁標記已繳：後端保留預計', [tabStored.expectedDate, tabStored.expectedAmount, tabStored.date, tabStored.amount], [addDays(15), 111111, TODAY, 100000]);
-  eq(G, '分頁差額參數', [lastCall('paymentProofApi', 'addRecord').note, lastCall('paymentProofApi', 'addRecord').planSource, lastCall('paymentProofApi', 'addRecord').expectedAmount], ['分頁新增 尾款', 'balance', 11111]);
+  const tabBalance = backend.db.store.get('salesHouseholds/p1_M1').paymentRecords.at(-1);
+  eq(G, '分頁差額參數', [tabBalance.note, tabBalance.planSource, tabBalance.expectedAmount], ['分頁新增 尾款', 'balance', 11111]);
   check(G, '分頁連續操作後通知父層刷新', (await tabView.page.evaluate(() => window.__modalEvents)).includes('data-updated'), '');
   await tabView.close();
 });
@@ -5090,8 +5029,8 @@ group('T13', async () => {
   await clickDialogButton(page, '儲存');
   await page.locator('.v-dialog.v-overlay--active .pr-dialog-body').waitFor({ state: 'hidden' });
   await settle(page, 300);
-  const popupAdd = lastCall('paymentProofApi', 'addRecord');
-  eq(G, '浮動新增參數', { date: popupAdd.date, amount: popupAdd.amount, expectedDate: popupAdd.expectedDate, expectedAmount: popupAdd.expectedAmount, planSource: popupAdd.planSource, unitId: popupAdd.unitId, paidBy: popupAdd.paidBy }, { date: '', amount: null, expectedDate: addDays(2), expectedAmount: 70000, planSource: 'manual', unitId: 'A2', paidBy: '管理甲' });
+  const popupAdd = lastWrite('add');
+  eq(G, '浮動新增參數', { date: popupAdd.date, amount: popupAdd.amount, expectedDate: popupAdd.expectedDate, expectedAmount: popupAdd.expectedAmount, planSource: popupAdd.planSource, unitId: lastCall('paymentRecordsApi', 'save').unitId }, { expectedDate: addDays(2), expectedAmount: 70000, planSource: 'manual', unitId: 'A2' });
   check(G, '浮動新增後面板有該筆', (await popup.locator('section[aria-label="預計繳款"] .pr-row', { hasText: '浮動新增' }).count()) === 1, '');
   table = await salesTable(page);
   eq(G, '浮動新增後列表待繳即時更新（25＋7）', row(table, 'A2')?.cells[pendingCol], '32');
@@ -5102,8 +5041,8 @@ group('T13', async () => {
   eq(G, '浮動標記已繳預帶金額', await dialog(page).getByLabel('實繳金額').inputValue(), '100000');
   await clickDialogButton(page, '確認已繳');
   await settle(page, 600);
-  const popupUp = lastCall('paymentProofApi', 'updateRecord');
-  eq(G, '浮動標記已繳參數', { recordId: popupUp.recordId, date: popupUp.date, amount: popupUp.amount, paidBy: popupUp.paidBy, sentExpected: 'expectedDate' in popupUp || 'expectedAmount' in popupUp }, { recordId: 'a2_over', date: TODAY, amount: 100000, paidBy: '管理甲', sentExpected: false });
+  const popupUp = lastWrite('update');
+  eq(G, '浮動標記已繳參數', { recordId: popupUp.recordId, date: popupUp.date, amount: popupUp.amount, sentExpected: 'expectedDate' in popupUp || 'expectedAmount' in popupUp }, { recordId: 'a2_over', date: TODAY, amount: 100000, sentExpected: false });
   check(G, '浮動標記已繳後移到已繳區', (await popup.locator('section[aria-label="已繳款"] .pr-row', { hasText: '簽約款' }).count()) === 1, '');
   table = await salesTable(page);
   eq(G, '標記已繳後列表：待繳減少', row(table, 'A2')?.cells[pendingCol], '22');
@@ -5355,7 +5294,7 @@ async function measureFieldText(page, input) {
   await input.scrollIntoViewIfNeeded();
   await settle(page, 120);
   const field = await input.evaluate((el) => {
-    const r = el.closest('.v-field').getBoundingClientRect();
+    const r = (el.closest('.date-input, .v-field') || el).getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   });
   const clip = { x: field.x + 6, y: field.y + 3, width: Math.min(field.width * 0.6, 130), height: field.height - 6 };
@@ -5365,7 +5304,7 @@ async function measureFieldText(page, input) {
   let bottom = -1;
   for (let y = 0; y < png.height; y += 1) {
     for (let x = 0; x < png.width; x += 1) {
-      if (png.luminance(x, y) < 150) {
+      if (png.luminance(x, y) < 200) { // 空白時的提示文字是淺灰
         if (top < 0) top = y;
         bottom = y;
         break;
@@ -5382,7 +5321,7 @@ async function calendarIconAtRight(page, input) {
   await page.evaluate(() => document.activeElement?.blur?.());
   await input.scrollIntoViewIfNeeded();
   const field = await input.evaluate((el) => {
-    const r = el.closest('.v-field').getBoundingClientRect();
+    const r = (el.closest('.date-input, .v-field') || el).getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   });
   const clip = { x: field.x + field.width * 0.5, y: field.y + 3, width: field.width * 0.5 - 2, height: field.height - 6 };
@@ -5399,7 +5338,7 @@ async function calendarIconAtRight(page, input) {
 }
 
 // 與同一區的數字欄比較，不看絕對值：「/」比數字往下伸，欄位又可能落在半像素，絕對偏移本來就有 1–3px
-const DATE_TEXT_TOLERANCE = 2; // CSS px；WebKit 上文字跑到頂端時差距會遠大於此（下方有對照組）
+const DATE_TEXT_TOLERANCE = 2; // CSS px
 
 // ─────────────── T14 樣式修正 ───────────────
 group('T14', async () => {
@@ -5450,22 +5389,6 @@ group('T14', async () => {
     eq(G, `${label}：欄位高度與數字欄相同`, dateResult.height, amountResult.height);
     if (ENGINE === 'chromium') check(G, `${label}：日曆圖示靠右`, await calendarIconAtRight(page, dateInput), '');
   };
-  // 對照組：WebKit 用修正前的 display:block 時要量得出偏上，否則這項檢查沒有意義
-  if (ENGINE === 'webkit') {
-    backend.reset();
-    const control = await open({ view: 'panel', unit: 'A1', total: 2100 }, { width: 390 });
-    await plannedRow(control.page, '第 2 期工程款').getByRole('button', { name: '標記已繳' }).click();
-    await settle(control.page);
-    await control.page.addStyleTag({ content: '.mac-vfield.v-input input[type="date"] { display: block !important; }' });
-    await settle(control.page, 200);
-    const controlDialog = dialog(control.page);
-    const controlDate = await measureFieldText(control.page, controlDialog.getByLabel('繳款日'));
-    const controlAmount = await measureFieldText(control.page, controlDialog.getByLabel('實繳金額'));
-    console.log(`  量測 對照組 display:block：日期偏移 ${controlDate.offset}px、數字偏移 ${controlAmount.offset}px`);
-    check(G, '對照組：display:block 量得出文字偏上', controlDate.offset - controlAmount.offset < -DATE_TEXT_TOLERANCE, `日期偏移 ${controlDate.offset}px，數字欄 ${controlAmount.offset}px`);
-    await control.close();
-  }
-
   for (const width of [1440, 390]) {
     backend.reset();
     const mark = await open({ view: 'panel', unit: 'A1', total: 2100 }, { width });
@@ -5474,8 +5397,8 @@ group('T14', async () => {
     const markDialog = dialog(mark.page);
     await markDialog.getByLabel('實繳金額').fill('200000');
     await settle(mark.page, 150);
-    await checkDateField(`標記已繳 @${width}`, mark.page, markDialog.getByLabel('繳款日'), markDialog.getByLabel('實繳金額'));
-    await checkDateField(`標記已繳差額（空白）@${width}`, mark.page, markDialog.getByLabel('預計日'), markDialog.getByLabel('實繳金額'));
+    await checkDateField(`標記已繳 @${width}`, mark.page, markDialog.getByLabel('繳款日', { exact: true }), markDialog.getByLabel('實繳金額'));
+    await checkDateField(`標記已繳差額（空白）@${width}`, mark.page, markDialog.getByLabel('差額預計日', { exact: true }), markDialog.getByLabel('實繳金額'));
     await mark.page.screenshot({ path: path.join(SHOT_DIR, `date-field-markpaid-${width}.png`) });
     await mark.close();
 

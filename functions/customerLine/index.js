@@ -57,7 +57,8 @@ const customerLineBinding = onCall({ ...base, timeoutSeconds: 120 }, handleApi);
 
 const customerLineWebhook = onRequest({ ...base, timeoutSeconds: 30, invoker: 'public', concurrency: 40 }, handleWebhook);
 
-const customerLineProcessEvent = onDocumentCreated({ ...base, document: `${EVENTS}/{eventId}`, database: 'anxi-app', timeoutSeconds: 120, secrets: [SYSTEM_NOTIFY_TOKEN_ENV] }, async (event) => {
+// 客戶傳來的圖片、影片會下載到記憶體再加密，所以限制同時處理的數量
+const customerLineProcessEvent = onDocumentCreated({ ...base, document: `${EVENTS}/{eventId}`, database: 'anxi-app', memory: '1GiB', concurrency: 10, timeoutSeconds: 120, secrets: [SYSTEM_NOTIFY_TOKEN_ENV] }, async (event) => {
   const data = event.data?.data();
   if (!data) return;
   try {

@@ -1,6 +1,6 @@
 // 客戶官方 LINE：Webhook（LINE Developers 填這個網址，所有建案的官方帳號共用）
-// 驗簽 → 只留綁定碼、加好友、封鎖 → 加密寫入 lineCustomerEvents 後立即回 200，由觸發器處理。
-// 其他客戶私訊不儲存；事件內含 LINE userId 與綁定碼，所以整筆加密。
+// 驗簽 → 留下綁定碼、客戶私訊、加好友、封鎖 → 加密寫入 lineCustomerEvents 後立即回 200，由觸發器處理後刪除。
+// 事件內含 LINE userId、對話與綁定碼，所以整筆加密。
 
 const { FieldValue } = require('firebase-admin/firestore');
 const { getDb } = require('../lineAi/db');

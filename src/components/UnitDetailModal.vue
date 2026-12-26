@@ -1009,6 +1009,14 @@
                           @review="isBuyerImportOpen = true"
                         />
 
+                        <!-- 簽約後移交客服（本案有簽約客戶管理的客服才會顯示） -->
+                        <UnitHandover
+                          v-if="viewMode === 'sales' && projectId && unitData.unitId"
+                          :project-id="projectId"
+                          :unit-id="String(unitData.unitId)"
+                          :buyer-key="lineBindingBuyerKey"
+                        />
+
                         <!-- 尚無買方：空狀態，避免整欄都是「-」 -->
                         <div v-if="!hasBuyerInfo" class="buyer-empty">
                           <v-icon size="32" color="#b0bec5">mdi-account-off-outline</v-icon>
@@ -1174,10 +1182,7 @@
                 :model-value="viewPaymentRecords"
                 :editable="false"
                 :default-expanded="true"
-                :allow-quick-add="true"
-                :quick-add-handler="handleQuickAddPaymentRecord"
-                :quick-update-handler="handleQuickUpdatePaymentRecord"
-                :quick-delete-handler="handleQuickDeletePaymentRecord"
+                :writable="true"
                 :total-price-wan="grandTotalTransactionPrice"
                 :unit-id="unitData.unitId || ''"
                 :drive-folder-url="unitData.driveFolderUrl || ''"
@@ -1185,7 +1190,7 @@
                 :unit-data="unitData"
                 :contract-doc-open="contractDocDialog"
                 @open-contract-doc="openContractDoc"
-                @plans-saved="emit('data-updated')"
+                @saved="onPaymentRecordsSaved"
               />
             </div>
           </v-window-item>
@@ -1364,6 +1369,7 @@
     :price-formulas="priceFormulas"
     @update:show="showRealPriceReportDialog = $event" />
 
+  <PaymentReasonDialog ref="paymentReasonDialog" />
   <ConfirmationDialog :show="showPriceChangeDialog" @update:show="showPriceChangeDialog = $event" title="確認變更價格"
     message="您已修改房屋表價或房屋底價，是否確定要變更並儲存？" confirm-text="確定儲存" confirm-color="primary" :loading="isSaving"
     @confirm="executeSaveChanges" @cancel="showPriceChangeDialog = false" />
@@ -1488,7 +1494,7 @@ import UnitImageGallery from './salesImages/UnitImageGallery.vue';
 import { ref, reactive, watch, computed, defineProps, defineEmits, onUnmounted, onMounted, nextTick, defineAsyncComponent } from 'vue';
 import { useDisplay } from 'vuetify';
 import { useUserStore } from '@/store/user';
-import { IMAGE_PROXY_BASE_URL, updateSalesData, cancelPurchase, updateParkingLot, paymentProofApi, unitDocumentApi, getCancelledPurchasesCached, scheduledUpdateApi } from '@/api';
+import { IMAGE_PROXY_BASE_URL, updateSalesData, cancelPurchase, updateParkingLot, unitDocumentApi, getCancelledPurchasesCached, scheduledUpdateApi } from '@/api';
 import SalesInfoForm from './SalesInfoForm.vue';
 import { normalizeSalespersons, formatSalespersons } from '@/utils/salespersonUtils';
 import { getUnitTags, collectTagSuggestions, getContrastTextColor } from '@/utils/unitTags';
@@ -1497,8 +1503,9 @@ import { useStatusColorStore } from '@/store/statusColorStore';
 import SalesAiChat from './salesAi/SalesAiChat.vue';
 import LandParcelsPanel from './LandParcelsPanel.vue';
 import PaymentRecordsPanel from './PaymentRecordsPanel.vue';
-import { formatMonthDay, isPlannedRecord, isValidYmd, summarizePaymentRecords } from '@/utils/paymentRecordStatus';
-import { paymentProofFileToBase64 } from '@/utils/paymentRecordActions';
+import { formatMonthDay, isValidYmd, summarizePaymentRecords } from '@/utils/paymentRecordStatus';
+import { callPayments, diffEditedRecords, paymentProofFileToBase64, paymentWarnings } from '@/utils/paymentRecordActions';
+import PaymentReasonDialog from './payment/PaymentReasonDialog.vue';
 import { paymentRowKind } from './payment/paymentEditRow';
 import { dealTotalWan, resolveOwnedParkingSpots } from '@/utils/unitDealTotal';
 import { resolveCancelledParkings } from '@/utils/cancelledParking';
@@ -1509,7 +1516,7 @@ import UnitFeeGiftPanel from './UnitFeeGiftPanel.vue';
 import { referrerSyncFields, netPriceDiff, netPremiumDeductYuan } from '@/utils/unitFeeGifts';
 import UnitCancelledHistoryPanel from '@/components/UnitCancelledHistoryPanel.vue';
 import { db } from '@/firebase';
-import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { buildRemarksSummary } from '@/utils/remarkNotes';
 import { normalizeUnitAnnotation, sanitizeAnnotationHtml, isAnnotationHtmlEmpty } from '@/utils/unitAnnotation';
 // ✅ [效能] 加註說明富文本編輯器（TipTap）只在開啟編輯時載入
@@ -1526,6 +1533,7 @@ const ContractDocDialog = defineAsyncComponent(() => import('@/components/contra
 const CustomerCardImportDialog = defineAsyncComponent(() => import('@/components/CustomerCardImportDialog.vue'));
 const UnitCustomerCardDialog = defineAsyncComponent(() => import('@/components/UnitCustomerCardDialog.vue'));
 const UnitLineBinding = defineAsyncComponent(() => import('@/components/customerLine/UnitLineBinding.vue'));
+const UnitHandover = defineAsyncComponent(() => import('@/components/customerCare/UnitHandover.vue'));
 const ParkingEditModal = defineAsyncComponent(() => import('@/components/ParkingEditModal.vue'));
 // 🚗 加購或保留車位 → 編輯車位（元件很小且 modelValue watcher 非 immediate，同步載入避免首開時漏帶資料）
 import ParkingSpotEditDialog from '@/components/ParkingSpotEditDialog.vue';
@@ -2079,6 +2087,7 @@ function cancelSectionEdit() {
   resetParkingCommitDraft();
 }
 const isSaving = ref(false);
+const paymentReasonDialog = ref(null); // 改到已繳款時詢問原因
 const editingData = ref(null);
 const paymentSettingsDialog = ref(false);
 const contractDocDialog = ref(false);
@@ -2943,31 +2952,10 @@ watch(isEditing, (editing) => {
   }
 });
 
-// ✅ [戶別繳款紀錄] 目前已儲存的欄位快照（id → {date, amount, note, updatedAt, fileId, planned}），供同步 Drive 檔名、偵測他人修改與判斷轉已繳
-let paymentRecordsSnapshot = new Map();
-let paymentRecordsBaseline = '[]';
-
+// ✅ [戶別繳款紀錄] 進入編輯（或上次儲存）時的內容，儲存時據此算出新增、修改、刪除了哪些
+let paymentRecordsOriginal = [];
 function resetPaymentRecordsBaseline(list) {
-  paymentRecordsSnapshot = new Map(
-    (list || [])
-      .filter(r => r && r.id)
-      .map(r => [r.id, {
-        date: r.date,
-        amount: r.amount,
-        period: r.period,
-        note: r.note,
-        updatedAt: r.updatedAt || '',
-        fileId: (r.file && r.file.fileId) || null,
-        planned: isPlannedRecord(r),
-      }])
-  );
-  paymentRecordsBaseline = paymentRecordsFingerprint(list);
-}
-
-function paymentRecordsFingerprint(list) {
-  return JSON.stringify((list || []).map(r => Object.fromEntries(
-    Object.entries(r || {}).filter(([key]) => !key.startsWith('_'))
-  )));
+  paymentRecordsOriginal = JSON.parse(JSON.stringify(list || []));
 }
 
 // ✅ [戶別繳款紀錄] 檢視模式本地列表：快速新增後即時反映，不必等父層重新載入
@@ -3255,115 +3243,10 @@ async function deleteAnnotation() {
   }
 }
 
-/**
- * [戶別繳款紀錄] 快速新增（檢視模式，不經修改銷控）：
- * 有圖檔則後端一併上傳並命名，寫入成功後即時更新本地列表。
- */
-async function handleQuickAddPaymentRecord({ date, amount, note, file, silent, ...planFields }) {
-  let base64 = null;
-  if (file) {
-    base64 = await paymentProofFileToBase64(file);
-  }
-  const res = await paymentProofApi({
-    action: 'addRecord',
-    projectId: props.projectId,
-    unitId: props.unitData.unitId,
-    base64,
-    date,
-    amount,
-    note,
-    ...planFields, // planFields 只含面板實際帶的預計欄位：callable 會把 undefined 編碼成 null，後端視為清除
-    paidBy: userStore.user?.name || ''
-  });
-  if (res.status !== 'success' || !res.record) {
-    throw new Error(res.message || '請稍後再試');
-  }
-  viewPaymentRecords.value = [...viewPaymentRecords.value, res.record];
-  if (silent) return; // 連續寫入由面板統一提示與刷新（plans-saved）
-  toast.success('繳款紀錄已新增');
+/** [戶別繳款紀錄] 檢視模式即時儲存成功（面板直接呼叫 API） */
+function onPaymentRecordsSaved(records) {
+  viewPaymentRecords.value = records;
   emit('data-updated');
-}
-
-/**
- * [戶別繳款紀錄] 快速編輯（檢視模式，不經修改銷控）：
- * 可換圖（舊圖保留於 Drive）或移除憑證；無換圖時內容異動由後端自動同步 Drive 檔名。
- */
-async function handleQuickUpdatePaymentRecord({ recordId, date, amount, note, file, removeFile, silent, ...planFields }) {
-  let base64 = null;
-  if (file) {
-    base64 = await paymentProofFileToBase64(file);
-  }
-  const res = await paymentProofApi({
-    action: 'updateRecord',
-    projectId: props.projectId,
-    unitId: props.unitData.unitId,
-    recordId,
-    base64,
-    removeFile: !!removeFile,
-    date,
-    amount,
-    note,
-    ...planFields,
-    paidBy: userStore.user?.name || ''
-  });
-  if (res.status !== 'success' || !res.record) {
-    throw new Error(res.message || '請稍後再試');
-  }
-  viewPaymentRecords.value = viewPaymentRecords.value.map(r => (r.id === recordId ? res.record : r));
-  if (res.renameWarning) {
-    toast.warning('憑證 Drive 檔名同步失敗，紀錄內容仍已更新');
-  }
-  if (res.trashWarning) {
-    toast.warning('憑證已移除，但 Drive 檔案移至垃圾桶失敗');
-  }
-  if (silent) return; // 連續寫入由面板統一提示與刷新（plans-saved）
-  toast.success('繳款紀錄已更新');
-  emit('data-updated');
-}
-
-/** [戶別繳款紀錄] 快速刪除（檢視模式）：紀錄刪除後 Drive 憑證一併移至垃圾桶。 */
-async function handleQuickDeletePaymentRecord({ recordId }) {
-  const res = await paymentProofApi({
-    action: 'deleteRecord',
-    projectId: props.projectId,
-    unitId: props.unitData.unitId,
-    recordId
-  });
-  if (res.status !== 'success') {
-    throw new Error(res.message || '請稍後再試');
-  }
-  viewPaymentRecords.value = viewPaymentRecords.value.filter(r => r.id !== recordId);
-  if (res.trashWarning) {
-    toast.warning('紀錄已刪除，但 Drive 憑證檔案移至垃圾桶失敗');
-  }
-  toast.success('繳款紀錄已刪除');
-  emit('data-updated');
-}
-
-/**
- * [戶別繳款紀錄] 修改銷控儲存成功後：進入編輯時有憑證，儲存時紀錄已刪除或憑證已清空（改回預計）→ 憑證移至垃圾桶（失敗僅警告）。
- * 更換憑證維持原規則，舊檔保留於 Drive。
- */
-async function trashRemovedPaymentProofs(savedRecords, previousSnapshot) {
-  const savedById = new Map((savedRecords || []).filter(r => r && r.id).map(r => [r.id, r]));
-  const toTrash = [...previousSnapshot.entries()]
-    .filter(([id, snap]) => snap.fileId && (!savedById.has(id) || !savedById.get(id).file))
-    .map(([, snap]) => snap.fileId);
-  if (toTrash.length === 0) return;
-  savingText.value = '正在清理已刪除的繳款憑證';
-  let failed = 0;
-  for (const fileId of toTrash) {
-    const res = await paymentProofApi({
-      action: 'trashFile',
-      projectId: props.projectId,
-      unitId: props.unitData.unitId,
-      fileId
-    });
-    if (res.status !== 'success' || res.trashWarning) failed += 1;
-  }
-  if (failed > 0) {
-    toast.warning(`有 ${failed} 個已刪除紀錄的 Drive 憑證未能移至垃圾桶`);
-  }
 }
 
 function clearPaymentRecordsPendingState() {
@@ -3376,149 +3259,59 @@ function clearPaymentRecordsPendingState() {
   });
 }
 
-/**
- * [戶別繳款紀錄] 修改銷控會整包覆寫繳款紀錄：儲存前重讀，他人已改過就中止，避免把對方的變更（如標記已繳）蓋回去。
- */
-async function assertPaymentRecordsNotChangedByOthers() {
-  const snap = await getDoc(doc(db, 'salesHouseholds', `${props.projectId}_${props.unitData.unitId}`));
-  const current = (Array.isArray(snap.data()?.paymentRecords) ? snap.data().paymentRecords : []).filter(r => r && r.id);
-  const changedByOthers = current.length !== paymentRecordsSnapshot.size
-    || current.some((r) => {
-      const baseline = paymentRecordsSnapshot.get(r.id);
-      return !baseline || baseline.updatedAt !== (r.updatedAt || '');
-    });
-  if (changedByOthers) {
-    throw new Error('繳款紀錄已被其他人修改，請重新載入後再編輯。');
-  }
-}
-
-/**
- * [戶別繳款紀錄] 儲存前處理：驗證 → 既有圖檔改名同步（失敗僅警告）→ 上傳待上傳憑證（失敗中止）→ 清理內部欄位。
- * 已上傳成功的憑證資訊會即時寫回紀錄，儲存失敗重試時不會重複上傳。
- * 預計紀錄不動 Drive，實繳內容固定為空。
- */
-async function preparePaymentRecordsForSave() {
+/** [戶別繳款紀錄] 修改銷控儲存前檢查，並算出要新增、修改、刪除的紀錄；格式不對會 throw */
+function collectPaymentChanges() {
   const list = editingData.value?.paymentRecords;
-  if (!Array.isArray(list) || list.length === 0) return;
-
-  const isPlannedRow = r => paymentRowKind(r) === 'planned';
-
-  // 1. 驗證：預計紀錄要有預計日；已繳紀錄要有繳款日與正整數金額（元）
-  for (let i = 0; i < list.length; i++) {
-    const r = list[i];
+  if (!Array.isArray(list)) return null;
+  const isWhole = v => Number.isInteger(Number(v)) && Number(v) > 0;
+  const isBlank = v => v === '' || v === null || v === undefined;
+  list.forEach((r, i) => {
     const labelText = r.period || r.note;
     const label = labelText ? `「${labelText}」` : `第 ${i + 1} 筆`;
-    const expected = r.expectedAmount;
-    if (expected !== null && expected !== undefined && expected !== ''
-      && (!Number.isInteger(Number(expected)) || Number(expected) <= 0)) {
-      throw new Error(`繳款紀錄${label}預計金額必須為大於 0 的整數（元）。`);
+    if (!isBlank(r.expectedAmount) && !isWhole(r.expectedAmount)) throw new Error(`繳款紀錄${label}預計金額必須為大於 0 的整數（元）。`);
+    if (paymentRowKind(r) === 'planned') {
+      if (!isValidYmd(r.expectedDate) && !(Number(r.expectedAmount) > 0)) throw new Error(`預計繳款${label}的預計日和預計金額至少要填一個。`);
+      return;
     }
-    if (isPlannedRow(r)) {
-      if (!isValidYmd(r.expectedDate) && !(Number(r.expectedAmount) > 0)) {
-        throw new Error(`預計繳款${label}的預計日和預計金額至少要填一個。`);
-      }
-      continue;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date || ''))) {
-      throw new Error(`繳款紀錄${label}未選擇繳款日。`);
-    }
-    const amountNum = Number(r.amount);
-    if (!Number.isInteger(amountNum) || amountNum <= 0) {
-      throw new Error(`繳款紀錄${label}金額必須為大於 0 的整數（元）。`);
-    }
-  }
-
-  const unitId = props.unitData.unitId;
-
-  // 2. 既有圖檔且日期/金額/備註有異動 → 同步 Drive 檔名（失敗僅警告，不中斷儲存）
-  for (const r of list) {
-    if (isPlannedRow(r)) continue;
-    if (!r.file || !r.file.fileId || r._pendingFile) continue;
-    const snap = paymentRecordsSnapshot.get(r.id);
-    if (!snap) continue;
-    const changed = snap.date !== r.date
-      || Number(snap.amount) !== Number(r.amount)
-      || (snap.note || '') !== (r.note || '')
-      || (snap.period || '') !== (r.period || '');
-    if (!changed) continue;
-    const res = await paymentProofApi({
-      action: 'rename',
-      projectId: props.projectId,
-      unitId,
-      fileId: r.file.fileId,
-      date: r.date,
-      amount: Number(r.amount),
-      period: r.period || '',
-      note: r.note || ''
-    });
-    if (res.status === 'success' && res.file) {
-      r.file = { ...r.file, fileName: res.file.fileName, webViewLink: res.file.webViewLink || r.file.webViewLink };
-    } else {
-      toast.warning(`繳款憑證「${r.file.fileName}」檔名同步失敗，資料仍會照常儲存。`);
-    }
-  }
-
-  // 3. 上傳待上傳憑證（預計紀錄不可附憑證）
-  for (let i = 0; i < list.length; i++) {
-    const r = list[i];
-    if (!r._pendingFile || isPlannedRow(r)) continue;
-    savingText.value = `正在上傳繳款憑證（第 ${i + 1} 筆）`;
-    const base64 = await paymentProofFileToBase64(r._pendingFile);
-    const res = await paymentProofApi({
-      action: 'upload',
-      projectId: props.projectId,
-      unitId,
-      base64,
-      date: r.date,
-      amount: Number(r.amount),
-      period: r.period || '',
-      note: r.note || ''
-    });
-    if (res.status !== 'success' || !res.file) {
-      throw new Error(`繳款 #${i + 1} 憑證上傳失敗：${res.message || '請稍後再試'}`);
-    }
-    r.file = res.file;
-    if (r._pendingPreviewUrl) {
-      try { URL.revokeObjectURL(r._pendingPreviewUrl); } catch (e) { /* noop */ }
-    }
-    delete r._pendingFile;
-    delete r._pendingPreviewUrl;
-  }
-
-  // 4. 正規化狀態；防禦性清理：確保 File 物件、本地預覽 URL 與編輯用標記不會進入 Firestore payload
-  const nowIso = new Date().toISOString();
-  const operator = userStore.user?.name || '';
-  const toExpectedAmount = v => (v === '' || v === null || v === undefined ? null : Number(v));
-  editingData.value.paymentRecords = list.map((r) => {
-    const planned = isPlannedRow(r);
-    const { _kind, _markedPaid, _pendingFile, _pendingPreviewUrl, ...rest } = r;
-    const before = paymentRecordsSnapshot.get(r.id);
-    if (planned) {
-      if (_pendingPreviewUrl) {
-        try { URL.revokeObjectURL(_pendingPreviewUrl); } catch (e) { /* noop */ }
-      }
-      return {
-        ...rest,
-        // 沒有預計日的預計繳款靠來源標記判定
-        planSource: rest.planSource || 'manual',
-        expectedDate: isValidYmd(rest.expectedDate) ? rest.expectedDate : null,
-        date: '',
-        amount: null,
-        file: null,
-        expectedAmount: toExpectedAmount(rest.expectedAmount),
-        ...(before && !before.planned ? { paidAt: null, paidBy: null } : {}),
-      };
-    }
-    const paid = { ...rest, amount: Number(rest.amount) };
-    if ('expectedAmount' in rest) paid.expectedAmount = toExpectedAmount(rest.expectedAmount);
-    if (rest.expectedDate === '') paid.expectedDate = null;
-    // 只有這次編輯標記已繳，或編輯前是預計、現在轉已繳的紀錄才記錄操作時間與操作人；一般修改已繳不動
-    if ((_markedPaid || before?.planned) && !rest.paidAt) {
-      paid.paidAt = nowIso;
-      paid.paidBy = operator;
-    }
-    return paid;
+    if (!isValidYmd(r.date)) throw new Error(`繳款紀錄${label}未選擇繳款日。`);
+    if (!isWhole(r.amount)) throw new Error(`繳款紀錄${label}金額必須為大於 0 的整數（元）。`);
   });
+  // 預計紀錄的實繳內容固定為空，也不可附憑證
+  const rows = list.map(r => (paymentRowKind(r) === 'planned' ? { ...r, date: '', amount: null, file: null, _pendingFile: null } : r));
+  const changes = diffEditedRecords(paymentRecordsOriginal, rows);
+  return changes.items.length || changes.remove.length ? changes : null;
+}
+
+// 同一個檔案、同樣內容傳過就不再傳：儲存失敗重試時沿用
+const uploadedProofs = new WeakMap();
+async function uploadPendingProof(target, unitId, item, record) {
+  const fields = Object.fromEntries(['date', 'amount', 'period', 'note'].map(f => [f, record[f]]));
+  const key = JSON.stringify(fields);
+  const done = uploadedProofs.get(item.file);
+  if (done?.key === key) return done.uploadId;
+  const { uploadId } = await callPayments(target, 'upload', { unitId, fields, base64: await paymentProofFileToBase64(item.file) });
+  uploadedProofs.set(item.file, { key, uploadId });
+  return uploadId;
+}
+
+/** [戶別繳款紀錄] 寫入修改銷控裡的繳款變動。成功後立即更新比對基準，之後的步驟失敗再按儲存時不會重複寫入 */
+async function savePaymentChanges({ items, remove }, reason) {
+  const target = { scope: 'sales', projectId: props.projectId };
+  const { unitId } = props.unitData;
+  const rows = editingData.value.paymentRecords;
+  const pending = items.filter(i => i.file);
+  const uploads = new Map();
+  for (const [n, item] of pending.entries()) {
+    savingText.value = `正在上傳繳款憑證（${n + 1}/${pending.length}）`;
+    uploads.set(item, await uploadPendingProof(target, unitId, item, rows.find(r => r._pendingFile === item.file)));
+  }
+  savingText.value = '正在儲存繳款紀錄';
+  const result = await callPayments(target, 'save', { unitId, reason, remove, items: items.map(item => ({ ...item, file: undefined, uploadId: uploads.get(item) })) });
+  clearPaymentRecordsPendingState();
+  resetPaymentRecordsBaseline(result.records);
+  editingData.value.paymentRecords = JSON.parse(JSON.stringify(result.records));
+  viewPaymentRecords.value = result.records;
+  paymentWarnings(result).forEach(message => toast.warning(message));
 }
 
 // 5. [修改] saveChanges：儲存成功後才執行車位寫入
@@ -3556,6 +3349,7 @@ async function saveChanges() {
   await executeSaveChanges();
 }
 
+/** 繳款紀錄由繳款 API 寫入，戶別資料一律不送 */
 function withoutPaymentRecords(data) {
   const { paymentRecords, ...rest } = data;
   return rest;
@@ -3563,6 +3357,16 @@ function withoutPaymentRecords(data) {
 
 async function executeSaveChanges() {
   showPriceChangeDialog.value = false; // 關閉彈窗
+  let paymentChanges = null;
+  let paymentReason = '';
+  try { paymentChanges = collectPaymentChanges(); } catch (error) {
+    alert(`儲存失敗: ${error.message}`);
+    return;
+  }
+  if (paymentChanges?.touchesPaid) {
+    paymentReason = await paymentReasonDialog.value.ask();
+    if (!paymentReason) return;
+  }
   isSaving.value = true;
   savingText.value = '正在儲存變更';
   try {
@@ -3582,13 +3386,7 @@ async function executeSaveChanges() {
       savingText.value = '正在儲存變更';
     }
 
-    // ✅ [戶別繳款紀錄] 沒變更就不送，避免以舊快照覆蓋；有變更：確認無他人修改 → 驗證 → Drive 檔名同步 → 上傳憑證（失敗會 throw 中止儲存）
-    const paymentRecordsChanged = paymentRecordsFingerprint(editingData.value.paymentRecords) !== paymentRecordsBaseline;
-    if (paymentRecordsChanged) {
-      await assertPaymentRecordsNotChangedByOthers(); // 先擋一次，避免白傳檔案
-      await preparePaymentRecordsForSave();
-      await assertPaymentRecordsNotChangedByOthers(); // 上傳憑證需要時間，寫入前再確認
-    }
+    if (paymentChanges) await savePaymentChanges(paymentChanges, paymentReason);
     savingText.value = '正在儲存變更';
 
     const data = editingData.value;
@@ -3607,21 +3405,12 @@ async function executeSaveChanges() {
       projectName: props.projectName,
       projectId: props.projectId,
       unitId: props.unitData.unitId,
-      data: paymentRecordsChanged ? data : withoutPaymentRecords(data)
+      data: withoutPaymentRecords(data)
     };
 
     const result = await updateSalesData(payload);
     if (result.status !== 'success') throw new Error(result.message);
     if (result.notification?.statusChanged) pendingStatusNotification = result.notification;
-
-    // ✅ [戶別繳款紀錄] 儲存成功後同步檢視模式本地列表，並將已刪除紀錄的 Drive 憑證移至垃圾桶
-    // 比對基準立即更新：後續車位寫入失敗再按儲存時，才不會把自己剛存的內容誤判成他人修改
-    if (paymentRecordsChanged) {
-      const previousSnapshot = paymentRecordsSnapshot;
-      resetPaymentRecordsBaseline(data.paymentRecords);
-      viewPaymentRecords.value = JSON.parse(JSON.stringify(data.paymentRecords || []));
-      await trashRemovedPaymentProofs(data.paymentRecords, previousSnapshot);
-    }
 
     // ✅ [新增] Firestore 寫入成功後，才從 Storage 真正刪除已標記的舊備註圖片
     if (priceRemarkPendingDeletions.value.length > 0) {

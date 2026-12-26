@@ -932,6 +932,7 @@ import {
   listContractDocFiles, deleteContractDocFile, warmupContractDocument,
 } from '@/api.js';
 import { runNewCalculationEngine, recalcGroupChildren } from '@/utils/paymentCalculation';
+import { buildRowsFromTemplate } from '@/utils/paymentPlanEstimate';
 import { buildUnitDocContext, resolveBankSets } from '@/utils/unitDocContext';
 import {
   isTemplateMatched,
@@ -1263,30 +1264,6 @@ const manualMode = ref(false);
 const correctionTargetKey = ref(null);
 let restoringRows = false;   // 還原已存列時避免 rebuild 蓋掉
 let rowsTemplateId = null;   // 目前 editRows 所依據的範本 id（rebuild/還原時記錄）
-
-function buildRowsFromTemplate(template, baseValue, baseVariable = '總價') {
-  if (!template || !Array.isArray(template.items) || baseValue <= 0) return [];
-  const items = template.items;
-  const results = runNewCalculationEngine(items, baseValue, baseVariable);
-  const parents = items.filter(i => !i.parentId);
-  return parents.map(p => {
-    const children = items.filter(i => i.parentId === p.id);
-    const percent = Number(p.conditionalValue) || 0;
-    const base = { key: p.id, name: p.name, percent };
-    if (children.length > 0) {
-      const useSeq = children.length >= 3;
-      return {
-        ...base, type: 'group',
-        verticalLabel: useSeq ? p.name : null,
-        children: children.map((c, idx) => ({
-          key: c.id, seq: useSeq ? idx + 1 : null, name: c.name,
-          amount: Math.round(Number(results[c.name]?.value) || 0),
-        })),
-      };
-    }
-    return { ...base, type: 'single', amount: Math.round(Number(results[p.name]?.value) || 0) };
-  });
-}
 
 function rebuildRows() {
   if (restoringRows) return;

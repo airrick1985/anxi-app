@@ -1,0 +1,4 @@
+.Vue-Toastification__container.bottom-center:has(.care-toast) { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); left: 50%; width: auto; max-width: calc(100vw - 32px); margin-left: 0; padding: 0; transform: translateX(-50%); align-items: center; }
+.Vue-Toastification__toast.care-toast { width: max-content; min-width: 0; max-width: 100%; min-height: 0; margin: 8px 0 0; padding: 11px 20px; border-radius: 13px; background: rgba(38, 38, 40, 0.95); color: #fff; font-family: inherit; font-size: 15px; line-height: 1.4; }
+.Vue-Toastification__toast--error.care-toast { background: #c62f24; }
+.Vue-Toastification__toast--warning.care-toast { background: #8a5a00; }

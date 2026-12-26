@@ -124,7 +124,6 @@ function loadSfcFunction(source, name, deps) {
 }
 
 const salesInfoForm = readSource('components/SalesInfoForm.vue');
-const unitDetailModal = readSource('components/UnitDetailModal.vue');
 const batchDialog = readSource('components/payment/PaymentPlanBatchDialog.vue');
 
 async function confirmPrompt(data, prompt) {
@@ -140,52 +139,20 @@ async function confirmPrompt(data, prompt) {
   return statusPrompt.value;
 }
 
-// 修改銷控真正的儲存前處理；快照為空代表編輯前看不到這筆，只能靠標記判斷
-async function prepareForSave(data, snapshot = new Map()) {
-  const prepare = loadSfcFunction(await unitDetailModal, 'preparePaymentRecordsForSave', {
-    editingData: { value: data },
-    paymentRowKind: record => (front.isPaidRecord(record) ? 'paid' : record?._kind || (front.isPlannedRecord(record) ? 'planned' : 'paid')),
-    isValidYmd: front.isValidYmd,
-    paymentRecordsSnapshot: snapshot,
-    props: { unitData: { unitId: 'A1' }, projectId: 'p1' },
-    paymentProofApi: async () => { throw new Error('不應呼叫 Drive'); },
-    paymentProofFileToBase64: async () => '',
-    savingText: { value: '' },
-    toast: { warning: () => {} },
-    userStore: { user: { name: '王銷控' } },
-  });
-  await prepare();
-}
-
-test('狀態提示比對到預計紀錄：轉已繳時加標記，儲存寫入 paidAt、paidBy，標記不進 Firestore', async () => {
+test('狀態提示比對到既有紀錄：只填實繳日期與金額，其他內容與同戶其他紀錄不變', async () => {
   const data = { paymentRecords: [plan('2026-12-20', { note: '簽約', updatedAt: 'old' }), paid('2026-01-01', 1000, { note: '小訂' })] };
   await confirmPrompt(data, { existingRecordId: 'p', existingPlanned: true });
   const [converted, other] = data.paymentRecords;
-  assert.deepEqual([converted.date, converted.amount, converted._markedPaid], ['2026-12-21', 300000, true]);
-  assert.ok(!('_markedPaid' in other));
-
-  await prepareForSave(data);
-  const [saved, untouched] = data.paymentRecords;
-  assert.equal(saved.paidBy, '王銷控');
-  assert.ok(saved.paidAt);
-  assert.equal(saved.expectedDate, '2026-12-20');
-  assert.ok(!('paidAt' in untouched));
-  assert.ok(!JSON.stringify(data.paymentRecords).includes('_markedPaid'));
-});
-
-test('狀態提示比對到已繳紀錄：不加標記，不改 paidAt、paidBy', async () => {
-  const data = { paymentRecords: [paid('2026-01-01', 1000, { note: '簽約' })] };
-  await confirmPrompt(data, { existingRecordId: 'd', existingPlanned: false });
-  assert.ok(!('_markedPaid' in data.paymentRecords[0]));
-  await prepareForSave(data);
-  assert.ok(!('paidAt' in data.paymentRecords[0]));
-  assert.ok(!('paidBy' in data.paymentRecords[0]));
+  assert.deepEqual([converted.date, converted.amount, converted.expectedDate, converted.note], ['2026-12-21', 300000, '2026-12-20', '簽約']);
+  assert.deepEqual(other, paid('2026-01-01', 1000, { note: '小訂' }));
+  // 標記已繳的人與時間由後端依「預計→已繳」寫入，前端不帶內部標記
+  assert.ok(!Object.keys(converted).some(k => k.startsWith('_') || ['paidAt', 'paidBy'].includes(k)));
 });
 
 test('狀態提示：沒有比對到紀錄時新增已繳，金額留空不動繳款紀錄', async () => {
   const added = { paymentRecords: [] };
   await confirmPrompt(added, { existingRecordId: '', existingPlanned: false });
-  assert.deepEqual([added.paymentRecords.length, added.paymentRecords[0].amount, '_markedPaid' in added.paymentRecords[0]], [1, 300000, false]);
+  assert.deepEqual([added.paymentRecords.length, added.paymentRecords[0].amount], [1, 300000]);
 
   const blank = { paymentRecords: [plan('2026-12-20', { note: '簽約' })] };
   await confirmPrompt(blank, { amount: null, existingRecordId: 'p', existingPlanned: true });

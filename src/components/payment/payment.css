@@ -1,0 +1,12 @@
+/* 繳款視窗共用：輸入框（與 mac-vfield 等高；手機 16px 以上，避免 iOS 點選時放大）與數字表格 */
+/* .date-input 疊加：蓋過 MacDateInput 自己的寬高 */
+.pay-input, .date-input.date-input.pay-date { width: 100%; min-width: 0; height: 34px; border: 1px solid #d8d8dd; border-radius: 9px; background: #fff; color: #1d1d1f; font: inherit; font-size: 14px; }
+.date-input.date-input.pay-date { max-width: none; }
+.pay-input { padding: 0 11px; }
+.pay-input:focus, .pay-date:focus-within { border-color: #0071e3; outline: none; box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.18); }
+.pay-input--num { text-align: right; font-variant-numeric: tabular-nums; }
+.pay-field { min-width: 0; }
+.pay-field > label, .pay-field > .pay-label { display: block; margin-bottom: 4px; color: #6e6e73; font-size: 12.5px; font-weight: 600; }
+.pay-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.pay-num { font-variant-numeric: tabular-nums; }
+@media (max-width: 899px) { .pay-input, .date-input.date-input.pay-date { height: 40px; font-size: 16px; } }

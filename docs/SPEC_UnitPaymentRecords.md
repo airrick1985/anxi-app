@@ -1,7 +1,7 @@
 # SPEC：戶別繳款紀錄（修改銷控）
 
 > 建立日期：2026-08-16
-> 狀態：已確認，待實作
+> 狀態：已實作；§4.3、§5、§10–§12 的儲存與後端已由 [SPEC_PaymentRecords.md](./SPEC_PaymentRecords.md) 取代（2026-12-24）
 > 相關檔案：`src/components/UnitDetailModal.vue`、`src/components/SalesInfoForm.vue`、`functions/index.js`
 > 參考樣板：[SPEC_LandParcelsInventory.md](./SPEC_LandParcelsInventory.md)（內嵌陣列 + Panel 元件模式）
 

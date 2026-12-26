@@ -6,10 +6,7 @@ const { SHEET_SYNC_SKIP_FIELD, newSheetSyncBatchId, shouldSkipSheetSync } = requ
 const {
   normalizePaymentReminderSettings, taipeiToday, isPaidRecord, isPlannedRecord,
 } = require('../utils/paymentRecordStatus');
-const {
-  paymentPayloadError, unpaidUpdateError, buildPaymentRecord, applyPaymentRecordUpdate, mergeRestoredPaymentRecords,
-  cancellationEventMillis, latestCancellationMillis,
-} = require('../utils/paymentProofRecord');
+const { mergeRestoredPaymentRecords, cancellationEventMillis, latestCancellationMillis } = require('../utils/restorePaymentRecords');
 const {
   MAX_FLEX_ITEMS, MAIL_TIMEOUT_MS, buildLineFlex, buildEmailHtml, buildEmailSubject, lineDueUrl, emailDueUrl, sendDigest,
   lineRetryKey, pushLine, buildTransporter,
@@ -754,101 +751,6 @@ test('runNow：建案未啟用時拒絕，已啟用時不受發送時段限制',
   assert.ok(deps.sent.length > 0);
 });
 
-test('paymentProofApi 驗證：舊呼叫方式不變、預計紀錄改驗證預計日', () => {
-  const paid = { action: 'addRecord', date: '2026-12-01', amount: 100 };
-  assert.equal(paymentPayloadError(paid), null);
-  assert.match(paymentPayloadError({ action: 'addRecord', date: 'x', amount: 100 }), /繳款日期/);
-  assert.match(paymentPayloadError({ action: 'addRecord', date: '2026-12-01', amount: 0 }), /繳款金額/);
-  assert.match(paymentPayloadError({ action: 'addRecord', date: '2026-12-01' }), /繳款金額/);
-  assert.match(paymentPayloadError({ action: 'addRecord', amount: 100, date: '' }), /繳款日期/);
-  assert.match(paymentPayloadError({ action: 'upload', date: '', amount: null }), /繳款日期/);
-  assert.match(paymentPayloadError({ action: 'rename', date: '', amount: null }), /繳款日期/);
-  assert.equal(paymentPayloadError({ action: 'deleteRecord' }), null);
-  assert.equal(paymentPayloadError({ action: 'trashFile' }), null);
-
-  const unpaid = { action: 'addRecord', date: '', amount: null, expectedDate: '2026-12-20', expectedAmount: 100 };
-  assert.equal(paymentPayloadError(unpaid), null);
-  assert.equal(paymentPayloadError({ ...unpaid, expectedAmount: null }), null);
-  assert.equal(paymentPayloadError({ ...unpaid, expectedDate: '' }), null);
-  assert.equal(paymentPayloadError({ ...unpaid, expectedDate: null }), null);
-  assert.match(paymentPayloadError({ ...unpaid, expectedDate: '2026-02-30' }), /預計繳款日/);
-  assert.match(paymentPayloadError({ ...unpaid, expectedAmount: 0 }), /預計金額/);
-  assert.match(paymentPayloadError({ ...unpaid, expectedAmount: 1.5 }), /預計金額/);
-  assert.match(paymentPayloadError({ ...unpaid, base64: 'abc' }), /憑證/);
-  assert.match(paymentPayloadError({ ...unpaid, planSource: 'x' }), /來源/);
-  assert.equal(paymentPayloadError({ ...unpaid, planSource: 'balance' }), null);
-  assert.equal(paymentPayloadError({ ...unpaid, planSource: 'contract' }), null);
-  assert.equal(paymentPayloadError({ ...unpaid, period: '訂金' }), null);
-  assert.equal(paymentPayloadError({ ...unpaid, period: null }), null);
-  assert.match(paymentPayloadError({ ...unpaid, period: 123 }), /期別/);
-  // updateRecord 未帶預計日要讀到紀錄才能判斷
-  assert.equal(paymentPayloadError({ action: 'updateRecord', date: '', amount: null }), null);
-});
-
-test('paymentProofApi 更新前檢查：未繳要有預計日或預計金額，有憑證要先移除', () => {
-  assert.match(unpaidUpdateError({ date: '2026-01-01', amount: 1 }, {}), /至少要填一個/);
-  assert.match(unpaidUpdateError({ expectedDate: '2026-12-20' }, { expectedDate: null }), /至少要填一個/);
-  assert.equal(unpaidUpdateError({ expectedDate: '2026-12-20' }, {}), null);
-  assert.match(unpaidUpdateError({ expectedDate: '2026-12-20', file: { fileId: 'f' } }, {}), /移除憑證/);
-  assert.equal(unpaidUpdateError({ expectedDate: '2026-12-20', file: { fileId: 'f' } }, { removeFile: true }), null);
-});
-
-test('新增紀錄：舊呼叫方式內容不變；預計紀錄金額不寫入 amount', () => {
-  const options = { id: 'pr', nowIso: 'now', file: null };
-  assert.deepEqual(buildPaymentRecord({ date: '2026-12-01', amount: 100, note: 'n' }, options), {
-    id: 'pr', date: '2026-12-01', amount: 100, note: 'n', file: null, createdAt: 'now', updatedAt: 'now',
-  });
-  assert.deepEqual(buildPaymentRecord({ date: '', amount: null, expectedDate: '2026-12-20', expectedAmount: 300, note: 'n' }, options), {
-    id: 'pr', date: '', amount: null, note: 'n', file: null, createdAt: 'now', updatedAt: 'now',
-    expectedDate: '2026-12-20', expectedAmount: 300, planSource: 'manual', paidAt: null, paidBy: null,
-  });
-  const withSource = buildPaymentRecord({ date: '', amount: null, expectedDate: '2026-12-20', planSource: 'template' }, options);
-  assert.equal(withSource.planSource, 'template');
-  assert.equal(withSource.expectedAmount, null);
-  const paidWithPlan = buildPaymentRecord({ date: '2026-12-01', amount: 100, expectedDate: '2026-11-30', paidBy: '王' }, options);
-  assert.equal(paidWithPlan.expectedDate, '2026-11-30');
-  assert.equal(paidWithPlan.paidAt, 'now');
-  assert.equal(paidWithPlan.paidBy, '王');
-});
-
-test('更新紀錄：預計欄位未帶保留、帶 null 清除，已繳狀態轉換才動 paidAt／paidBy', () => {
-  const options = { nowIso: 'now', file: null };
-  const planned = { id: 'p', expectedDate: '2026-12-20', expectedAmount: 300, planSource: 'batch', date: '', amount: null, note: 'n', file: null, createdAt: 'c' };
-
-  const paid = applyPaymentRecordUpdate(planned, { date: '2026-12-21', amount: 200, note: 'n', paidBy: '王' }, options);
-  assert.equal(paid.expectedDate, '2026-12-20');
-  assert.equal(paid.expectedAmount, 300);
-  assert.equal(paid.planSource, 'batch');
-  assert.equal(paid.amount, 200);
-  assert.equal(paid.paidAt, 'now');
-  assert.equal(paid.paidBy, '王');
-  assert.equal(paid.createdAt, 'c');
-
-  const edited = applyPaymentRecordUpdate({ ...paid, paidAt: 'old', paidBy: '李' }, { date: '2026-12-22', amount: 200, note: 'n', paidBy: '王' }, options);
-  assert.equal(edited.paidAt, 'old');
-  assert.equal(edited.paidBy, '李');
-
-  const reverted = applyPaymentRecordUpdate(paid, { date: '', amount: null, note: 'n' }, options);
-  assert.equal(reverted.date, '');
-  assert.equal(reverted.amount, null);
-  assert.equal(reverted.paidAt, null);
-  assert.equal(reverted.paidBy, null);
-  assert.equal(reverted.expectedDate, '2026-12-20');
-
-  const changed = applyPaymentRecordUpdate(planned, { date: '', amount: null, note: 'n', expectedDate: '2026-12-25', expectedAmount: null, planSource: null }, options);
-  assert.equal(changed.expectedDate, '2026-12-25');
-  assert.equal(changed.expectedAmount, null);
-  assert.equal(changed.planSource, null);
-  assert.ok(!('paidAt' in changed));
-
-  const cleared = applyPaymentRecordUpdate({ id: 'd', date: '2026-01-01', amount: 1, expectedDate: '2026-01-01' }, { date: '2026-01-01', amount: 1, expectedDate: null }, options);
-  assert.equal(cleared.expectedDate, null);
-
-  // 舊紀錄用舊方式更新：不新增任何欄位
-  const legacy = applyPaymentRecordUpdate({ id: 'd', date: '2026-01-01', amount: 1, note: '', file: null, createdAt: 'c' }, { date: '2026-01-02', amount: 2, note: 'x' }, options);
-  assert.deepEqual(legacy, { id: 'd', date: '2026-01-02', amount: 2, note: 'x', file: null, createdAt: 'c', updatedAt: 'now' });
-});
-
 test('後端狀態工具：台北時區跨日邊界', () => {
   assert.equal(taipeiToday(new Date('2026-12-16T15:59:59Z')), '2026-12-16');
   assert.equal(taipeiToday(new Date('2026-12-16T16:00:00Z')), '2026-12-17');
@@ -1329,25 +1231,6 @@ test('L9 寄信連線設有逾時，避免卡住整個排程', () => {
   }
 });
 
-test('L2 不存在的日曆日不可寫入已繳紀錄', () => {
-  assert.match(paymentPayloadError({ action: 'addRecord', date: '2026-02-30', amount: 100 }), /繳款日期/);
-  assert.match(paymentPayloadError({ action: 'updateRecord', date: '2026-13-01', amount: 100 }), /繳款日期/);
-  assert.match(paymentPayloadError({ action: 'upload', date: '2026-02-30', amount: 100 }), /繳款日期/);
-  assert.equal(paymentPayloadError({ action: 'addRecord', date: '2028-02-29', amount: 100 }), null);
-});
-
-test('L3 日期有值但金額空白的舊紀錄用舊方式更新，不會多寫 paidAt／paidBy', () => {
-  const options = { nowIso: 'now', file: null };
-  const legacy = { id: 'd', date: '2026-01-01', amount: null, note: '', file: null, createdAt: 'c' };
-  const updated = applyPaymentRecordUpdate(legacy, { date: '2026-01-02', amount: 500, note: 'x', paidBy: '王' }, options);
-  assert.deepEqual(updated, { id: 'd', date: '2026-01-02', amount: 500, note: 'x', file: null, createdAt: 'c', updatedAt: 'now' });
-
-  const planned = { ...legacy, expectedDate: '2026-01-01' };
-  const converted = applyPaymentRecordUpdate(planned, { date: '2026-01-02', amount: 500, note: 'x', paidBy: '王' }, options);
-  assert.equal(converted.paidAt, 'now');
-  assert.equal(converted.paidBy, '王');
-});
-
 test('N1 復原退戶合併：以備份為主，只保留最近一次退戶之後新增的紀錄', () => {
   const cutoff = Date.UTC(2026, 8, 1);
   const before = '2026-06-01T00:00:00.000Z';
@@ -1690,26 +1573,6 @@ test('假 DB 與真 SDK 一樣對 undefined 丟錯、支援 array-contains', asy
   assert.deepEqual(snap.docs.map(d => d.id), ['1']);
 });
 
-test('期別：新增時有值才寫入，編輯未帶保留、帶值或 null 才改', () => {
-  const options = { id: 'x', nowIso: 'now', file: null };
-  assert.equal('period' in buildPaymentRecord({ date: '2026-12-01', amount: 100, note: 'n' }, options), false);
-  assert.equal(buildPaymentRecord({ date: '2026-12-01', amount: 100, note: 'n', period: ' 訂金 ' }, options).period, '訂金');
-
-  const current = { id: 'x', date: '2026-12-01', amount: 100, note: '小訂', period: '訂金', file: null };
-  const fields = { date: '2026-12-01', amount: 100, note: '小訂' };
-  assert.equal(applyPaymentRecordUpdate(current, fields, options).period, '訂金');
-  assert.equal(applyPaymentRecordUpdate(current, { ...fields, period: '簽約金' }, options).period, '簽約金');
-  assert.equal(applyPaymentRecordUpdate(current, { ...fields, period: null }, options).period, '');
-});
-
-test('憑證檔名文字：期別加備註，缺一邊也可以', () => {
-  const { paymentProofFileLabel } = require('../utils/paymentProofRecord');
-  assert.equal(paymentProofFileLabel('訂金', '小訂'), '訂金 小訂');
-  assert.equal(paymentProofFileLabel('', '小訂'), '小訂');
-  assert.equal(paymentProofFileLabel('訂金', ''), '訂金');
-  assert.equal(paymentProofFileLabel(undefined, null), '');
-});
-
 test('批次新增：寫入期別與備註，同一天同一期別略過，舊資料比對備註', async () => {
   const seed = {
     'projects/p1': {},
@@ -1736,47 +1599,6 @@ test('到期項目帶期別；通知文字顯示期別（備註），舊資料�
   assert.equal(paymentPeriodLabel({ period: '訂金', note: '' }), '訂金');
   assert.equal(paymentPeriodLabel({ note: '第 3 期工程款' }), '第 3 期工程款');
   assert.equal(paymentPeriodLabel({}), '');
-});
-
-test('預計日留空：有預計金額可新增；預計日與金額都沒有要擋；日期格式錯仍擋', () => {
-  const unpaid = { action: 'addRecord', date: '', amount: null };
-  assert.equal(paymentPayloadError({ ...unpaid, expectedAmount: 100 }), null);
-  assert.equal(paymentPayloadError({ ...unpaid, expectedDate: '', expectedAmount: 100 }), null);
-  assert.equal(paymentPayloadError({ ...unpaid, expectedDate: null, expectedAmount: 100 }), null);
-  assert.equal(paymentPayloadError({ ...unpaid, expectedDate: '2026-12-20' }), null);
-  assert.match(paymentPayloadError(unpaid), /至少要填一個/);
-  assert.match(paymentPayloadError({ ...unpaid, expectedDate: '', expectedAmount: null }), /至少要填一個/);
-  assert.match(paymentPayloadError({ ...unpaid, expectedDate: '2026/12/20', expectedAmount: 100 }), /格式/);
-});
-
-test('預計日留空：新增後判定為預計繳款，不算已繳', () => {
-  const { isPlannedRecord, isPaidRecord } = require('../utils/paymentRecordStatus');
-  const record = buildPaymentRecord({ date: '', amount: null, expectedAmount: 100, period: '訂金', planSource: 'contract' }, { id: 'x', nowIso: 'now', file: null });
-  assert.deepEqual([record.expectedDate, record.expectedAmount, record.planSource, record.date, record.amount], [undefined, 100, 'contract', '', null]);
-  assert.equal(isPlannedRecord(record), true);
-  assert.equal(isPaidRecord(record), false);
-  const noSource = buildPaymentRecord({ date: '', amount: null, expectedAmount: 100 }, { id: 'y', nowIso: 'now', file: null });
-  assert.equal(noSource.planSource, 'manual');
-  assert.equal(isPlannedRecord(noSource), true);
-});
-
-test('預計日留空：編輯可清除日期；日期和金額都清掉要擋', () => {
-  const current = { id: 'x', date: '', amount: null, expectedDate: '2026-12-20', expectedAmount: 100, planSource: 'manual', file: null };
-  assert.equal(unpaidUpdateError(current, { expectedDate: null }), null);
-  assert.equal(unpaidUpdateError(current, { expectedAmount: null }), null);
-  assert.match(unpaidUpdateError(current, { expectedDate: null, expectedAmount: null }), /至少要填一個/);
-  assert.match(unpaidUpdateError({ ...current, expectedAmount: null }, { expectedDate: '' }), /至少要填一個/);
-  const updated = applyPaymentRecordUpdate(current, { date: '', amount: null, note: '', expectedDate: '' }, { nowIso: 'now', file: null });
-  assert.equal(updated.expectedDate, null);
-});
-
-test('改回預計：原本沒有來源標記也判定為預計，沒有日期時要有金額', () => {
-  const { isPlannedRecord } = require('../utils/paymentRecordStatus');
-  const paid = { id: 'x', date: '2026-12-01', amount: 100, expectedAmount: 100, note: '', file: null };
-  const reverted = applyPaymentRecordUpdate(paid, { date: '', amount: null, note: '' }, { nowIso: 'now', file: null });
-  assert.equal(reverted.planSource, 'manual');
-  assert.equal(isPlannedRecord(reverted), true);
-  assert.match(unpaidUpdateError({ ...paid, expectedAmount: null }, {}), /至少要填一個/);
 });
 
 test('預計日留空：不發提醒，到期清單列在最後並標示未定日期', async () => {

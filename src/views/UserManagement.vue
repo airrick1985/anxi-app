@@ -1610,6 +1610,14 @@ const permissionCategories = [
     keywords: ['驗屋', '客變', '戶別資料總表', '交屋結算']
   },
   {
+    id: 'signedCustomer', // 要排在「客資管理」前面：依關鍵字比對，「簽約客戶管理」也含有「客戶管理」
+    label: '簽約客戶',
+    icon: 'mdi-account-heart',
+    color: 'green-darken-2',
+    tone: '#248a3d',
+    keywords: ['簽約客戶']
+  },
+  {
     id: 'customer',
     label: '客資管理',
     icon: 'mdi-account-group',
