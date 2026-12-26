@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ANXI ｜ 登入頁與首頁圖示提案</title>
+<style>
+  :root {
+    font-family: "PingFang TC", "Microsoft JhengHei", sans-serif;
+    color: #172a39;
+    background: #f4f6f8;
+    -webkit-font-smoothing: antialiased;
+  }
+  * { box-sizing: border-box }
+  body, h1, h2, p { margin: 0 }
+  [hidden] { display: none !important }
+  button { appearance: none; background: none; color: inherit; border: 0; font: inherit; padding: 0; cursor: pointer }
+  button:focus-visible { outline: 3px solid #008d88; outline-offset: -3px }
+  .icon { width: 100%; aspect-ratio: 1; display: block; overflow: visible; flex-shrink: 0 }
+  .icon-C { filter: drop-shadow(0 2px 2px #3831a426) }
+  .icon-D { filter: drop-shadow(0 2px 1px #153b4f21) }
+  .icon-E { filter: url(#sticker) drop-shadow(0 1.5px 1.5px #20304c45) }
+  main { max-width: 1296px; margin: auto; padding: 32px 44px 24px }
+  header, nav, .brand, .toolbar, .tabs, footer, .style-name, .detail-label { display: flex; align-items: center }
+  header, .toolbar, footer, .detail-label { justify-content: space-between }
+  .brand { gap: 24px }
+  .brand img { width: 126px; opacity: .94 }
+  h1 { padding-left: 24px; font-size: 24px; font-weight: 650; line-height: 1.3; border-left: 1px solid #cdd6dc; letter-spacing: .04em }
+  nav { padding: 4px; background: #e5ebef; border-radius: 12px; gap: 3px }
+  nav button { color: #576979; border-radius: 9px; font-size: 14px; font-weight: 600; padding: 9px 19px }
+  nav button[aria-pressed="true"] { background: #152d40; color: white; box-shadow: 0 2px 4px #18294122 }
+  .toolbar { margin: 24px 0 15px; gap: 12px }
+  .tabs { gap: 6px; flex-wrap: wrap }
+  .tabs button { padding: 8px 14px; border-radius: 20px; color: #576979; font-weight: 500; font-size: 14px }
+  .tabs button:hover { background: #e7ecee }
+  .tabs button[aria-pressed="true"] { background: #d6eeea; color: #00635e; font-weight: 650 }
+  .hint, footer { font-size: 13px; color: #5d7180; line-height: 1.6 }
+  .matrix, .scene {
+    border-radius: 20px;
+    overflow: hidden;
+    background: white;
+    box-shadow: 0 4px 18px #14354807;
+    border: 1px solid #dde4e9;
+  }
+  .head, .row { display: grid; grid-template-columns: 238px repeat(var(--n),minmax(0,1fr)) 40px; align-items: center }
+  .head { background: #f9fbfc; font-size: 14px; text-align: center; font-weight: 550; color: #485f70; padding: 17px 0 }
+  .head span:first-child { text-align: left; padding-left: 30px }
+  .matrix.dense .head span { font-size: 12px; text-wrap: balance }
+  .matrix.dense .head span:not(:first-child) { padding: 0 2px }
+  .matrix.shared :is(.head,.row) > :is(:nth-child(6),:nth-child(10),:nth-child(12)) {
+    border-left: 1px solid #dde4e9;
+  }
+  .row { width: 100%; position: relative; text-align: left; border-top: 1px solid #e5ebef; min-height: 116px }
+  .style-name { gap: 17px; text-align: left; padding-left: 28px; line-height: 1.5 }
+  .letter { font: 600 23px/1.05 "Helvetica Neue", Arial, sans-serif; letter-spacing: -.02em; color: #91a1ad }
+  .style-name b { font-size: 18px; font-weight: 650; letter-spacing: .05em }
+  .style-name small { display: block; margin-top: 5px; font-size: 12px; color: #647888 }
+  .sample { display: grid; place-items: center; gap: 6px; font-size: 11px; color: #536b7b }
+  .sample .icon { width: min(74px, 77%) }
+  .sample span { display: none }
+  .arrow { display: block; height: 10px; width: 10px; transform: rotate(45deg); border: solid #92a2ad; border-width: 1.7px 1.7px 0 0 }
+  @media (hover:hover) {
+    .row:hover { background: #f3faf9 }
+    .row:hover .letter, .row:hover b { color: #00726b }
+    .row:hover .arrow { border-color: #00726b }
+    .tile:hover { transform: translateY(-5px); background-color: #ffffff70 }
+  }
+  footer { margin-top: 16px; gap: 8px; flex-wrap: wrap }
+  .style-tabs button { display: flex; gap: 8px; align-items: center }
+  .style-tabs b { font-family: Arial,sans-serif }
+  .scene { display: grid; grid-template-columns: minmax(320px, .95fr) minmax(584px, 1.8fr); gap: 44px; padding: 44px; align-items: center;
+    background: linear-gradient(#0000004d, #0000), url('../../src/assets/login-bg.webp') center/cover;
+    color: #080d12; border: 0 }
+  .login { width: 100%; max-width: 390px; justify-self: center; padding: 32px 32px 26px;
+    background: #fff6; border-radius: 20px; backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px);
+    border: 1px solid #fff3; box-shadow: 0 8px 32px #1f268726; text-align: center }
+  .login img { width: 70%; max-width: 220px; display: block; margin: 0 auto 14px }
+  .login p { font-size: 15px; font-weight: 600; letter-spacing: .17em; margin: 0 0 34px; color: #16191e }
+  .login .icon { width: 23px }
+  .field, .enter, .recovery, .shortcut { display: flex; align-items: center; gap: 10px }
+  .field { width: 100%; background: #ffffff4d; border: 1px solid #0006; border-radius: 12px; height: 52px;
+    padding: 0 8px 0 14px; margin-bottom: 16px; color: #555e66 }
+  .field button { padding: 8px; margin-left: auto }
+  .enter { margin: 24px 0 22px; background: #090c0f; color: white; height: 50px; justify-content: center;
+    border-radius: 10px; font-size: 17px; font-weight: 600; letter-spacing: 3px; box-shadow: 0 4px 15px #0003 }
+  .enter .icon { filter: brightness(0) invert(1); width: 21px }
+  .enter .icon-A path { fill: none }
+  .recovery, .shortcut { width: fit-content; justify-content: center; margin: 14px auto 0; font-size: 14px }
+  .shortcut { height: 37px; padding: 0 15px; border-radius: 5px; border: 1px solid #273239 }
+  .recovery .icon, .shortcut .icon { width: 20px }
+  .tiles { display: grid; justify-content: center; grid-template-columns: repeat(5,84px); gap: 30px }
+  .tile { width: 84px; height: 84px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; background: #fff3; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+    border: 2px solid #fff3; border-radius: 12px; box-shadow: 0 8px 32px #1f268726;
+    font-size: .7rem; font-weight: 500; color: black; white-space: nowrap; transition: transform .2s }
+  .tile .icon { width: 42px; margin-bottom: 8.4px; opacity: .8; filter: drop-shadow(1px 1px 1px #0003) }
+  .tile .icon-E { filter: url(#sticker) drop-shadow(1px 1px 1px #0003) }
+  dialog { width: min(760px,94%); border: 0; padding: 24px; color: inherit; border-radius: 18px; box-shadow: 0 15px 80px #14253836 }
+  dialog::backdrop { background: #182b3c80 }
+  .detail-label { padding: 0 4px 16px; border-bottom: 1px solid #e1e6ed }
+  .detail-label h2 { font-size: 19px }
+  .detail-label button { color: #486273; padding: 6px 8px; font-size: 14px }
+  #detail-options { display: grid; grid-template-columns: repeat(5,1fr); gap: 6px; margin-top: 20px }
+  #detail-options button { display: grid; justify-items: center; gap: 12px; padding: 16px 0; border-radius: 12px; font-size: 13px }
+  #detail-options button:hover, #detail-options button[aria-pressed=true] { background: #e8f5f4 }
+  #detail-options .icon { width: min(90%,88px) }
+  @media(max-width:1120px) {
+    main { padding: 26px 24px }
+    .head, .row { grid-template-columns: 204px repeat(var(--n),minmax(0,1fr)) 30px }
+    .style-name { padding-left: 18px; gap: 12px }
+    .head span:first-child { padding-left: 18px }
+    .style-name small { font-size: 11px }
+    .head { font-size: 12px }
+    .row { min-height: 102px }
+    .scene { grid-template-columns: minmax(300px,1fr) 540px; padding: 36px 20px; gap: 20px }
+    .login { padding: 28px 22px 24px }
+    .toolbar { flex-wrap: wrap }
+    .tabs { gap: 2px }
+    .tabs button { padding: 8px 11px }
+  }
+  @media(max-width:950px) {
+    .scene { grid-template-columns: 1fr }
+    .brand { gap: 14px }
+    .brand img { width: 94px }
+    h1 { font-size: 20px; padding-left: 14px }
+    nav button { padding: 7px 13px }
+    .style-name small { display: none }
+    .style-name { gap: 8px }
+    .style-name b, .letter { font-size: 15px }
+    .head, .row { grid-template-columns: 130px repeat(var(--n),minmax(0,1fr)) 22px }
+    .row { min-height: 88px }
+    .head { font-size: 11px }
+    .matrix.dense .head span { font-size: 11px }
+    .hint { font-size: 12px }
+  }
+  @media(max-width:760px) {
+    main { max-width: 610px; padding: 22px 14px }
+    header { gap: 20px; align-items: stretch; flex-direction: column }
+    .brand { justify-content: center }
+    nav { justify-content: stretch }
+    nav button { flex: 1; padding: 9px }
+    .toolbar { margin: 14px 0; gap: 8px }
+    .tabs { width: 100%; padding: 0 0 3px }
+    .tabs button { font-size: 13px; padding: 8px 4px }
+    #groups { display: grid; grid-template-columns: repeat(12,1fr); row-gap: 4px }
+    #groups button { grid-column: span 3 }
+    #groups button:nth-child(n+5) { grid-column: span 4 }
+    .head { display: none }
+    .matrix { display: grid; gap: 14px; background: none; border: 0; box-shadow: none; border-radius: 0 }
+    .row { display: flex; flex-wrap: wrap; background: white; gap: 16px 0; padding: 16px 8px 20px;
+      border: 1px solid #dfe6eb; border-radius: 16px; align-items: start; justify-content: center }
+    .style-name { width: 100%; padding: 0 7px 12px; border-bottom: 1px solid #e9edef; gap: 10px }
+    .style-name b, .letter { font-size: 16px }
+    .style-name small { display: inline; padding-left: 10px; letter-spacing: 0 }
+    .arrow { position: absolute; top: 23px; right: 18px }
+    .sample { flex: 0 0 25%; font-size: 11px }
+    .matrix.shared .row > .sample:nth-child(n) { border: 0 }
+    .sample .icon { width: min(60px,85%) }
+    .row[data-count="6"] .sample { flex-basis: 33.33% }
+    .scene { gap: 38px; padding: 22px 12px 36px }
+    .tiles { grid-template-columns: repeat(auto-fit,84px); gap: 24px clamp(12px,5vw,30px) }
+    .login p { font-size: 13px }
+    .login { padding: 26px 18px 24px }
+    .sample span { display: block }
+    footer { font-size: 12px }
+    .style-tabs { display: grid; grid-template-columns: repeat(5,1fr) }
+    .style-tabs button { flex-direction: column; font-size: 11px; padding: 8px 0; gap: 2px }
+    .style-tabs button b { font-size: 15px }
+    .style-tabs button[aria-pressed=true] { border-radius: 10px }
+    dialog { padding: 15px 10px }
+    #detail-options button { gap: 8px; font-size: 11px }
+    #detail-options button b { display: block; margin-bottom: 3px }
+  }
+  @media(max-width:370px) {
+    .style-name small { display: none }
+    .brand img { width: 80px }
+    h1 { font-size: 18px }
+    .sample { font-size: 10px }
+    #groups button { font-size: 12px; padding: 8px 0 }
+    .login p { letter-spacing: .1em }
+  }
+  @media(prefers-reduced-motion:reduce) { .tile { transition: none } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <filter id="sticker" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+      <feMorphology in="SourceAlpha" operator="dilate" radius="2" result="rim"/>
+      <feFlood flood-color="#fff" result="paper"/>
+      <feComposite in="paper" in2="rim" operator="in" result="outline"/>
+      <feMerge><feMergeNode in="outline"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+</svg>
+<main>
+  <header>
+    <div class="brand"><img src="../../src/assets/images/anxi-logo-full.webp" alt="ANXI 安熙智慧"><h1>登入頁與首頁圖示</h1></div>
+    <nav aria-label="檢視方式">
+      <button id="overview" aria-pressed="true">五款比較</button>
+      <button id="context" aria-pressed="false">頁面預覽</button>
+    </nav>
+  </header>
+  <section id="compare">
+    <div class="toolbar">
+      <div class="tabs" id="groups" role="group" aria-label="功能分類"></div>
+      <p class="hint">點選任一款，查看登入頁與完整首頁</p>
+    </div>
+    <div class="matrix"></div>
+  </section>
+  <section id="preview" hidden>
+    <div class="toolbar">
+      <div class="tabs style-tabs" id="styles" role="group" aria-label="選擇風格"></div>
+      <p class="hint">點選首頁圖示，單獨比較五款設計</p>
+    </div>
+    <div class="scene">
+      <div class="login" aria-label="登入頁示意">
+        <img src="../../src/assets/images/anxi-logo-full.webp" alt="ANXI 安熙智慧">
+        <p>安熙智慧建案管理系統</p>
+        <div id="fields"></div>
+      </div>
+      <div class="tiles" aria-label="首頁全部功能"></div>
+    </div>
+  </section>
+  <footer><span id="note">首頁 25 項功能各有專屬圖示，登入頁另有 10 款操作圖示。</span><span>ANXI　／　安熙智慧建案管理系統</span></footer>
+</main>
+<dialog aria-labelledby="detail-heading">
+  <div class="detail-label"><h2 id="detail-heading"></h2><button id="close">關閉</button></div>
+  <div id="detail-options"></div>
+</dialog>
+<script src="./feature-icons.js"></script>
+<script>
+const groups = {
+  '精選': ['loginLock','salesSystem','quoteSystem','customerSystem','inspectionSystem','ViewingReservation','lineAi'],
+  '原共用圖示': ['customerSystem','trialLeads','customerCare','prospecting','UserManagement','adminToolsCenter','aiAssistantAdmin','lineAiAdmin','messageCenter','lineAi','inspectionTimetable','bookingTest'],
+  '登入頁': Object.keys(loginIcons),
+  '建案與銷售': ['salesSystem','quoteSystem','designChangeSystem','inspectionSystem','inspectionReportManager','inspectionTimetable','ViewingReservation'],
+  '客戶與預約': ['customerSystem','trialLeads','customerCare','prospecting','ViewingReservation','myViewingReservation','bookingTest'],
+  '帳號與管理': ['userProfile','UserManagement','adminToolsCenter','backupManagement','subscriptionManagement','subscriptionStatus'],
+  '訊息與 AI': ['messageCenter','sendMessage','smsMonitor','aiAssistantAdmin','lineAi','lineAiAdmin']
+}
+const $ = selector => document.querySelector(selector)
+let currentStyle = 'A'
+let showPassword = false
+const initialNote = $('#note').textContent
+const sharedNote = '這 12 個功能原本共用 4 張圖，每款提案都為它們分別設計了圖示。'
+const letterOptions = Object.keys(styles)
+function setActive(selector, value) {
+  document.querySelectorAll(selector+' button').forEach(b=>b.setAttribute('aria-pressed',String(b.value===value)))
+}
+function compare(groupName) {
+  setActive('#groups',groupName)
+  const ids = groups[groupName]
+  const shared = groupName==='原共用圖示'
+  $('.matrix').classList.toggle('shared',shared)
+  $('.matrix').classList.toggle('dense',ids.length>7)
+  $('#note').textContent = shared ? sharedNote : initialNote
+  $('.matrix').style.setProperty('--n',ids.length)
+  const header = '<div class="head"><span>設計風格</span>'+ids.map(id=>'<span>'+labels[id]+'</span>').join('')+'</div>'
+  $('.matrix').innerHTML = header + letterOptions.map(s=>{
+    const [title,caption] = styles[s]
+    const samples = ids.map(id=>`<span class="sample">${icon(s,id)}<span>${labels[id]}</span></span>`).join('')
+    return `<button class="row" data-count="${ids.length}" value="${s}" aria-label="預覽 ${s} ${title}">
+      <span class="style-name"><span class="letter">${s}</span><span><b>${title}</b><small>${caption}</small></span></span>
+      ${samples}<span class="arrow" aria-hidden="true"></span></button>`
+  }).join('')
+  document.querySelectorAll('.row').forEach(b=>b.onclick=()=>openPreview(b.value))
+}
+function changeView(preview) {
+  $('#preview').hidden = !preview
+  $('#compare').hidden = preview
+  $('#overview').setAttribute('aria-pressed',String(!preview))
+  $('#context').setAttribute('aria-pressed',String(preview))
+  $('#note').textContent = preview ? '首頁圖示 42 px，按鈕 84 px。此為外觀示意，未連接登入服務。' :
+    $('.matrix').classList.contains('shared') ? sharedNote : initialNote
+  window.scrollTo(0,0)
+}
+function paintLogin() {
+  const glyph = id => icon(currentStyle,id)
+  const visibility = showPassword ? 'hide' : 'show'
+  $('#fields').innerHTML = `
+    <div class="field">${glyph('loginPhone')}手機號碼</div>
+    <div class="field">${glyph('loginLock')}${showPassword?'ANXI':'密碼'}<button aria-label="${labels[visibility]}" id="eye">${glyph(visibility)}</button></div>
+    <div class="enter">${glyph('enter')}登入</div>
+    <div class="recovery">${glyph('recover')}忘記密碼？</div>
+    <div class="shortcut">${glyph('install')}建立 APP 捷徑</div>`
+  $('#eye').onclick = () => {
+    showPassword = !showPassword
+    paintLogin()
+    $('#eye').focus({preventScroll:true})
+  }
+}
+function openPreview(s) {
+  currentStyle = s
+  if ($('#preview').hidden) changeView(true)
+  setActive('#styles',s)
+  paintLogin()
+  $('.tiles').innerHTML = Object.entries(homeIcons).map(([id,label]) =>
+    `<button class="tile" value="${id}" aria-label="比較${label}圖示">${icon(s,id)}${label}</button>`).join('')
+  document.querySelectorAll('.tile').forEach(b=>b.onclick=()=>inspect(b.value))
+}
+function inspect(id) {
+  $('#detail-heading').textContent = labels[id]
+  $('#detail-options').innerHTML=letterOptions.map(s=>
+    `<button value="${s}" aria-pressed="${s===currentStyle}">${icon(s,id)}<span><b>${s}</b> ${styles[s][0]}</span></button>`).join('')
+  document.querySelectorAll('#detail-options button').forEach(b=>b.onclick=()=>{
+    $('dialog').close()
+    openPreview(b.value)
+    $('.tile[value="'+id+'"]').focus({preventScroll:true})
+  })
+  $('dialog').showModal()
+}
+$('#groups').innerHTML=Object.keys(groups).map(name=>`<button value="${name}">${name}</button>`).join('')
+$('#styles').innerHTML=letterOptions.map(s=>`<button value="${s}"><b>${s}</b>${styles[s][0]}</button>`).join('')
+document.querySelectorAll('#groups button').forEach(b=>b.onclick=()=>compare(b.value))
+document.querySelectorAll('#styles button').forEach(b=>b.onclick=()=>openPreview(b.value))
+$('#overview').onclick=()=>changeView(false)
+$('#context').onclick=()=>openPreview(currentStyle)
+$('#close').onclick=()=>$('dialog').close()
+$('dialog').onclick=event=>{ if(event.target===$('dialog')) $('dialog').close() }
+compare('精選')
+</script>
+</body>
+</html>

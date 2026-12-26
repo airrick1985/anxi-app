@@ -1,48 +1,54 @@
-// 引入所有需要的圖片
-import databaseIcon from '@/assets/icons/database.png';
-import subscriptionIcon from '@/assets/icons/subscription.png';
-import userManagementIcon from '@/assets/icons/user-management.png';
-import statusIcon from '@/assets/icons/status.png';
-import emailIcon from '@/assets/icons/email.png';
-import sendEmailIcon from '@/assets/icons/send-email.png';
-import propertyIcon from '@/assets/icons/property.png';
-import priceIcon from '@/assets/icons/price.png';
-import tableIcon from '@/assets/icons/table.png';
-import customerIcon from '@/assets/icons/customer.png';
-import blueprintIcon from '@/assets/icons/blueprint.png';
-import inspectionCalenderIcon from '@/assets/icons/inspection-calender .png';
-import reservationCalenderIcon from '@/assets/icons/reservation-calender.png';
-import scheduleIcon from '@/assets/icons/schedule.png';
-import profileIcon from '@/assets/icons/profile.png';
-import SMSIcon from '@/assets/icons/SMS.png';
-import fileIcon from '@/assets/icons/file.png';
-
+import userProfileIcon from '@/assets/icons/glass/home/user-profile.svg';
+import backupManagementIcon from '@/assets/icons/glass/home/backup-management.svg';
+import subscriptionManagementIcon from '@/assets/icons/glass/home/subscription-management.svg';
+import userManagementIcon from '@/assets/icons/glass/home/user-management.svg';
+import subscriptionStatusIcon from '@/assets/icons/glass/home/subscription-status.svg';
+import messageCenterIcon from '@/assets/icons/glass/home/message-center.svg';
+import sendMessageIcon from '@/assets/icons/glass/home/send-message.svg';
+import inspectionSystemIcon from '@/assets/icons/glass/home/inspection-system.svg';
+import quoteSystemIcon from '@/assets/icons/glass/home/quote-system.svg';
+import salesSystemIcon from '@/assets/icons/glass/home/sales-system.svg';
+import customerSystemIcon from '@/assets/icons/glass/home/customer-system.svg';
+import designChangeSystemIcon from '@/assets/icons/glass/home/design-change-system.svg';
+import inspectionTimetableIcon from '@/assets/icons/glass/home/inspection-timetable.svg';
+import inspectionReportManagerIcon from '@/assets/icons/glass/home/inspection-report-manager.svg';
+import viewingReservationIcon from '@/assets/icons/glass/home/viewing-reservation.svg';
+import myViewingReservationIcon from '@/assets/icons/glass/home/my-viewing-reservation.svg';
+import smsMonitorIcon from '@/assets/icons/glass/home/sms-monitor.svg';
+import adminToolsCenterIcon from '@/assets/icons/glass/home/admin-tools-center.svg';
+import trialLeadsIcon from '@/assets/icons/glass/home/trial-leads.svg';
+import aiAssistantAdminIcon from '@/assets/icons/glass/home/ai-assistant-admin.svg';
+import customerCareIcon from '@/assets/icons/glass/home/customer-care.svg';
+import lineAiIcon from '@/assets/icons/glass/home/line-ai.svg';
+import lineAiAdminIcon from '@/assets/icons/glass/home/line-ai-admin.svg';
+import prospectingIcon from '@/assets/icons/glass/home/prospecting.svg';
+import bookingTestIcon from '@/assets/icons/glass/home/booking-test.svg';
 
 export const homeFeatures = [
 
  { 
     id: 'userProfile', 
     text: '個人資料', 
-    icon: profileIcon, 
+    icon: userProfileIcon,
     permissionType: 'loggedIn', // 權限類型：只要登入就可見
     nav: { name: 'UserProfile' } // 導航目標：UserProfile 頁面
   },
    { 
     id: 'backupManagement', 
     text: '資料庫管理', 
-    icon: databaseIcon, // 請替換為您的圖示
+    icon: backupManagementIcon,
     permissionType: 'system', 
     permissionArgs: ['超級管理員'], // 權限檢查，只檢查 roles 是否包含 '超級管理員'
     nav: { name: 'BackupManagement' } 
   },
-  { id: 'subscriptionManagement', text: '訂閱管理', icon: subscriptionIcon, permissionType: 'system', permissionArgs: ['系統管理員', '超級管理員'], nav: { name: 'SubscriptionManagement' } },
+  { id: 'subscriptionManagement', text: '訂閱管理', icon: subscriptionManagementIcon, permissionType: 'system', permissionArgs: ['系統管理員', '超級管理員'], nav: { name: 'SubscriptionManagement' } },
   { id: 'UserManagement', text: '人員管理', icon: userManagementIcon, permissionType: 'system', permissionArgs: ['人員管理'], nav: { name: 'UserManagement' } },
-  { id: 'subscriptionStatus', text: '訂閱查詢', icon: statusIcon, permissionType: 'system', permissionArgs: ['訂閱查詢'], nav: { name: 'SubscriptionStatus' } },
-  { id: 'messageCenter', text: '訊息中心', icon: emailIcon, permissionType: 'loggedIn', nav: { name: 'MessageCenter' } },
-  { id: 'sendMessage', text: '發送訊息', icon: sendEmailIcon, permissionType: 'getter', permissionArgs: ['canSendMessage'], nav: { name: 'SendMessage' } },
-  { id: 'inspectionSystem', text: '驗屋系統', icon: propertyIcon, permissionType: 'system', permissionArgs: ['驗屋系統'],  nav: { name: 'InspectionConsole' } },
-  { id: 'quoteSystem', text: '報價系統', icon: priceIcon, permissionType: 'system', permissionArgs: ['報價系統'], nav: { name: 'QuoteSystemEntry', query: { viewMode: 'quote' } } },
-  { id: 'salesSystem', text: '銷控系統', icon: tableIcon, permissionType: 'system', permissionArgs: ['銷控系統'], nav: { name: 'SalesControlSystemEntry', query: { viewMode: 'sales' } } },
+  { id: 'subscriptionStatus', text: '訂閱查詢', icon: subscriptionStatusIcon, permissionType: 'system', permissionArgs: ['訂閱查詢'], nav: { name: 'SubscriptionStatus' } },
+  { id: 'messageCenter', text: '訊息中心', icon: messageCenterIcon, permissionType: 'loggedIn', nav: { name: 'MessageCenter' } },
+  { id: 'sendMessage', text: '發送訊息', icon: sendMessageIcon, permissionType: 'getter', permissionArgs: ['canSendMessage'], nav: { name: 'SendMessage' } },
+  { id: 'inspectionSystem', text: '驗屋系統', icon: inspectionSystemIcon, permissionType: 'system', permissionArgs: ['驗屋系統'],  nav: { name: 'InspectionConsole' } },
+  { id: 'quoteSystem', text: '報價系統', icon: quoteSystemIcon, permissionType: 'system', permissionArgs: ['報價系統'], nav: { name: 'QuoteSystemEntry', query: { viewMode: 'quote' } } },
+  { id: 'salesSystem', text: '銷控系統', icon: salesSystemIcon, permissionType: 'system', permissionArgs: ['銷控系統'], nav: { name: 'SalesControlSystemEntry', query: { viewMode: 'sales' } } },
   
 
 
@@ -51,22 +57,22 @@ export const homeFeatures = [
   { 
     id: 'customerSystem', 
     text: '客資系統', 
-    icon: customerIcon, 
+    icon: customerSystemIcon,
     permissionType: 'anySystem', // 使用 'anySystem'
     permissionArgs: ['客資系統-櫃台', '客資系統-銷售'], // 檢查這兩個權限
     nav: { name: 'CustomerSystemEntry' } // 導向新的路由入口
   },
   // ✓ END: 新增按鈕
 
-  { id: 'designChangeSystem', text: '客變系統', icon: blueprintIcon, permissionType: 'system', permissionArgs: ['客變系統'], nav: null },
-  { id: 'inspectionTimetable', text: '驗屋預約', icon: inspectionCalenderIcon, permissionType: 'anySystem', permissionArgs:  ['驗屋預約管理-修改', '驗屋預約管理-檢視'], nav: { name: 'ProjectSelector' }
+  { id: 'designChangeSystem', text: '客變系統', icon: designChangeSystemIcon, permissionType: 'system', permissionArgs: ['客變系統'], nav: null },
+  { id: 'inspectionTimetable', text: '驗屋預約', icon: inspectionTimetableIcon, permissionType: 'anySystem', permissionArgs:  ['驗屋預約管理-修改', '驗屋預約管理-檢視'], nav: { name: 'ProjectSelector' }
   },
 
   // 驗屋報告管理：獨立權限、獨立入口
   {
     id: 'inspectionReportManager',
     text: '驗屋報告',
-    icon: fileIcon,
+    icon: inspectionReportManagerIcon,
     permissionType: 'system',
     permissionArgs: ['驗屋報告管理'],
     nav: { name: 'InspectionReportManager' }
@@ -74,7 +80,7 @@ export const homeFeatures = [
    { 
     id: 'ViewingReservation', 
     text: '賞屋預約', 
-    icon: reservationCalenderIcon, 
+    icon: viewingReservationIcon,
     permissionType: 'anySystem', // 使用 'anySystem'
     permissionArgs: ['客資系統-櫃台', '客資系統-銷售'], // 檢查這兩個權限
     nav: { name: 'ViewingReservationCalendarEntry' } // 導向新的路由入口（有銷售權限者由路由轉往「我的賞屋預約」）
@@ -82,7 +88,7 @@ export const homeFeatures = [
   {
     id: 'myViewingReservation',
     text: '我的賞屋',
-    icon: scheduleIcon,
+    icon: myViewingReservationIcon,
     permissionType: 'anySystem',
     permissionArgs: ['客資系統-銷售'],
     nav: { name: 'MyViewingReservations' }, // 彙整所有建案中指定銷售為自己的預約
@@ -92,7 +98,7 @@ export const homeFeatures = [
   {
     id: 'smsMonitor',
     text: '簡訊監控',
-    icon: SMSIcon, // 建議使用代表監控或狀態的圖示
+    icon: smsMonitorIcon,
     permissionType: 'system',
     permissionArgs: ['系統管理員','超級管理員'], // 依照您的 Home.vue 邏輯，會檢查角色是否包含此權限
     nav: { name: 'SmsReportMonitor' } // 導向您在 router/index.js 定義的名稱
@@ -102,7 +108,7 @@ export const homeFeatures = [
   {
     id: 'adminToolsCenter',
     text: '管理員工具',
-    icon: userManagementIcon, // 使用現有的管理圖標
+    icon: adminToolsCenterIcon,
     permissionType: 'system',
     permissionArgs: ['系統管理員', '超級管理員'],
     nav: { name: 'AdminToolsCenter' }
@@ -112,7 +118,7 @@ export const homeFeatures = [
   {
     id: 'trialLeads',
     text: '試用留資',
-    icon: customerIcon,
+    icon: trialLeadsIcon,
     permissionType: 'system',
     permissionArgs: ['超級管理員'],
     nav: { name: 'TrialLeadsManager' }
@@ -122,7 +128,7 @@ export const homeFeatures = [
   {
     id: 'aiAssistantAdmin',
     text: 'AI 助理管理',
-    icon: userManagementIcon,
+    icon: aiAssistantAdminIcon,
     permissionType: 'system',
     permissionArgs: ['超級管理員'],
     nav: { name: 'AiAssistantAdmin' }
@@ -132,7 +138,7 @@ export const homeFeatures = [
   {
     id: 'customerCare',
     text: '簽約客戶管理',
-    icon: customerIcon,
+    icon: customerCareIcon,
     permissionType: 'getter',
     permissionArgs: ['canUseCustomerCare'],
     nav: { name: 'CustomerCare' }
@@ -142,7 +148,7 @@ export const homeFeatures = [
   {
     id: 'lineAi',
     text: 'LINE AI 助理',
-    icon: emailIcon,
+    icon: lineAiIcon,
     permissionType: 'getter',
     permissionArgs: ['canUseLineAi'],
     nav: { name: 'LineAiWorkspace' }
@@ -152,7 +158,7 @@ export const homeFeatures = [
   {
     id: 'lineAiAdmin',
     text: 'LINE AI 管理',
-    icon: userManagementIcon,
+    icon: lineAiAdminIcon,
     permissionType: 'system',
     permissionArgs: ['超級管理員'],
     nav: { name: 'LineAiAdmin' }
@@ -162,7 +168,7 @@ export const homeFeatures = [
   {
     id: 'prospecting',
     text: '客戶開發',
-    icon: customerIcon,
+    icon: prospectingIcon,
     permissionType: 'system',
     permissionArgs: ['超級管理員'],
     nav: { name: 'ProspectManager' }
@@ -172,7 +178,7 @@ export const homeFeatures = [
   {
     id: 'bookingTest',
     text: '預約頁測試',
-    icon: inspectionCalenderIcon,
+    icon: bookingTestIcon,
     permissionType: 'system',
     permissionArgs: ['超級管理員'],
     nav: { name: 'BookingTest' }

@@ -18,13 +18,26 @@
               <v-text-field ref="keyField" v-model="key" label="手機號碼" required placeholder="請輸入註冊的手機號碼"
                 type="tel" inputmode="numeric"
                 :rules="[v => !!v || '手機號碼為必填欄位']" class="mb-4" variant="solo" density="comfortable"
-                hide-details="auto" />
+                hide-details="auto">
+                <template #prepend-inner>
+                  <img :src="phoneIcon" class="glass-icon" alt="" />
+                </template>
+              </v-text-field>
 
               <v-text-field ref="passwordField" v-model="password" label="密碼"
                 :type="showPassword ? 'text' : 'password'" required placeholder="請輸入密碼"
-                :append-inner-icon="showPassword ? 'mdi-eye-off' : 'mdi-eye'"
-                @click:append-inner="showPassword = !showPassword"
-                :rules="[v => !!v || '密碼為必填欄位']" variant="solo" density="comfortable" hide-details="auto" />
+                :rules="[v => !!v || '密碼為必填欄位']" variant="solo" density="comfortable" hide-details="auto">
+                <template #prepend-inner>
+                  <img :src="lockIcon" class="glass-icon" alt="" />
+                </template>
+                <template #append-inner>
+                  <button type="button" class="password-toggle"
+                    :aria-label="showPassword ? '隱藏密碼' : '顯示密碼'"
+                    @mousedown.stop.prevent @click.stop="showPassword = !showPassword">
+                    <img :src="showPassword ? hideIcon : showIcon" class="glass-icon" alt="" />
+                  </button>
+                </template>
+              </v-text-field>
 
               <v-alert v-if="lockRemaining > 0" type="warning" class="mt-4" density="compact">
                 登入失敗次數過多，請於 {{ lockRemaining }} 秒後再試
@@ -37,6 +50,7 @@
               </v-alert>
 
               <v-btn :loading="loading" :disabled="lockRemaining > 0" type="submit" block class="mt-6 login-btn">
+                <img v-if="!lockRemaining" :src="enterIcon" class="glass-icon mr-2" alt="" />
                 {{ lockRemaining > 0 ? `請稍候 ${lockRemaining} 秒` : '登入' }}
                 <template #loader>
                   <v-progress-circular indeterminate size="20" width="2" class="mr-2" />
@@ -48,6 +62,7 @@
 
            <div class="text-center mt-4 d-flex flex-column align-center">
               <v-btn variant="text" class="forgot-password-btn" @click="forgotDialog = true">
+                <img :src="recoverIcon" class="glass-icon mr-2" alt="" />
                 忘記密碼？
               </v-btn>
               <v-btn
@@ -55,6 +70,7 @@
                 class="add-shortcut-btn mt-2"
                 @click="handleInstallClick"
               >
+                <img :src="canNativeInstall ? downloadIcon : installIcon" class="glass-icon mr-2" alt="" />
                 {{ canNativeInstall ? '安裝 APP' : '建立APP捷徑' }}
               </v-btn>
             </div>
@@ -69,16 +85,12 @@
         <v-card-title>忘記密碼</v-card-title>
         <v-card-text>
           <v-form @submit.prevent="submitForgotPassword">
-          <v-text-field
-  v-model="forgotKey"
-  label="手機號碼"
-  placeholder="請輸入註冊手機號碼"
-  type="text"
-  hide-details="auto"
-  variant="solo"
-  density="comfortable"
-  class="mb-2"
-/>
+            <v-text-field v-model="forgotKey" label="手機號碼" placeholder="請輸入註冊手機號碼"
+              type="text" hide-details="auto" variant="solo" density="comfortable" class="mb-2">
+              <template #prepend-inner>
+                <img :src="phoneIcon" class="glass-icon" alt="" />
+              </template>
+            </v-text-field>
           </v-form>
           
           <v-alert v-if="forgotError" type="error" dense class="mt-3">{{ forgotError }}</v-alert>
@@ -106,16 +118,16 @@
 
             <v-col cols="12" class="mt-4">
               <div v-if="deviceType === 'iOS'">
-                <p class="instruction-text">請點擊螢幕底部的 <v-icon size="small">mdi-export-variant</v-icon> 圖示</p>
+                <p class="instruction-text">請點擊螢幕底部的 <img :src="shareIcon" class="glass-icon" alt="分享" /> 圖示</p>
                 <p class="instruction-text">然後選擇「加入主畫面」</p>
                 <p class="instruction-text">請設定Safari為預設瀏覽器才可設定功能捷徑</p>
               </div>
               <div v-else-if="deviceType === 'Android'">
-                <p class="instruction-text">請點擊瀏覽器右上角的 <v-icon size="small">mdi-dots-vertical</v-icon> 選單</p>
+                <p class="instruction-text">請點擊瀏覽器右上角的 <img :src="moreIcon" class="glass-icon" alt="更多選項" /> 選單</p>
                 <p class="instruction-text">然後選擇「安裝應用程式」或「新增至主畫面」</p>
               </div>
               <div v-else>
-                <p class="instruction-text">請點擊網址列右側的 <v-icon size="small">mdi-monitor-arrow-down</v-icon> 圖示</p>
+                <p class="instruction-text">請點擊網址列右側的 <img :src="downloadIcon" class="glass-icon" alt="安裝應用程式" /> 圖示</p>
                 <p class="instruction-text">或透過瀏覽器選單找到並點擊「安裝 ANXI」</p>
               </div>
             </v-col>
@@ -143,6 +155,16 @@ import { loginUser, forgotPasswordUser } from '../api';
 
 import myBackgroundImage from '@/assets/login-bg.webp';
 import anxiLogo from '@/assets/images/anxi-logo-full.webp';
+import phoneIcon from '@/assets/icons/glass/login/phone.svg';
+import lockIcon from '@/assets/icons/glass/login/lock.svg';
+import showIcon from '@/assets/icons/glass/login/show.svg';
+import hideIcon from '@/assets/icons/glass/login/hide.svg';
+import enterIcon from '@/assets/icons/glass/login/enter.svg';
+import recoverIcon from '@/assets/icons/glass/login/recover.svg';
+import installIcon from '@/assets/icons/glass/login/install.svg';
+import shareIcon from '@/assets/icons/glass/login/share.svg';
+import moreIcon from '@/assets/icons/glass/login/more.svg';
+import downloadIcon from '@/assets/icons/glass/login/download.svg';
 import FestivalEffect from '@/components/FestivalEffect.vue';
 
 import { v4 as uuidv4 } from 'uuid';
@@ -389,7 +411,35 @@ const deviceType = computed(getDeviceType);
   transition: background-image 1s ease-in-out;
 }
 
-/* --- 其他所有 style 內容維持原樣即可 --- */
+.glass-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  filter: drop-shadow(0 2px 2px rgba(56, 49, 164, 0.15));
+}
+
+.v-text-field .glass-icon {
+  width: 23px;
+  height: 23px;
+}
+
+.password-toggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-inline: -8px;
+  border-radius: 50%;
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid #3533af;
+  outline-offset: -3px;
+}
+
+.login-btn .glass-icon {
+  filter: brightness(0) invert(1);
+}
 
 .glass-card {
   background: rgba(255, 255, 255, 0.4);
@@ -525,7 +575,7 @@ const deviceType = computed(getDeviceType);
   margin-bottom: 8px;
 }
 
-.instruction-text .v-icon {
+.instruction-text .glass-icon {
   vertical-align: middle;
   margin: 0 4px;
 }
