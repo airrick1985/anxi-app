@@ -1,0 +1,1 @@
+import{kF as r}from"./main-Dm-n-TVm.js";const t=s=>({position:"bottom-center",timeout:s,toastClassName:"care-toast",hideProgressBar:!0,closeButton:!1,icon:!1});function a(){const s=r();return{success:o=>s.success(o,t(1800)),warning:o=>s.warning(o,t(4500)),error:o=>s.error(o,t(5e3))}}export{a as u};

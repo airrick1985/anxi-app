@@ -1,1 +1,0 @@
-import{D as l,gM as t}from"./main-oke86rA2.js";import{D as e,g as s}from"./framework-BpNbTZwJ.js";function p(){const n=e("commissionPlan",s(()=>l[0])),o=s(()=>n.value.id);return{plan:n,planId:o,belongsToPlan:a=>t(a)===o.value}}export{p as u};

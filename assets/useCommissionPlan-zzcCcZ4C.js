@@ -1,1 +1,0 @@
-import{D as l,gH as t}from"./main-CaH4r7PI.js";import{D as e,g as s}from"./framework-BpNbTZwJ.js";function p(){const n=e("commissionPlan",s(()=>l[0])),o=s(()=>n.value.id);return{plan:n,planId:o,belongsToPlan:a=>t(a)===o.value}}export{p as u};
