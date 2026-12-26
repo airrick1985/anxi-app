@@ -49,17 +49,20 @@
       >
         <!-- 圖片 -->
         <div v-if="kind === 'image'" class="av-canvas">
-          <img
-            :key="current.url"
-            :src="current.url"
-            :alt="current.name"
-            class="av-image"
-            :style="imageStyle"
-            draggable="false"
-            @load="onImageLoad"
-            @error="failed = true"
-            @dblclick="setZoom(zoom > 1 ? 1 : 2)"
-          />
+          <div class="av-frame" :style="frameStyle">
+            <img
+              :key="current.url"
+              :src="current.url"
+              :alt="current.name"
+              class="av-image"
+              :class="{ 'is-rotated': rotation }"
+              :style="imageStyle"
+              draggable="false"
+              @load="onImageLoad"
+              @error="failed = true"
+              @dblclick="setZoom(zoom > 1 ? 1 : 2)"
+            />
+          </div>
         </div>
 
         <!-- PDF：逐頁渲染，縮放改變渲染寬度 -->
@@ -69,10 +72,11 @@
             <span>PDF 載入中…</span>
           </div>
           <VuePdfEmbed
-            v-if="pdfWidth"
+            v-if="pdfWidth && pdfSource"
             :key="current.url"
-            :source="current.url"
+            :source="pdfSource"
             :width="pdfWidth"
+            :rotation="rotation"
             class="av-pdf-pages"
             :class="{ 'is-hidden': !pdfRendered }"
             @rendered="pdfRendered = true"
@@ -114,7 +118,8 @@
 
 <script setup>
 // 附件全螢幕檢視器：圖片／PDF 預覽與縮放、其他檔案顯示檔案卡；可左右切換同一組附件、下載
-import { ref, computed, watch, nextTick, onBeforeUnmount, defineAsyncComponent } from 'vue';
+// items：[{ name, url, contentType?, size?, rotation? }]；rotation 為顯示角度（90 的倍數）
+import { ref, shallowRef, computed, watch, nextTick, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import {
   isImageAttachment, isPdfAttachment, fileTypeStyle, formatFileSize, downloadAttachment, printPdfAttachment, isIOSLike,
 } from '@/utils/attachmentFile';
@@ -153,14 +158,40 @@ const kind = computed(() => {
 const typeStyle = computed(() => fileTypeStyle(current.value));
 const sizeText = computed(() => formatFileSize(current.value?.size));
 
-// 圖片：先符合畫面，再乘上縮放倍率
-const imageStyle = computed(() => {
+const rotation = computed(() => (((Math.round((Number(current.value?.rotation) || 0) / 90) * 90) % 360) + 360) % 360);
+
+// 圖片：先符合畫面，再乘上縮放倍率；轉 90°／270° 時以寬高互換後的尺寸計算
+const imageScale = computed(() => {
   const { w, h } = natural.value;
   const { w: sw, h: sh } = stageSize.value;
-  if (!w || !h || !sw || !sh) return { maxWidth: '100%', maxHeight: '100%' };
-  const fit = Math.min((sw - 32) / w, (sh - 32) / h, 1);
-  return { width: `${Math.round(w * fit * zoom.value)}px` };
+  if (!w || !h || !sw || !sh) return 0;
+  const [vw, vh] = rotation.value % 180 ? [h, w] : [w, h];
+  return Math.min((sw - 32) / vw, (sh - 32) / vh, 1) * zoom.value;
 });
+const imageStyle = computed(() => {
+  const style = rotation.value ? { transform: `translate(-50%, -50%) rotate(${rotation.value}deg)` } : {};
+  if (!imageScale.value) return { ...style, maxWidth: '100%', maxHeight: '100%' };
+  return { ...style, width: `${Math.round(natural.value.w * imageScale.value)}px` };
+});
+// 旋轉不影響排版尺寸，外框撐出轉向後的大小，置中與捲動範圍才正確
+const frameStyle = computed(() => {
+  if (!rotation.value || !imageScale.value) return null;
+  const { w, h } = natural.value;
+  const [vw, vh] = rotation.value % 180 ? [h, w] : [w, h];
+  return { width: `${Math.round(vw * imageScale.value)}px`, height: `${Math.round(vh * imageScale.value)}px` };
+});
+
+// PDF：中文字型對照表用到才載入，載不到就照一般方式開
+const pdfOptions = shallowRef(null);
+watch(kind, (k) => {
+  if (k !== 'pdf' || pdfOptions.value) return;
+  import('@/utils/contractPrint/pdfjsLoader')
+    .then((m) => { pdfOptions.value = m.BUNDLED_CMAP_OPTIONS; })
+    .catch(() => { pdfOptions.value = {}; });
+}, { immediate: true });
+const pdfSource = computed(() => (kind.value === 'pdf' && pdfOptions.value
+  ? { ...pdfOptions.value, url: current.value.url }
+  : null));
 
 // PDF：寬度以畫面寬為基準（上限 860px），縮放後延遲重繪
 const pdfWidth = ref(0);
@@ -409,11 +440,21 @@ onBeforeUnmount(() => {
   min-height: 100%;
   padding: 16px;
 }
+.av-frame {
+  position: relative;
+  flex-shrink: 0;
+  margin: auto;
+}
 .av-image {
   display: block;
-  margin: auto;
   user-select: none;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+}
+.av-image.is-rotated {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
 }
 .av-pdf {
   flex-direction: column;

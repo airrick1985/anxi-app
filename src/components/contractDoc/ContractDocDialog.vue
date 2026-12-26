@@ -638,19 +638,26 @@
               <v-divider />
               <v-card-text class="pa-2">
                 <div class="drawing-grid">
-                  <div v-for="it in dp.items" :key="it.id" class="drawing-item"
+                  <div v-for="(it, itIdx) in dp.items" :key="it.id" class="drawing-item"
                     :class="{ 'drawing-item--on': it.selected }">
-                    <button type="button" class="drawing-thumb" :aria-pressed="it.selected"
-                      @click="setDrawing(dp.page, it.id, { selected: !it.selected })">
-                      <img :src="it.previewUrl" :alt="it.name" :style="drawingThumbStyle(it)" loading="lazy" />
-                      <v-icon class="drawing-check" size="20" :color="it.selected ? 'primary' : 'grey-lighten-1'">
-                        {{ it.selected ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}
-                      </v-icon>
-                      <span v-if="it.kind === 'pdf'" class="drawing-badge">PDF</span>
-                    </button>
+                    <div class="drawing-frame">
+                      <button type="button" class="drawing-thumb" :aria-pressed="it.selected"
+                        @click="setDrawing(dp.page, it.id, { selected: !it.selected })">
+                        <img :src="it.previewUrl" :alt="it.name" :style="drawingThumbStyle(it)" loading="lazy" />
+                        <v-icon class="drawing-check" size="20" :color="it.selected ? 'primary' : 'grey-lighten-1'">
+                          {{ it.selected ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}
+                        </v-icon>
+                        <span v-if="it.kind === 'pdf'" class="drawing-badge">PDF</span>
+                      </button>
+                      <v-btn class="drawing-view" icon size="x-small" color="white" variant="elevated" title="檢視"
+                        @click="openDrawingViewer(dp.items, itIdx)">
+                        <v-icon size="18">mdi-magnify-plus-outline</v-icon>
+                      </v-btn>
+                    </div>
                     <div class="drawing-name">{{ it.name }}</div>
                     <v-text-field v-if="it.kind === 'pdf' && it.selected" :model-value="it.pageRange || ''"
                       placeholder="頁碼 如 1-3" density="compact" variant="outlined" hide-details class="mt-1"
+                      :error="it.pageRangeInvalid"
                       @update:model-value="setDrawing(dp.page, it.id, { pageRange: ($event || '').trim() || null })" />
                   </div>
                 </div>
@@ -894,6 +901,9 @@
     </v-card>
   </v-dialog>
 
+  <!-- 圖面檢視 -->
+  <AttachmentViewer v-model="drawingViewer.show" :items="drawingViewer.items" :start-index="drawingViewer.index" />
+
   <!-- 自訂表單管理（不離開合約製作設定即可取用表單連結） -->
   <v-dialog v-model="customFormsDialog" :fullscreen="isMobile" max-width="1250px" scrollable>
     <v-card class="d-flex flex-column" :style="{ height: isMobile ? '100dvh' : '90vh' }">
@@ -959,8 +969,9 @@ import BreakdownPreview from './BreakdownPreview.vue';
 import PaymentDetailPreview from './PaymentDetailPreview.vue';
 import BankAccountsPreview from './BankAccountsPreview.vue';
 import ContractNotesPreview from './ContractNotesPreview.vue';
+import AttachmentViewer from '@/components/subscription/AttachmentViewer.vue';
 import AttachmentsPreview from './AttachmentsPreview.vue';
-import { resolveDrawingItems, patchDrawingOverride, pruneDrawingOverrides } from '@/utils/contractDrawings';
+import { resolveDrawingItems, patchDrawingOverride, pruneDrawingOverrides, toDrawingViewerItems } from '@/utils/contractDrawings';
 import DecorationBreakdownPreview from './DecorationBreakdownPreview.vue';
 import DecorationPaymentDetailPreview from './DecorationPaymentDetailPreview.vue';
 import ContractNumberTablePreview from './ContractNumberTablePreview.vue';
@@ -1760,6 +1771,12 @@ function rotateDrawing(page, imageId, dir = 1) {
   const it = drawingItems(page).find(x => x.id === imageId);
   if (it) setDrawing(page, imageId, { rotation: (((it.rotation + dir * 90) % 360) + 360) % 360 });
 }
+const drawingViewer = reactive({ show: false, items: [], index: 0 });
+function openDrawingViewer(items, index) {
+  drawingViewer.items = toDrawingViewerItems(items);
+  drawingViewer.index = index;
+  drawingViewer.show = true;
+}
 function drawingThumbStyle(it) {
   return it.rotation ? { transform: `rotate(${it.rotation}deg)` } : null;
 }
@@ -1936,7 +1953,8 @@ function buildPageData(page) {
     return {
       selection: drawingItems(page).filter(it => it.selected).map(it => ({
         fileId: it.id, fileName: it.name, path: it.path, kind: it.kind,
-        pageRange: it.pageRange || null, rotation: it.rotation,
+        // 頁碼在檔案裡一頁都沒有時整份帶入，不讓勾選的圖從合約裡消失
+        pageRange: it.pageRangeInvalid ? null : it.pageRange, rotation: it.rotation,
       })),
     };
   }
@@ -1994,7 +2012,7 @@ const previewPages = computed(() => {
                 file: {
                   fileId: it.id,
                   name: it.name,
-                  pageRange: it.pageRange || null,
+                  pageRange: it.pageRangeInvalid ? null : it.pageRange,
                   rotation: it.rotation,
                   mimeType: it.kind === 'pdf' ? 'application/pdf' : 'image/jpeg',
                   thumbnail: it.previewUrl || null,
@@ -2747,6 +2765,12 @@ function formatNumber(value) {
 .drawing-item--on {
   border-color: rgb(var(--v-theme-primary));
   background: rgba(var(--v-theme-primary), 0.05);
+}
+.drawing-frame { position: relative; }
+.drawing-view {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
 }
 .drawing-thumb {
   position: relative;

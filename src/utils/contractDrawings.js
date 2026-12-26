@@ -1,8 +1,9 @@
 // 合約製作「圖面」頁：範本上傳一組圖檔／PDF，每戶勾選要附哪幾張。
 // 上傳前在瀏覽器把各種格式轉成 PDF 產製用得上的 JPG／PNG（PDF 原樣保留），並產生一張預覽圖。
 //
-// 範本：page.options.images = [{ id, name, kind: 'image'|'pdf', path, url, previewPath, previewUrl,
+// 範本：page.options.images = [{ id, name, fileName, kind: 'image'|'pdf', path, url, previewPath, previewUrl,
 //                                width, height, pageCount, size, defaultSelected, rotation, pageRange }]
+//       更換圖檔時 id 不變（各戶的勾選綁 id），只換檔案相關欄位；fileName 是來源檔名，供重新上傳時比對同名
 // 每戶：contractDocData.drawingOverrides = { [pageId]: { [imageId]: { selected?, rotation?, pageRange? } } }
 //       只存與範本不同的部分，沒存的一律跟著範本（範本之後新增的圖也會照預設帶入）。
 import { loadImage, canvasToBlob, releaseCanvas, convertHeicToJpeg } from './filePreview';
@@ -228,11 +229,10 @@ export async function prepareDrawingFile(file) {
   return items.map((it, i) => ({ ...it, name: items.length > 1 ? `${name}-${i + 1}` : name }));
 }
 
-/** 上傳完成後寫進範本的圖面項目 */
-export function buildDrawingImage(prepared, uploaded) {
+/** 圖面項目中跟著檔案走的欄位（更換圖檔時整組換掉） */
+function drawingFileFields(prepared, uploaded) {
   return {
-    id: uploaded.id,
-    name: prepared.name,
+    fileName: prepared.name,
     kind: prepared.kind,
     path: uploaded.path,
     url: uploaded.url,
@@ -242,10 +242,61 @@ export function buildDrawingImage(prepared, uploaded) {
     height: prepared.height,
     pageCount: prepared.pageCount || 0,
     size: prepared.blob.size,
+  };
+}
+
+/** 上傳完成後寫進範本的圖面項目 */
+export function buildDrawingImage(prepared, uploaded) {
+  return {
+    id: uploaded.id,
+    name: prepared.name,
+    ...drawingFileFields(prepared, uploaded),
     defaultSelected: true,
     rotation: 0,
     pageRange: null,
   };
+}
+
+/**
+ * 更換圖檔（就地修改）：id、名稱、預設勾選、旋轉照舊，各戶已存的勾選才對得上；
+ * 頁碼範圍在新檔裡一頁都沒有時清掉。
+ */
+export function replaceDrawingFile(img, prepared, uploaded) {
+  Object.assign(img, drawingFileFields(prepared, uploaded));
+  if (img.kind !== 'pdf' || !pageRangeHasPages(img.pageRange, img.pageCount)) img.pageRange = null;
+  return img;
+}
+
+/** 頁碼範圍在該 PDF 裡是否至少有一頁（空白＝全部；規則同 functions/contractDocument.js 的 parsePageRange） */
+export function pageRangeHasPages(rangeText, pageCount) {
+  const text = String(rangeText || '').trim();
+  if (!text || !pageCount) return true;
+  return text.split(/[,，]/).some((part) => {
+    const m = part.trim().match(/^(\d+)(?:\s*[-~]\s*(\d+))?$/);
+    if (!m) return false;
+    const from = Math.max(1, Number(m[1]));
+    const to = Math.min(pageCount, Number(m[2] ?? m[1]));
+    return from <= to;
+  });
+}
+
+function nameKey(name) {
+  return String(name || '').trim().normalize('NFC').toLowerCase();
+}
+
+/** 同名的圖面（先比來源檔名，再比圖面名稱）；excludeIds 為已配對過的 */
+export function findSameNameDrawing(images = [], name, excludeIds = new Set()) {
+  const key = nameKey(name);
+  if (!key) return null;
+  const rest = images.filter(i => !excludeIds.has(i.id));
+  return rest.find(i => nameKey(i.fileName) === key) || rest.find(i => nameKey(i.name) === key) || null;
+}
+
+/** 上傳前判斷這個檔案會不會覆蓋既有的圖（多頁 TIFF 拆開後名稱帶 -1、-2…） */
+export function findDrawingForFile(images, file, excludeIds) {
+  const base = baseName(file?.name);
+  return findSameNameDrawing(images, base, excludeIds)
+    || (detectDrawingKind(file) === 'tiff' ? findSameNameDrawing(images, `${base}-1`, excludeIds) : null);
 }
 
 export function newDrawingImageId() {
@@ -261,11 +312,29 @@ export function resolveDrawingItems(page, pageOverrides = {}) {
   const images = Array.isArray(page?.options?.images) ? page.options.images : [];
   return images.map((img) => {
     const ov = pageOverrides?.[img.id] || {};
+    const pageRange = (ov.pageRange !== undefined ? ov.pageRange : img.pageRange) || null;
     return {
       ...img,
       selected: ov.selected !== undefined ? ov.selected === true : img.defaultSelected !== false,
       rotation: normRotation(ov.rotation !== undefined ? ov.rotation : img.rotation),
-      pageRange: (ov.pageRange !== undefined ? ov.pageRange : img.pageRange) || null,
+      pageRange,
+      // 更換成頁數較少的 PDF 後，本戶原本的頁碼可能已不存在
+      pageRangeInvalid: img.kind === 'pdf' && !pageRangeHasPages(pageRange, img.pageCount),
+    };
+  });
+}
+
+/** 給 AttachmentViewer 的項目：檔名補上副檔名（下載用），旋轉照傳入的狀態 */
+export function toDrawingViewerItems(items = []) {
+  return items.map((img) => {
+    const ext = fileExt(img.path) || (img.kind === 'pdf' ? 'pdf' : 'jpg');
+    const name = String(img.name || '').trim() || '圖面';
+    return {
+      name: fileExt(name) === ext ? name : `${name}.${ext}`,
+      url: img.url,
+      contentType: { pdf: 'application/pdf', png: 'image/png' }[ext] || 'image/jpeg',
+      size: img.size,
+      rotation: normRotation(img.rotation),
     };
   });
 }

@@ -761,17 +761,19 @@ async function saveConfig() {
   if (!config.value) return;
   saving.value = true;
   try {
-    const payload = JSON.parse(JSON.stringify(config.value));
+    const snapshot = JSON.stringify(config.value);
+    const payload = JSON.parse(snapshot);
     delete payload.id;
     await setContractDocConfig(projectId.value, payload);
     // 圖面：儲存成功後才刪掉沒用到的圖檔（上次存檔有、這次移除的，以及上傳後又移除的）；
-    // 沒按儲存就關閉時不刪，已存的範本才不會指到不存在的圖
-    const kept = collectDrawingPaths(payload);
-    const removed = [...collectDrawingPaths(JSON.parse(savedSnapshot.value)), ...uploadedDrawingPaths]
-      .filter(p => !kept.has(p));
-    uploadedDrawingPaths.clear();
+    // 沒按儲存就關閉時不刪，已存的範本才不會指到不存在的圖。
+    // 儲存途中可能剛好有圖上傳完成，畫面上正在用的也要留著
+    const inUse = new Set([...collectDrawingPaths(payload), ...collectDrawingPaths(config.value)]);
+    const removed = [...new Set([...collectDrawingPaths(JSON.parse(savedSnapshot.value)), ...uploadedDrawingPaths])]
+      .filter(p => !inUse.has(p));
+    removed.forEach(p => uploadedDrawingPaths.delete(p));
     if (removed.length) deleteContractDrawingFiles(projectId.value, removed);
-    savedSnapshot.value = JSON.stringify(config.value);
+    savedSnapshot.value = snapshot;
     toast.success('合約製作範本已儲存');
     emit('saved');
   } catch (e) {

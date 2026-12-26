@@ -38,14 +38,16 @@ export function getPdfjs() {
   return pdfjsPromise;
 }
 
+/** getDocument 的中文字型選項：沒有內嵌中文字型的 PDF 少了 CMap 會整段漏字 */
+export const BUNDLED_CMAP_OPTIONS = {
+  isEvalSupported: false,
+  cMapUrl: 'bundled:',
+  cMapPacked: true,
+  CMapReaderFactory: BundledCMapReaderFactory,
+};
+
 /** 開啟 PDF（bytes 會被 pdfjs 轉移，傳入複本）；用完呼叫 doc.destroy() */
 export async function openPdfBytes(bytes) {
   const pdfjs = await getPdfjs();
-  return pdfjs.getDocument({
-    data: bytes.slice(),
-    isEvalSupported: false,
-    cMapUrl: 'bundled:',
-    cMapPacked: true,
-    CMapReaderFactory: BundledCMapReaderFactory,
-  }).promise;
+  return pdfjs.getDocument({ data: bytes.slice(), ...BUNDLED_CMAP_OPTIONS }).promise;
 }
