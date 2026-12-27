@@ -5188,16 +5188,17 @@ export const listenToSalesControlData = (projectId, onDataChange, onError) => {
  * ✓ 【新增】呼叫 Firebase Function 來批次上傳車位資料
  * @param {string} projectId - 專案 ID
  * @param {Array<object>} parkingData - 從 Excel 解析出的車位資料陣列
+ * @param {Object<string, string[]>} [clearFields] - 要清空的欄位 { 車位編號: [欄位名] }
  * @returns {Promise<object>}
  */
-export const uploadParkingLots = async (projectId, parkingData) => {
+export const uploadParkingLots = async (projectId, parkingData, clearFields = {}) => {
   if (!projectId || !parkingData) {
     return { status: "error", message: "前端錯誤：缺少 projectId 或車位資料。" };
   }
 
   try {
     const uploadFunction = httpsCallable(functions, 'uploadParkingLots');
-    const result = await uploadFunction({ projectId, parkingData });
+    const result = await uploadFunction({ projectId, parkingData, clearFields });
     return result.data; // 直接回傳 Cloud Function 的 { status, message }
   } catch (error) {
     console.error("呼叫 uploadParkingLots 雲端函式時發生錯誤:", error);
@@ -8690,18 +8691,15 @@ export async function deleteFloorPlanAPI(floorPlanId) { // 稍微改名避免衝
  * @param {string} floorPlanId - 平面圖 ID
  * @param {Array<object>} layouts - 佈局項目陣列
  * @param {string} projectId - 專案 ID
+ * @param {string[]} [deletedIds] - 被刪除的方塊（佈局文件 ID）
  * @returns {Promise<object>} - { status, message }
  */
-export async function saveSpotLayoutsAPI(floorPlanId, layouts, projectId) {
+export async function saveSpotLayoutsAPI(floorPlanId, layouts, projectId, deletedIds = []) {
   const functionName = `saveSpotLayoutsAPI (via CF)`;
-
-  // START: 請加入這個 console.log
-  console.log(`[API] 準備呼叫 Cloud Function 'saveSpotLayouts'，Payload 內容：`, JSON.stringify({ floorPlanId, layouts, projectId }, null, 2));
-  // END: 加入 console.log
 
   try {
     const saveFunction = httpsCallable(functions, 'saveSpotLayouts'); // ✓ 呼叫後端函式
-    const result = await saveFunction({ floorPlanId, layouts, projectId });
+    const result = await saveFunction({ floorPlanId, layouts, projectId, deletedIds });
 
     console.log(`[${functionName}] Cloud Function 回應:`, result.data);
     return result.data; // 直接回傳後端的 { status, message }
@@ -8732,32 +8730,21 @@ export async function getSpotLayoutsAPI(floorPlanId, projectId) { // 稍微改�
 }
 
 /**
- * [API] 根據 projectId 和 floor 查詢 salesParkings 車位資料 (供平面圖使用)
+ * [API] 即時監聽建案的所有車位（車位圖用）
+ * 查詢條件與 listenToSalesControlData 的車位查詢相同，銷控系統已在監聽時由 SDK 共用同一份資料，不會多讀
  * @param {string} projectId - 專案 ID
- * @param {string} floor - 樓層 (字串)
- * @returns {Promise<object>} - 後端回傳的原始 result.data { success, total, preview, allData, debug? }
+ * @param {(parkings: Array<object>, changedIds: Set<string>) => void} onData - changedIds：這次新增、修改或刪除的車位文件 ID
+ * @param {(error: Error) => void} onError
+ * @returns {() => void} 停止監聽
  */
-export async function getSalesParkingsByFloorForManager(projectId, floor) { // 加上 ForManager 後綴
-  try {
-    const getterFunction = httpsCallable(functions, 'getSalesParkingsByFloor'); // 後端函式名稱
-    const result = await getterFunction({ projectId, floor });
-    // onCall 會把 Timestamp 序列化成 { _seconds, _nanoseconds }，還原成 Date：
-    // 否則已保留天數／更新日期無法計算，編輯儲存時還會把純物件寫回 Firestore
-    const revive = (row) => Object.fromEntries(Object.entries(row).map(([key, value]) => (
-      typeof value?._seconds === 'number' ? [key, new Date(value._seconds * 1000)] : [key, value]
-    )));
-    const data = result.data;
-    return {
-      ...data,
-      preview: (data?.preview || []).map(revive),
-      allData: (data?.allData || []).map(revive),
-    };
-  } catch (error) {
-    console.error(`API Error in getSalesParkingsByFloorForManager (Project: ${projectId}, Floor: ${floor}):`, error);
-    // 拋出錯誤，讓 Vue 元件可以捕捉並處理
-    throw new Error(error.message || '查詢車位資料失敗');
-  }
-}
+export const listenToProjectParkings = (projectId, onData, onError) => onSnapshot(
+  query(collection(db, 'salesParkings'), where('projectId', '==', projectId)),
+  (snapshot) => onData(
+    snapshot.docs.map((d) => ({ id: d.id, ...d.data() })),
+    new Set(snapshot.docChanges().map((change) => change.doc.id)),
+  ),
+  onError,
+);
 
 
 

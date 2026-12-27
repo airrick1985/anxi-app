@@ -1,6 +1,38 @@
-// 車位資訊卡（ParkingSpotInfo）與編輯視窗（ParkingSpotEditDialog）共用：色調、保留期限標籤
+// 車位資訊卡（ParkingSpotInfo）、編輯視窗（ParkingSpotEditDialog）、車位圖與清單共用：色調、狀態顏色、保留期限標籤
 import { classifyCommitment } from '@/utils/salesStatusGroups';
 import { diffDays, toDateKey, todayKey } from '@/composables/useParkingRatio';
+import { getContrastTextColor } from '@/utils/unitTags';
+
+// 後台狀態的固定選項；已售＝確定售出（已簽約層級），與保留類分開
+export const BACKEND_STATUSES = ['小訂', '補足', '簽約', '已售', '保留', '主管保留', '來賓車位'];
+// 車位圖「銷售狀態」會上色的狀態，其他都視為可售
+export const SALES_STATUSES = ['已售', '來賓車位'];
+
+// 沒有設定顏色的後台狀態用同層級的代表狀態顏色，才不會看起來跟可售一樣
+const TIER_COLOR_STATUS = { signed: '簽約', booked: '小訂', held: '保留', guest: '來賓車位' };
+
+/**
+ * 車位套用哪個狀態的顏色（default＝可售）
+ * @param {object} statusColors 建案設定 { backend: { 狀態: 色碼 }, sales: { ... } }
+ * @param {'backend'|'sales'} mode 後台狀態｜銷售狀態
+ */
+export function spotColorKey(statusColors, mode, parking, overrides) {
+  const colors = statusColors?.[mode] || {};
+  const status = mode === 'backend' ? parking?.status_backend : SALES_STATUSES.find(s => s === parking?.status);
+  if (!status) return 'default';
+  if (colors[status]) return status;
+  return (mode === 'backend' && TIER_COLOR_STATUS[classifyCommitment(status, overrides)]) || 'default';
+}
+
+/**
+ * 車位在車位圖與清單上的狀態顏色
+ * @returns {{ backgroundColor: string, borderColor: string, textColor: string }}
+ */
+export function spotColor(statusColors, mode, parking, overrides) {
+  const colors = statusColors?.[mode] || {};
+  const color = colors[spotColorKey(statusColors, mode, parking, overrides)] || colors.default || '#f5f5f5';
+  return typeof color === 'string' ? { backgroundColor: color, borderColor: '#000000', textColor: '#000000' } : color;
+}
 
 // 依確定度層級；onSolid 為 solid 底色上的文字色
 export const SPOT_TONES = {
@@ -13,10 +45,13 @@ export const SPOT_TONES = {
   unset: { solid: '#e3e3e8', onSolid: '#3a3a3c', soft: '#f2f2f5', text: '#3a3a3c' },
 };
 
-/** 後台狀態的色調；未設定狀態為中性灰 */
-export function backendTone(statusBackend, overrides) {
-  if (!statusBackend) return SPOT_TONES.unset;
-  return SPOT_TONES[classifyCommitment(statusBackend, overrides)] || SPOT_TONES.unset;
+/** 後台狀態的色調：solid 取自狀態顏色設定（與車位圖同色），層級標籤的 soft／text 依確定度層級；沒有設定時全部依層級 */
+export function backendTone(statusBackend, overrides, statusColors) {
+  const tone = (statusBackend && SPOT_TONES[classifyCommitment(statusBackend, overrides)]) || SPOT_TONES.unset;
+  if (!statusColors?.backend) return tone;
+  // 設定值可能帶透明度（#RRGGBBAA），只取前 7 碼
+  const solid = spotColor(statusColors, 'backend', { status_backend: statusBackend }, overrides).backgroundColor.slice(0, 7);
+  return { ...tone, solid, onSolid: getContrastTextColor(solid) };
 }
 
 /** 報價系統狀態的色調 */

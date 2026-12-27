@@ -5,7 +5,7 @@
       <span v-if="floor" class="psh-floor">{{ floor }}</span>
       {{ number }}
     </h3>
-    <span class="psh-chip" :style="{ background: tone.solid, color: tone.onSolid }">{{ status || '未設定' }}</span>
+    <span class="psh-chip" :style="{ background: tone.solid, color: tone.onSolid }">{{ status || '可售' }}</span>
     <span v-if="tierLabel" class="psh-chip psh-chip--soft" :style="{ background: tone.soft, color: tone.text }">{{ tierLabel }}</span>
   </div>
 </template>
@@ -50,5 +50,6 @@ defineProps({
 }
 .psh-floor { font-size: 15px; font-weight: 600; color: #6e6e73; }
 .psh-chip { padding: 4px 11px; border-radius: 999px; font-size: 13px; font-weight: 700; line-height: 1.4; }
+.psh-icon, .psh-chip:not(.psh-chip--soft) { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
 .psh-chip--soft { font-weight: 600; }
 </style>

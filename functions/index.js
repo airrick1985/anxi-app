@@ -1101,7 +1101,9 @@ exports.getBookingInitialData = onCall({ memory: "512MiB" }, async (request) => 
  */
 exports.uploadParkingLots = onCall({ region: "asia-east1", secrets: gmailSecrets, memory: "512MiB" }, async (request) => {
   const xlsx = require("xlsx");
-  const { projectId, parkingData } = request.data;
+  // clearFields: { 車位編號: [要清空的欄位] }，使用者勾選「空白格清空原資料」才會有
+  const { projectId, parkingData, clearFields = {} } = request.data;
+  const { applyClearFields } = require("./utils/parkingUpload");
   const functionName = `uploadParkingLots (Project: ${projectId})`;
 
   if (!projectId || !Array.isArray(parkingData) || parkingData.length === 0) {
@@ -1125,6 +1127,7 @@ exports.uploadParkingLots = onCall({ region: "asia-east1", secrets: gmailSecrets
 
     let batch = db.batch();
     let operationsCount = 0;
+    let clearedCount = 0;
     const MAX_OPERATIONS_PER_BATCH = 499;
 
     console.log(`[${functionName}] 步驟 2/3: 正在遍歷上傳的資料並準備寫入...`);
@@ -1176,6 +1179,7 @@ exports.uploadParkingLots = onCall({ region: "asia-east1", secrets: gmailSecrets
       dataToSave.updatedAt = admin.firestore.FieldValue.serverTimestamp();
 
       const existingDocId = existingLotsMap.get(String(spotId));
+      if (existingDocId) clearedCount += applyClearFields(dataToSave, clearFields?.[spotId]);
       const docRef = existingDocId ?
         db.collection("salesParkings").doc(existingDocId) :
         db.collection("salesParkings").doc(`${projectId}_${spotId}`);
@@ -1198,7 +1202,7 @@ exports.uploadParkingLots = onCall({ region: "asia-east1", secrets: gmailSecrets
     }
 
     console.log(`[${functionName}] 步驟 3/3:  更新成功！`);
-    return { status: "success", message: `成功更新或新增了 ${parkingData.length} 筆車位資料。` };
+    return { status: "success", message: `成功更新或新增了 ${parkingData.length} 筆車位資料${clearedCount ? `，清空 ${clearedCount} 格` : ""}。` };
 
   } catch (error) {
     console.error(`[${functionName}] 發生錯誤:`, error);
@@ -5055,7 +5059,8 @@ exports.getSpotLayouts = onCall({ memory: "512MiB" }, async (request) => {
  * 批量保存車位佈局（支援新增、更新、刪除）
  */
 exports.saveSpotLayouts = onCall({ memory: "512MiB" }, async (request) => {
-  const { floorPlanId, layouts, projectId } = request.data;
+  // deletedIds：在編輯器刪除的方塊（parkingSpotLayouts 文件 ID）
+  const { floorPlanId, layouts, projectId, deletedIds = [] } = request.data;
   const functionName = `saveSpotLayouts (FloorPlan: ${floorPlanId}, Project: ${projectId})`;
 
   if (!floorPlanId || !Array.isArray(layouts) || !projectId) {
@@ -5076,6 +5081,18 @@ exports.saveSpotLayouts = onCall({ memory: "512MiB" }, async (request) => {
 
     const spotLayouts = layouts.filter(item => item.type !== 'backgroundImage');
     const backgroundImageData = layouts.find(item => item.type === 'backgroundImage');
+
+    // 刪除：只刪屬於這張平面圖、而且這次沒有存回來的方塊
+    const keptIds = new Set(spotLayouts.map(layout => layout.id || layout.salesParkingId));
+    const deletedRefs = (Array.isArray(deletedIds) ? deletedIds : [])
+      .filter(id => id && !keptIds.has(id))
+      .map(id => layoutsCollection.doc(String(id)));
+    if (deletedRefs.length) {
+      const deletedDocs = await db.getAll(...deletedRefs);
+      deletedDocs
+        .filter(doc => doc.exists && doc.data().floorPlanId === floorPlanId && doc.data().projectId === projectId)
+        .forEach(doc => batch.delete(doc.ref));
+    }
 
     for (const layout of spotLayouts) {
 
@@ -5107,11 +5124,8 @@ exports.saveSpotLayouts = onCall({ memory: "512MiB" }, async (request) => {
         targetDocRef = layoutsCollection.doc(layoutId);
         dataToSave.updatedAt = now;
 
-        //  START: 【請修改此處】
-        // 原本的: batch.set(targetDocRef, dataToSave, { merge: true });
-        // 修改為:
-        batch.update(targetDocRef, dataToSave);
-        //  END: 【修改結束】
+        // 用 merge：別人在另一個視窗刪掉同一個方塊時，update 會讓整批存檔失敗
+        batch.set(targetDocRef, dataToSave, { merge: true });
 
         // (日誌 C - 也同步修改日誌文字)
         console.log(`[${functionName}] (更新) 準備 Update 文件: ${targetDocRef.path}`);

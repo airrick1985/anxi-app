@@ -194,6 +194,7 @@
             
             :allow-import="false" :allow-adjust-all="false" :show-status-toggle="props.mode === 'sales'" 
             :context-mode="props.mode"
+            :tier-overrides="props.tierOverrides"
             :quote-unit-id="props.mode === 'quote' ? props.unitId : ''"
             :quote-selected-ids="localParkingIds"
             :quote-allow-sold="canSelectSoldParking"

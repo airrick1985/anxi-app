@@ -127,7 +127,7 @@ const isSales = computed(() => props.contextMode === 'sales');
 const isQuoteSold = computed(() => ['已售', '來賓車位'].includes(props.parking.status));
 
 const statusCells = computed(() => [
-  { label: '後台狀態', value: text(props.parking.status_backend) },
+  { label: '後台狀態', value: text(props.parking.status_backend) || '可售' },
   { label: '報價系統狀態', value: text(props.parking.status) },
 ]);
 

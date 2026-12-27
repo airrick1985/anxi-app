@@ -1385,11 +1385,12 @@
 
   <!-- 🚗 編輯車位資訊：沿用車位銷控管理／車位圖的共用編輯元件與更新邏輯 -->
   <ParkingSpotEditDialog v-model="showParkingSpotEditor"
-    :parking="editingParkingSpot" :tier-overrides="parkingTierOverrides" @saved="handleParkingSpotSaved" />
+    :parking="editingParkingSpot" :tier-overrides="parkingTierOverrides" :status-colors="statusColorStore.colors" @saved="handleParkingSpotSaved" />
   <!-- 成交總覽「車位明細」直接開啟選擇車位介面（檢視模式；確認後立即寫入車位與戶別文件） -->
   <ParkingEditModal v-if="quickParkingPickerMounted" v-model:show="isQuickParkingPickerOpen"
     :allParkingData="allData['車位'] || []" :initialSelectedParking="quickParkingInitial"
     mode="sales" :unit-id="unitData?.unitId || ''" :project-id="projectId" :sales-control-view-mode="props.viewMode"
+    :tier-overrides="parkingTierOverrides"
     @confirm="handleQuickParkingConfirm" @request-open-slide="$emit('request-open-slide')" />
   <!-- 🚗 成交總覽「加購或保留車位」→ 保留模式選車位（每個車位可指定後台狀態；確認後立即寫入車位文件） -->
   <ParkingEditModal v-if="holdParkingPickerMounted" v-model:show="isHoldParkingPickerOpen"

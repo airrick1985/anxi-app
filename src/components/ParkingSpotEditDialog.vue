@@ -30,7 +30,7 @@
               <div class="pse-pills" role="radiogroup" aria-label="後台狀態">
                 <button
                   v-for="o in statusOptions"
-                  :key="o.value || 'unset'"
+                  :key="o.value || 'available'"
                   type="button"
                   role="radio"
                   class="pse-pill"
@@ -39,7 +39,7 @@
                   :style="o.active ? { background: o.tone.solid, color: o.tone.onSolid } : undefined"
                   @click="editedItem.status_backend = o.value"
                 >
-                  <i :style="{ background: o.active ? 'currentColor' : o.tone.solid }"></i>{{ o.label }}
+                  <i :style="{ background: o.tone.solid }"></i>{{ o.label }}
                 </button>
               </div>
             </div>
@@ -187,7 +187,7 @@ import { fetchSalesPersonnelList, updateParkingLot } from '@/api';
 import { normalizeSalespersons } from '@/utils/salespersonUtils';
 import { classifyCommitment, COMMITMENT_TIERS } from '@/utils/salesStatusGroups';
 import { buildHeldEntry, todayKey, toDateKey, addDaysKey, DEFAULT_RESERVATION_DAYS } from '@/composables/useParkingRatio';
-import { backendTone, holdDeadline } from '@/utils/parkingSpotCard';
+import { BACKEND_STATUSES, backendTone, holdDeadline } from '@/utils/parkingSpotCard';
 import MacDateInput from '@/components/MacDateInput.vue';
 import ParkingSpotHead from '@/components/ParkingSpotHead.vue';
 
@@ -197,6 +197,8 @@ const props = defineProps({
   parking: { type: Object, default: null },
   // 建案在銷控設定指定的確定度層級覆蓋表 { 狀態名稱: tier }
   tierOverrides: { type: Object, default: () => ({}) },
+  // 狀態顏色設定，與車位圖相同
+  statusColors: { type: Object, default: undefined },
 });
 
 const emit = defineEmits(['update:modelValue', 'saved']);
@@ -204,9 +206,10 @@ const emit = defineEmits(['update:modelValue', 'saved']);
 const toast = useToast();
 const isSaving = ref(false);
 const editedItem = ref({});
+// 開啟當下的資料：儲存時只寫入有改過的欄位，編輯期間別人改的其他欄位才不會被舊值蓋回去
+const original = ref({});
+const isSameValue = (a, b) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
 
-// 已售＝確定售出（已簽約層級），與保留類分開
-const BACKEND_STATUSES = ['小訂', '補足', '簽約', '已售', '保留', '主管保留', '來賓車位'];
 const TYPE_OPTIONS = ['法定', '增設', '獎勵'];
 const TYPE2_OPTIONS = ['坡道平面', '坡道機械', '升降平面', '升降機械', '機械平面', '機械升降', '塔式車位'];
 
@@ -221,16 +224,19 @@ const areaFields = [
   { key: 'area_ping', label: '面積（坪）' },
 ];
 
+// 沒有後台狀態＝可售（資料存空值；Excel 也可能填入「可售」）
+const backendStatusOf = (value) => { const s = String(value ?? '').trim(); return s === '可售' ? '' : s; };
+
 // 後台狀態按鈕；目前的值不在清單內（匯入的自訂狀態）時一併列出，避免看不到現況
 const statusOptions = computed(() => {
-  const current = editedItem.value?.status_backend || null;
+  const current = backendStatusOf(editedItem.value?.status_backend) || null;
   const values = [...BACKEND_STATUSES];
   if (current && !values.includes(current)) values.push(current);
   return [null, ...values].map((value) => ({
     value,
-    label: value || '未設定',
+    label: value || '可售',
     active: value === current,
-    tone: backendTone(value, props.tierOverrides),
+    tone: backendTone(value, props.tierOverrides, props.statusColors),
   }));
 });
 
@@ -268,7 +274,7 @@ const loadPersonnel = async (projectId) => {
 };
 const salespersonOptions = computed(() => [...new Set([
   ...personnel.value.map((p) => p.name),
-  ...normalizeSalespersons(props.parking?.salesperson),
+  ...normalizeSalespersons(original.value.salesperson),
   ...editedItemSalesperson.value,
 ])]);
 
@@ -279,9 +285,9 @@ const removeSalesperson = (name) => {
 // 人員有變動才同步 salespersonUserKey（姓名對應名單電話）；已不在名單的人沿用原本的對應
 const syncedUserKeys = () => {
   const names = editedItemSalesperson.value;
-  const oldNames = normalizeSalespersons(props.parking?.salesperson);
+  const oldNames = normalizeSalespersons(original.value.salesperson);
   if (JSON.stringify(names) === JSON.stringify(oldNames)) return null;
-  const oldKeys = normalizeSalespersons(props.parking?.salespersonUserKey);
+  const oldKeys = normalizeSalespersons(original.value.salespersonUserKey);
   const oldKeyOf = (name) => (oldNames.length === oldKeys.length ? oldKeys[oldNames.indexOf(name)] : '');
   return names
     .map((name) => personnel.value.find((p) => p.name === name)?.phone || oldKeyOf(name))
@@ -292,7 +298,7 @@ const syncedUserKeys = () => {
 const tier = computed(() => classifyCommitment(editedItem.value?.status_backend, props.tierOverrides));
 const tierMeta = computed(() => COMMITMENT_TIERS[tier.value] || COMMITMENT_TIERS.available);
 const isHeldTier = computed(() => tier.value === 'held');
-const tone = computed(() => backendTone(editedItem.value?.status_backend, props.tierOverrides));
+const tone = computed(() => backendTone(editedItem.value?.status_backend, props.tierOverrides, props.statusColors));
 
 // 保留到期
 const deadline = computed(() => holdDeadline(editedItem.value?.reservedUntil));
@@ -302,8 +308,8 @@ const isOverdue = computed(() => {
 });
 // 已保留天數：原本就在保留層級才有
 const daysHeldText = computed(() => {
-  const p = props.parking;
-  if (!p || classifyCommitment(p.status_backend, props.tierOverrides) !== 'held') return '';
+  const p = original.value;
+  if (classifyCommitment(p.status_backend, props.tierOverrides) !== 'held') return '';
   const { daysHeld } = buildHeldEntry(p, 'held', todayKey());
   return daysHeld === null ? '' : `${daysHeld} 天`;
 });
@@ -311,7 +317,7 @@ const daysHeldText = computed(() => {
 // 報價系統狀態一律由後台狀態決定：空白 → 空白、來賓車位 → 來賓車位、其餘 → 已售
 // 打開、切換、儲存都重算，結果才不會因打開順序或資料庫原值而不同
 const quoteStatusOf = (statusBackend) => {
-  const s = String(statusBackend ?? '').trim();
+  const s = backendStatusOf(statusBackend);
   if (!s) return '';
   return s === '來賓車位' ? '來賓車位' : '已售';
 };
@@ -321,8 +327,8 @@ watch(() => props.modelValue, (show) => {
     const src = { ...(props.parking || {}) };
     // 到期日統一成 YYYY-MM-DD
     src.reservedUntil = toDateKey(src.reservedUntil);
-    src.status = quoteStatusOf(src.status_backend);
-    editedItem.value = src;
+    original.value = src;
+    editedItem.value = { ...src, status: quoteStatusOf(src.status_backend) };
     loadPersonnel(src.projectId || '');
   }
 });
@@ -343,7 +349,7 @@ const close = () => {
 const saveItem = async () => {
   isSaving.value = true;
   try {
-    // docId 來自銷控管理表格 (listenToParkingLots)；id 來自車位圖資料 (getSalesParkingsByFloor)
+    // docId 來自車位清單 (listenToParkingLots)；id 來自車位圖 (listenToProjectParkings)
     const { docId, id, ...dataToUpdate } = editedItem.value;
     const targetDocId = docId || id;
     if (!targetDocId) throw new Error('缺少車位文件 ID，無法更新。');
@@ -367,10 +373,15 @@ const saveItem = async () => {
     const userKeys = syncedUserKeys();
     if (userKeys) dataToUpdate.salespersonUserKey = userKeys;
 
-    dataToUpdate.updatedAt = new Date();
-    await updateParkingLot(targetDocId, dataToUpdate);
-    toast.success(`車位 ${editedItem.value.spotId} 的資料已更新`);
-    emit('saved', { ...editedItem.value, ...dataToUpdate, docId, id });
+    const changes = Object.fromEntries(
+      Object.entries(dataToUpdate).filter(([key, value]) => !isSameValue(value, original.value[key]))
+    );
+    if (Object.keys(changes).length) {
+      changes.updatedAt = new Date();
+      await updateParkingLot(targetDocId, changes);
+      toast.success(`車位 ${editedItem.value.spotId} 的資料已更新`);
+      emit('saved', { ...changes, docId, id });
+    }
     close();
   } catch (err) {
     toast.error(`更新失敗: ${err.message}`);
@@ -440,8 +451,9 @@ const saveItem = async () => {
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
   -webkit-tap-highlight-color: transparent;
 }
-.pse-pill i { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
-.pse-pill.is-active { box-shadow: none; font-weight: 700; }
+/* 顏色由建案設定，可能是很淺的顏色：圓點加細框，選中的用深色外框辨識 */
+.pse-pill i { width: 11px; height: 11px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); flex: 0 0 auto; }
+.pse-pill.is-active { box-shadow: inset 0 0 0 2px #1d1d1f; font-weight: 700; }
 .pse-pill:focus-visible { outline: 2px solid rgba(0, 113, 227, 0.5); outline-offset: 2px; }
 
 /* 輸入框：字級字重比照資訊卡的數值 */

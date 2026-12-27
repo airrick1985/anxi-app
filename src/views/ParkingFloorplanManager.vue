@@ -138,14 +138,25 @@
               >
                 {{ showCanvasTools ? '隱藏工具' : '顯示工具' }}
               </v-btn>
-              <v-btn 
-                @click="toggleStatusColorEditor" 
-                :color="showStatusColorEditor ? 'primary' : ''"
-                variant="outlined"
-                prepend-icon="mdi-palette"
-              >
-                狀態顏色
-              </v-btn>
+              <v-menu v-model="showStatusColorEditor" :close-on-content-click="false" location="bottom end" offset="6">
+                <template v-slot:activator="{ props }">
+                  <v-btn
+                    v-bind="props"
+                    :color="showStatusColorEditor ? 'primary' : ''"
+                    variant="outlined"
+                    prepend-icon="mdi-palette"
+                  >
+                    狀態顏色
+                  </v-btn>
+                </template>
+                <StatusColorEditor
+                  v-model="statusColorStore.colors"
+                  :mode="displayMode"
+                  :used-statuses="parkingCanvas?.usedStatuses"
+                  :tier-overrides="tierOverrides"
+                  @close="showStatusColorEditor = false"
+                />
+              </v-menu>
               <v-btn 
                 @click="toggleTextStyleEditor" 
                 :color="showTextStyleEditor ? 'primary' : ''"
@@ -160,23 +171,23 @@
             <div class="action-group">
               <v-menu>
                 <template v-slot:activator="{ props }">
-                  <v-btn v-bind="props" color="info" prepend-icon="mdi-download">
+                  <v-btn v-bind="props" color="info" prepend-icon="mdi-download" :loading="exporting">
                     匯出
                     <v-icon>mdi-chevron-down</v-icon>
                   </v-btn>
                 </template>
                 <v-list>
-                  <v-list-item @click="exportImage('png')" prepend-icon="mdi-file-image">
+                  <v-list-item @click="exportMap('png')" prepend-icon="mdi-file-image">
                     <v-list-item-title>PNG 圖片</v-list-item-title>
                   </v-list-item>
-                  <v-list-item @click="exportImage('jpeg')" prepend-icon="mdi-file-image">
+                  <v-list-item @click="exportMap('jpeg')" prepend-icon="mdi-file-image">
                     <v-list-item-title>JPEG 圖片</v-list-item-title>
                   </v-list-item>
-                  <v-list-item @click="exportPDF" prepend-icon="mdi-file-pdf-box">
+                  <v-list-item @click="exportMap('pdf')" prepend-icon="mdi-file-pdf-box">
                     <v-list-item-title>PDF 文件</v-list-item-title>
                   </v-list-item>
                   <v-divider></v-divider>
-                  <v-list-item @click="printFloorplan" prepend-icon="mdi-printer">
+                  <v-list-item @click="parkingCanvas?.openPrintDialog()" prepend-icon="mdi-printer">
                     <v-list-item-title>列印</v-list-item-title>
                   </v-list-item>
                 </v-list>
@@ -195,19 +206,13 @@
             :preview-mode="isPreviewMode"
             v-model:display-mode="displayMode"
             context-mode="sales"
+            :tier-overrides="tierOverrides"
             :text-styles="textStyleStore.styles"
             :status-colors="statusColorStore.colors" 
             :show-tools="showCanvasTools"
             @spots-changed="onSpotsChanged"
             @floor-switched="handleFloorSwitch" 
           />
-
-           <div v-if="showStatusColorEditor" class="style-editor-overlay">
-            <StatusColorEditor
-              v-model="statusColorStore.colors"
-              @close="showStatusColorEditor = false"
-            />
-          </div>
 
           <!-- 樣式編輯器 -->
            <div v-if="showTextStyleEditor" class="style-editor-overlay">
@@ -346,6 +351,11 @@ export default {
     projectId: {
       type: String,
       required: true
+    },
+    // 建案在銷控設定指定的確定度層級覆蓋表 { 狀態名稱: tier }
+    tierOverrides: {
+      type: Object,
+      default: () => ({})
     }
   },
   // dirty-change：有沒有未儲存的變更，視窗切分頁或關閉前據此詢問
@@ -377,9 +387,6 @@ export default {
 
 //// 車位狀態顏色相關狀態
     const showStatusColorEditor = ref(false)
-    const toggleStatusColorEditor = () => {
-      showStatusColorEditor.value = !showStatusColorEditor.value
-    }
 
     const showTextStyleEditor = ref(false)
     const toggleTextStyleEditor = () => {
@@ -756,6 +763,10 @@ export default {
 
     const saveFloorPlan = async () => {
       if (!parkingCanvas.value) return;
+      if (!parkingCanvas.value.layoutsReady) {
+        toast.error('車位圖沒有載入完成，請重新開啟');
+        return;
+      }
       saving.value = true;
       
       try {
@@ -765,11 +776,11 @@ export default {
 
 //console.log('[Manager] 呼叫 saveSpotLayoutsAPI 之前，從 Canvas 獲取的資料：', JSON.stringify(layouts, null, 2));
         // ✓ 1. 呼叫 api.js 中的函式
-        await saveSpotLayoutsAPI(floorPlanId, layouts, projId);
+        await saveSpotLayoutsAPI(floorPlanId, layouts, projId, parkingCanvas.value.getDeletedIds());
         emit('changed');
 
         isEditorDirty.value = false;
-        parkingCanvas.value.clearAlignState?.();
+        parkingCanvas.value?.markSaved(layouts);
         toast.success('平面圖儲存成功！');
         
         // ✓ 2. 儲存成功後，重新載入畫布
@@ -788,29 +799,19 @@ export default {
     }
 
 
-    // 匯出圖片
-    const exportImage = (format) => {
-      if (parkingCanvas.value && selectedFloorPlan.value) {
-        const filename = `${selectedFloorPlan.value.name || 'parking-floorplan'}_${new Date().toISOString().split('T')[0]}`
-        parkingCanvas.value.downloadImage(filename, format)
-        toast.success(`${format.toUpperCase()} 圖片已下載`)
-      }
-    }
-
-    // 匯出 PDF
-    const exportPDF = async () => {
-      if (parkingCanvas.value && selectedFloorPlan.value) {
-        const filename = `${selectedFloorPlan.value.name || 'parking-floorplan'}_${new Date().toISOString().split('T')[0]}`
-        await parkingCanvas.value.exportAsPDF(filename)
-        toast.success('PDF 文件已下載')
-      }
-    }
-
-    // 列印平面圖
-    const printFloorplan = () => {
-      if (parkingCanvas.value) {
-        parkingCanvas.value.printFloorplan()
-        toast.success('列印功能已啟動')
+    // 匯出圖片／PDF（format：png、jpeg、pdf）
+    const exporting = ref(false)
+    const exportMap = async (format) => {
+      if (!parkingCanvas.value || exporting.value) return
+      exporting.value = true
+      try {
+        await parkingCanvas.value.exportMap(format)
+        toast.success('車位圖已下載')
+      } catch (error) {
+        console.error('匯出車位圖失敗:', error)
+        toast.error(`匯出失敗：${error.message}`)
+      } finally {
+        exporting.value = false
       }
     }
 
@@ -966,9 +967,8 @@ export default {
       onSpotsChanged,
       onCanvasReady,
       formatDate,
-      exportImage,
-      exportPDF,
-      printFloorplan,
+      exportMap,
+      exporting,
 
       // 導出文字樣式相關的變數和方法
       textStyleStore,
@@ -977,7 +977,6 @@ export default {
       // 導出車位狀態顏色相關的變數和方法
       statusColorStore,
       showStatusColorEditor,
-      toggleStatusColorEditor,
       // 導出畫布工具相關的變數和方法
       showCanvasTools,
       toggleCanvasTools,

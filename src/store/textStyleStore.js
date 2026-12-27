@@ -20,6 +20,8 @@ export const useTextStyleStore = defineStore('textStyles', () => {
   const styles = ref({});
   const isLoading = ref(false);
   const isSaving = ref(false);
+  // 資料庫目前的內容（上次載入或儲存的）：內容相同就不寫回，避免每次開啟都覆寫、蓋掉別人剛改的設定
+  let savedJson = '';
 
   // 從後端獲取樣式
   async function fetchStyles(projectId) {
@@ -33,12 +35,15 @@ export const useTextStyleStore = defineStore('textStyles', () => {
         acc[key] = { ...defaultStyles[key], ...(fetchedStyles[key] || {}) };
         return acc;
       }, {});
+      savedJson = JSON.stringify(mergedStyles);
       styles.value = mergedStyles;
       currentProjectId.value = projectId;
     } catch (error) {
       console.error('Failed to fetch text styles:', error);
       // 即使獲取失敗，也載入預設樣式
       styles.value = JSON.parse(JSON.stringify(defaultStyles));
+      // 不屬於任何建案：不可把預設值存到上一個建案，下次也會重新載入
+      currentProjectId.value = null;
     } finally {
       isLoading.value = false;
     }
@@ -49,8 +54,10 @@ export const useTextStyleStore = defineStore('textStyles', () => {
     if (!currentProjectId.value) return;
     isSaving.value = true;
     try {
+      savedJson = JSON.stringify(styles.value);
       await updateProjectTextStyle(currentProjectId.value, styles.value);
     } catch (error) {
+      savedJson = '';
       console.error('Failed to save text styles:', error);
     } finally {
       isSaving.value = false;
@@ -59,7 +66,7 @@ export const useTextStyleStore = defineStore('textStyles', () => {
 
   // 監聽樣式變化，自動觸發儲存
   watch(styles, (newStyles) => {
-    if (Object.keys(newStyles).length > 0) {
+    if (Object.keys(newStyles).length > 0 && JSON.stringify(newStyles) !== savedJson) {
       debouncedSave();
     }
   }, { deep: true });

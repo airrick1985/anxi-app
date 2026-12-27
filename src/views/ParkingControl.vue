@@ -181,7 +181,7 @@
                 :menu-props="{ maxHeight: 320 }"
               >
                 <template v-slot:chip="{ props: chipProps, item }">
-                  <v-chip v-bind="chipProps" :color="getStatusColor(item.raw === '可售' ? '' : item.raw)" size="small">{{ item.raw }}</v-chip>
+                  <v-chip v-bind="chipProps" variant="flat" class="status-chip" :style="statusStyle(item.raw === '可售' ? '' : item.raw)" size="small">{{ item.raw }}</v-chip>
                 </template>
               </v-select>
             </v-col>
@@ -288,7 +288,7 @@
         </template>
         <template v-slot:item.status_backend="{ value, item }">
           <div class="d-flex align-center flex-wrap" style="gap: 4px;">
-            <v-chip :color="getStatusColor(value)" size="small">{{ value || '可售' }}</v-chip>
+            <v-chip variant="flat" class="status-chip" :style="statusStyle(value)" size="small">{{ value || '可售' }}</v-chip>
             <!-- 確定度層級：已簽約／已訂未簽／暫時保留 一眼可辨 -->
             <v-chip v-if="tierOf(item).occupied" size="x-small" variant="tonal" :color="tierOf(item).color">{{ tierOf(item).label }}</v-chip>
           </div>
@@ -343,7 +343,7 @@
       ></v-fab>
     </div>
 
-    <ParkingSpotEditDialog v-model="dialog" :parking="editedItem" />
+    <ParkingSpotEditDialog v-model="dialog" :parking="editedItem" :tier-overrides="tierOverrides" :status-colors="statusColors" />
 
 
     <v-dialog v-model="uploadDialog" max-width="600px" persistent>
@@ -381,6 +381,11 @@
                     :loading="isParsing"
                     @change="handleFileChange"
                 ></v-file-input>
+
+                <div v-if="blankedCount && !isUploading" class="blank-fields">
+                  <v-checkbox v-model="clearBlank" :label="`空白格清空原資料（${blankedCount} 格）`" color="error" density="compact" hide-details></v-checkbox>
+                  <div class="blank-fields-list">{{ blankedSummary }}</div>
+                </div>
 
              <v-alert
              v-if="uploadMessage"
@@ -429,6 +434,8 @@ import ParkingSpotEditDialog from '@/components/ParkingSpotEditDialog.vue';
 import { classifyCommitment, COMMITMENT_TIERS } from '@/utils/salesStatusGroups';
 import { toDateKey, todayKey } from '@/composables/useParkingRatio';
 import { useStickyHeaderOffset } from '@/composables/useStickyHeaderOffset';
+import { spotColor } from '@/utils/parkingSpotCard';
+import { toExcelValue, parseParkingRow, findBlankedFields } from '@/utils/parkingExcel';
 
 // 接收 projectId 作為 prop
 const props = defineProps({
@@ -440,6 +447,16 @@ const props = defineProps({
   initialSearch: {
     type: String,
     default: ''
+  },
+  // 建案在銷控設定指定的確定度層級覆蓋表 { 狀態名稱: tier }，與車位圖相同
+  tierOverrides: {
+    type: Object,
+    default: () => ({})
+  },
+  // 狀態顏色設定，與車位圖相同
+  statusColors: {
+    type: Object,
+    default: undefined
   }
 });
 
@@ -635,7 +652,7 @@ const filteredItems = computed(() => {
 // / 合計列（依目前搜尋／篩選結果）
 // =================================================================
 // 確定度層級（與房車比速覽相同規則）
-const tierOf = (item) => COMMITMENT_TIERS[classifyCommitment(item?.status_backend)] || COMMITMENT_TIERS.available;
+const tierOf = (item) => COMMITMENT_TIERS[classifyCommitment(item?.status_backend, props.tierOverrides)] || COMMITMENT_TIERS.available;
 const isReservationOverdue = (item) => {
   if (tierOf(item).key !== 'held') return false;
   const key = toDateKey(item?.reservedUntil);
@@ -738,14 +755,10 @@ const editItem = (item) => {
   dialog.value = true;
 };
 
-const getStatusColor = (status) => {
-  switch (status) {
-    case '小訂': case '補足': case '簽約': return '#c0392b';
-    case '保留': case '現場銷控': return '#b4a7d6';
-    case '來賓車位': return '#2980b9';
-    case '已售': return 'grey';
-    default: return '#239b56';
-  }
+// 與車位圖的後台狀態同色
+const statusStyle = (status) => {
+  const { backgroundColor, textColor } = spotColor(props.statusColors, 'backend', { status_backend: status }, props.tierOverrides);
+  return { backgroundColor, color: textColor };
 };
 
 const formatPrice = (value) => {
@@ -765,7 +778,7 @@ const exportToExcel = async () => {
     });
 
     const dataAsArray = sortedItems.map(item => {
-        return exportOrder.value.map(key => item[key]);
+        return exportOrder.value.map(key => toExcelValue(item[key]));
     });
 
     const warningRow = ['注意：為確保資料能正確重新上傳，請勿修改第二列的標頭名稱。'];
@@ -813,7 +826,7 @@ const exportAdminExcel = async () => {
     // 將資料轉換為二維陣列，保持原始格式
     const dataAsArray = sortedItems.map(item => {
         return allFields.map(field => {
-            const value = item[field];
+            const value = toExcelValue(item[field]);
             // 保持原始格式：數字保持數字，空值保持空值，布林值保持布林值
             if (value === null || value === undefined) {
                 return '';  // 空值顯示為空白
@@ -859,10 +872,22 @@ const closeUploadDialog = () => {
     uploadedFile.value = null;
     parsedData.value = [];
     uploadMessage.value = '';
+    clearBlank.value = false;
 };
+
+// 檔案裡空白、但系統有資料的欄位：由使用者決定要清空還是維持原資料
+const clearBlank = ref(false);
+const blankedFields = computed(() => findBlankedFields(parsedData.value, allItems.value));
+const blankedSummary = computed(() => {
+    const counts = {};
+    Object.values(blankedFields.value).flat().forEach(key => { counts[key] = (counts[key] || 0) + 1; });
+    return Object.entries(counts).map(([key, count]) => `${fieldMapping.value[key] || key} ${count}`).join('、');
+});
+const blankedCount = computed(() => Object.values(blankedFields.value).flat().length);
 
 const handleFileChange = () => {
     uploadMessage.value = ''; 
+    clearBlank.value = false;
     const file = uploadedFile.value;
     if (!file) {
         parsedData.value = [];
@@ -982,14 +1007,8 @@ const handleFileChange = () => {
             
             if (isAdminFormat) {
                 // 管理員格式：接受所有欄位，直接按英文欄位名對應
-                jsonDataWithEnglishKeys = nonEmptyRows.map(rowArray => {
-                    const newRow = {};
-                    uploadedHeaders.forEach((header, index) => {
-                        // 管理員格式接受所有欄位，不進行篩選
-                        newRow[header] = rowArray[index] ?? null;
-                    });
-                    return newRow;
-                });
+                const columns = uploadedHeaders.map((header, index) => [header, index]);
+                jsonDataWithEnglishKeys = nonEmptyRows.map(rowArray => parseParkingRow(rowArray, columns));
                 
                 console.log(`管理員格式解析完成，共 ${jsonDataWithEnglishKeys.length} 筆資料，包含 ${uploadedHeaders.length} 個欄位`);
             } else {
@@ -997,13 +1016,7 @@ const handleFileChange = () => {
                 const columnIndexByKey = exportableColumns
                     .map(c => [c.key, uploadedHeaders.indexOf(c.title)])
                     .filter(([, index]) => index >= 0);
-                jsonDataWithEnglishKeys = nonEmptyRows.map(rowArray => {
-                    const newRow = {};
-                    for (const [englishKey, index] of columnIndexByKey) {
-                        newRow[englishKey] = rowArray[index] ?? null;
-                    }
-                    return newRow;
-                });
+                jsonDataWithEnglishKeys = nonEmptyRows.map(rowArray => parseParkingRow(rowArray, columnIndexByKey));
                 
                 console.log(`一般格式解析完成，共 ${jsonDataWithEnglishKeys.length} 筆資料`);
             }
@@ -1031,12 +1044,13 @@ const uploadData = async () => {
     }
     isUploading.value = true;
     uploadMessage.value = '';
+    const keptBlank = clearBlank.value ? 0 : blankedCount.value;
     try {
-        const result = await uploadParkingLots(props.projectId, parsedData.value);
+        const result = await uploadParkingLots(props.projectId, parsedData.value, clearBlank.value ? blankedFields.value : {});
         
         if (result.status === 'success') {
           uploadMessageType.value = 'success';
-          uploadMessage.value = result.message || '車位資料已成功上傳更新！';
+          uploadMessage.value = (result.message || '車位資料已成功上傳更新！') + (keptBlank ? `\n空白 ${keptBlank} 格維持原資料` : '');
           setTimeout(() => {
             closeUploadDialog();
           }, 2000); 
@@ -1056,6 +1070,9 @@ const uploadData = async () => {
 
 
 <style scoped>
+/* 狀態底色取自車位圖的顏色設定，淺色也要看得出範圍 */
+.status-chip { border: 1px solid rgba(0, 0, 0, 0.22); }
+.blank-fields-list { padding-left: 40px; font-size: 13.5px; color: #6e6e73; line-height: 1.5; }
 .table-container {
   overflow-y: auto;
 }

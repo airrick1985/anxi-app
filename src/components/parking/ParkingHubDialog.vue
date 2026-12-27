@@ -32,8 +32,8 @@
       </div>
 
       <div v-if="contentAlive" class="phub-body">
-        <!-- 車位圖：每次切回來都重新掛載，清單或圖面設定改過的資料才會是最新的 -->
-        <div v-if="tab === 'map'" class="phub-pane phub-pane--map">
+        <!-- 車位圖：車位資料即時更新，切走再回來不必重新載入，樓層與縮放都保留 -->
+        <div v-if="mapMounted" v-show="tab === 'map'" class="phub-pane phub-pane--map">
           <div v-if="mapLoading" class="phub-state">
             <v-progress-circular indeterminate color="#0071e3" size="48"></v-progress-circular>
             <p>載入車位圖⋯</p>
@@ -45,6 +45,8 @@
           </div>
           <ParkingCanvas
             v-else
+            ref="canvasRef"
+            :key="mapVersion"
             :project-id="projectId"
             :floor-plan="activePlan"
             :tier-overrides="tierOverrides"
@@ -64,7 +66,24 @@
             style="height: 100%; width: 100%;"
             @floor-switched="onFloorSwitched"
             @show-in-list="showInList"
-          />
+          >
+            <template v-if="showTabs" #header-extra>
+              <v-menu v-model="colorMenu" :close-on-content-click="false" location="bottom end" offset="6">
+                <template #activator="{ props: menuProps }">
+                  <button v-bind="menuProps" :class="['mac-btn', 'phub-color', { 'is-active': colorMenu }]" title="設定狀態顏色">
+                    <v-icon size="20">mdi-palette-outline</v-icon> 顏色
+                  </button>
+                </template>
+                <StatusColorEditor
+                  v-model="statusColorStore.colors"
+                  :mode="displayMode"
+                  :used-statuses="canvasRef?.usedStatuses"
+                  :tier-overrides="tierOverrides"
+                  @close="colorMenu = false"
+                />
+              </v-menu>
+            </template>
+          </ParkingCanvas>
         </div>
 
         <!-- 清單：第一次切到才載入，之後保留搜尋與篩選條件 -->
@@ -73,6 +92,8 @@
             ref="listRef"
             :project-id="projectId"
             :initial-search="listInitialSearch"
+            :tier-overrides="tierOverrides"
+            :status-colors="statusColors"
             @show-on-map="showOnMap"
           />
         </div>
@@ -80,6 +101,8 @@
         <div v-if="tab === 'settings'" class="phub-pane">
           <ParkingFloorplanManager
             :project-id="projectId"
+            :tier-overrides="tierOverrides"
+            @changed="mapStale = true"
             @dirty-change="settingsDirty = $event"
           />
         </div>
@@ -89,14 +112,16 @@
 </template>
 
 <script setup>
-import { ref, computed, defineAsyncComponent, nextTick } from 'vue';
+import { ref, computed, watch, defineAsyncComponent, nextTick } from 'vue';
 import { useToast, POSITION } from 'vue-toastification';
 import ParkingCanvas from '@/components/ParkingCanvas.vue';
 import { getFloorPlansAPI } from '@/api';
+import { useStatusColorStore } from '@/store/statusColorStore';
 
 // 清單與圖面設定只有銷控系統會用到，報價系統不必下載
 const ParkingControl = defineAsyncComponent(() => import('@/views/ParkingControl.vue'));
 const ParkingFloorplanManager = defineAsyncComponent(() => import('@/views/ParkingFloorplanManager.vue'));
+const StatusColorEditor = defineAsyncComponent(() => import('@/components/StatusColorEditor.vue'));
 
 const TABS = [
   { key: 'map', label: '車位圖' },
@@ -128,6 +153,10 @@ const contentAlive = ref(false);
 const floorPlans = ref([]);
 const activePlan = ref(null);
 const mapLoading = ref(false);
+const mapMounted = ref(false);
+// 圖面設定改過（或還沒載入過）時才需要重新載入；重新載入後 mapVersion 加一，讓車位圖重新掛載
+const mapStale = ref(true);
+const mapVersion = ref(0);
 const displayMode = ref('backend');
 const focusParkingId = ref('');
 let mapLoadSeq = 0;
@@ -142,17 +171,36 @@ const fetchPlans = async () => {
   const plans = result?.status === 'success' && Array.isArray(result.data) ? [...result.data] : [];
   return plans.sort((a, b) => floorOf(a).localeCompare(floorOf(b), 'zh-Hant', { numeric: true }));
 };
+// 換上新的樓層清單，留在原本那一層
+const setPlans = (plans) => {
+  floorPlans.value = plans;
+  activePlan.value = plans.find(p => p.id === activePlan.value?.id) || plans[0] || null;
+  mapLoading.value = false;
+  mapStale.value = false;
+  mapVersion.value++;
+};
+
+// ---- 狀態顏色 ----
+const statusColorStore = useStatusColorStore();
+const canvasRef = ref(null);
+const colorMenu = ref(false);
+// 設定還沒載入成功時不開放編輯，否則改了也存不進去
+watch(colorMenu, async (open) => {
+  if (!open) return;
+  await statusColorStore.fetchColors(props.projectId);
+  if (statusColorStore.currentProjectId === props.projectId) return;
+  colorMenu.value = false;
+  toast.error('狀態顏色載入失敗，請稍後再試', { position: POSITION.BOTTOM_CENTER });
+});
 
 // 重新載入樓層清單，留在原本那一層
 const loadMap = async () => {
   const seq = ++mapLoadSeq;
-  const keepId = activePlan.value?.id;
   mapLoading.value = true;
   try {
     const plans = await fetchPlans();
     if (seq !== mapLoadSeq) return;
-    floorPlans.value = plans;
-    activePlan.value = plans.find(p => p.id === keepId) || plans[0] || null;
+    setPlans(plans);
     if (!plans.length && !showTabs.value) {
       // 報價系統沒有圖面設定可去，直接關閉
       toast.error('此建案尚未建立車位圖', { position: POSITION.BOTTOM_CENTER });
@@ -199,7 +247,10 @@ const confirmLeaveSettings = () => {
 const enterTab = (key, { search } = {}) => {
   if (key === 'list') openList(search);
   tab.value = key;
-  if (key === 'map') loadMap();
+  if (key === 'map') {
+    mapMounted.value = true;
+    if (mapStale.value) loadMap();
+  }
 };
 
 const switchTab = (key) => {
@@ -219,18 +270,19 @@ const showOnMap = async (item) => {
   const floor = String(item?.floor ?? '').trim();
   locating.value = true;
   try {
-    const seq = ++mapLoadSeq;
-    const plans = await fetchPlans();
+    const stale = mapStale.value;
+    const seq = stale ? ++mapLoadSeq : mapLoadSeq;
+    const plans = stale ? await fetchPlans() : floorPlans.value;
     if (seq !== mapLoadSeq || tab.value !== 'list') return;
+    if (stale) setPlans(plans);
     const plan = plans.find(p => floorOf(p) === floor);
     if (!plan) {
       toast.info(`${floor || '這個樓層'} 還沒有車位圖`, { position: POSITION.BOTTOM_CENTER });
       return;
     }
-    floorPlans.value = plans;
     activePlan.value = plan;
-    mapLoading.value = false;
     focusParkingId.value = String(item?.docId || item?.id || '');
+    mapMounted.value = true;
     tab.value = 'map';
   } catch (error) {
     toast.error(`載入車位圖失敗: ${error.message}`, { position: POSITION.BOTTOM_CENTER });
@@ -279,6 +331,8 @@ const resetContent = () => {
   floorPlans.value = [];
   activePlan.value = null;
   mapLoading.value = false;
+  mapMounted.value = false;
+  mapStale.value = true;
   tab.value = 'map';
 };
 
@@ -372,6 +426,12 @@ defineExpose({ open });
   text-align: center;
 }
 .phub-state p { margin: 0; }
+
+/* 與車位圖工具列的其他按鈕同大小 */
+.phub-color { height: 40px; padding: 0 16px; gap: 6px; border-radius: 9px; font-size: 15px; }
+@media (max-width: 600px) {
+  .phub-color { height: 36px; padding: 0 12px; font-size: 14px; }
+}
 
 /* 手機：標題一列、三個分頁在下方佔滿一整排 */
 @media (max-width: 720px) {

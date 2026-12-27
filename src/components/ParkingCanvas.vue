@@ -209,30 +209,23 @@
           </button>
         </div>
         <div class="modal-body">
-          <div v-if="loading" class="loading-state">
+          <div v-if="isCanvasLoading" class="loading-state">
             <p class="mt-4">正在載入車位資料...</p>
           </div>
-          <div v-else-if="previewParkings.length > 0" class="import-preview">
-            <p><strong>已取得車位編號如下</strong></p>
+          <div v-else-if="missingParkings.length" class="import-preview">
+            <p><strong>不在圖上的車位</strong></p>
             <div class="parking-numbers">
-              {{ previewParkings.map(p => p.number).join('、') }}
-              <span v-if="totalParkingCount > 10">...等共 {{ totalParkingCount }} 個車位</span>
+              {{ missingParkings.slice(0, 10).map(p => p.number).join('、') }}
+              <span v-if="missingParkings.length > 10">...等共 {{ missingParkings.length }} 個車位</span>
             </div>
-            <p class="confirm-text">您是否要匯入以上車位？</p>
           </div>
           <div v-else class="no-data">
-            <p>未找到符合條件的車位資料</p>
-            <p>請檢查 projectId: <strong>{{ floorPlan.projectId }}</strong> 和 floor: <strong>{{ floorPlan.floor }}</strong></p>
+            <p>{{ allParkingData.length ? '車位都已在圖上' : '這個樓層沒有車位資料' }}</p>
           </div>
         </div>
         <div class="modal-footer">
-          <button 
-            v-if="previewParkings.length > 0" 
-            @click="confirmImport" 
-            class="btn btn-primary"
-            :disabled="importing"
-          >
-            {{ importing ? '匯入中...' : '確認' }}
+          <button v-if="missingParkings.length" @click="confirmImport" class="btn btn-primary">
+            匯入 {{ missingParkings.length }} 個
           </button>
         </div>
       </div>
@@ -502,19 +495,19 @@
       v-model="showParkingEditDialog"
       :parking="selectedDetailSpot?.parkingData"
       :tier-overrides="tierOverrides"
-      @saved="handleParkingEditSaved"
+      :status-colors="statusColors"
     />
 
   </div>
 </template>
 
 <script>
-import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue' 
+import { ref, shallowRef, onMounted, onUnmounted, watch, nextTick, computed } from 'vue' 
 import VueDragResizeRotate from '@gausszhou/vue3-drag-resize-rotate'
 import { db } from '@/firebase' 
 import SvgIcon from '@jamescoyle/vue-icon';
 import {
-   getSalesParkingsByFloorForManager, 
+   listenToProjectParkings,
    getSpotLayoutsAPI,
    getFloorPlansAPI,
    getHouseholdByUnitId,
@@ -546,8 +539,10 @@ import { useUserStore } from '@/store/user';
 import ParkingSpotEditDialog from '@/components/ParkingSpotEditDialog.vue';
 import ParkingSpotHead from '@/components/ParkingSpotHead.vue';
 import ParkingSpotInfo from '@/components/ParkingSpotInfo.vue';
-import { backendTone, quoteTone } from '@/utils/parkingSpotCard';
+import { backendTone, quoteTone, spotColor } from '@/utils/parkingSpotCard';
 import { autoAlignFloorplan, numberKey } from '@/utils/parkingAutoAlign';
+import { exportParkingMap } from '@/utils/parkingMapExport';
+import { safeFileName, todayStamp } from '@/utils/salesDrawing/exportDrawing';
 
 // 各方塊文字的縮小比例（列印沿用）；key 為方塊 id
 const textFitScales = new Map();
@@ -555,7 +550,7 @@ const textFitScales = new Map();
 // 文字超出方塊時等比縮小：先照文字樣式的字級排版，放不下才往下找剛好放得下的比例
 const fitSpotText = (el, id) => {
   const box = el.parentElement;
-  if (!box) return;
+  if (!box?.clientWidth) return; // 還沒有尺寸，等 fitObserver 通知
   el.style.setProperty('--fit', '1');
   const availW = box.clientWidth - 8;
   const availH = box.clientHeight - 8;
@@ -576,12 +571,24 @@ const fitSpotText = (el, id) => {
   }
   textFitScales.set(id, scale);
 };
+// 方塊剛掛載或所在分頁隱藏時量不到尺寸，等有尺寸（或大小改變）再計算
+const fitTargets = new WeakMap(); // 方塊元素 → { el, id }
+const fitObserver = new ResizeObserver((entries) => entries.forEach(({ target }) => {
+  const item = fitTargets.get(target);
+  if (item) fitSpotText(item.el, item.id);
+}));
 const vFitText = {
-  mounted: (el, binding) => fitSpotText(el, binding.value.id),
+  mounted: (el, binding) => {
+    fitTargets.set(el.parentElement, { el, id: binding.value.id });
+    fitObserver.observe(el.parentElement);
+  },
   updated: (el, binding) => {
     if (binding.value.key !== binding.oldValue?.key) fitSpotText(el, binding.value.id);
   },
-  unmounted: (el, binding) => textFitScales.delete(binding.value.id),
+  beforeUnmount: (el, binding) => {
+    fitObserver.unobserve(el.parentElement);
+    textFitScales.delete(binding.value.id);
+  },
 };
 
 export default {
@@ -758,11 +765,25 @@ export default {
     const aligning = ref(false)
     const alignUndo = ref(null)
     const importDialog = ref(false)
-    const loading = ref(false)
-    const importing = ref(false)
-    const previewParkings = ref([])
-    const totalParkingCount = ref(0)
-    const allParkingData = ref([])
+
+    // 全案車位（即時監聽）：清單、戶別、AI 助理或其他人改了資料，方塊與資訊卡立即跟著變
+    const projectParkings = shallowRef([])
+    const parkingById = computed(() => new Map(projectParkings.value.map(p => [p.id, p])))
+    const floorText = (floor) => String((floor && typeof floor === 'object' ? floor.value : floor) ?? '').trim()
+    // 目前樓層的車位（匯入、自動對齊用）
+    const allParkingData = computed(() => {
+      const floor = floorText(props.floorPlan?.floor)
+      return projectParkings.value
+        .filter(p => p.number != null && floorText(p.floor) === floor)
+        .sort((a, b) => String(a.number).localeCompare(String(b.number), 'zh-Hant', { numeric: true }))
+    })
+    // 還沒放到圖上的車位（匯入時只加這些，已在圖上的方塊不動）
+    const missingParkings = computed(() => {
+      const placed = new Set(spotLayouts.value.map(s => s.parkingData?.id));
+      return allParkingData.value.filter(p => !placed.has(p.id));
+    })
+    // 全案車位用到的後台狀態（狀態顏色設定要列出來）
+    const usedStatuses = computed(() => [...new Set(projectParkings.value.map(p => p.status_backend).filter(Boolean))])
 
     const showAdjustAllPanel = ref(false);
     const adjustAllWidth = ref(100);
@@ -790,15 +811,8 @@ export default {
       showParkingEditDialog.value = true;
     };
 
-    const handleParkingEditSaved = (updated) => {
-      if (!selectedDetailSpot.value?.parkingData) return;
-      // parkingData 與 allParkingData 內為同一物件參照，就地合併即可同步畫布與詳細視窗
-      const { docId, id, ...fields } = updated;
-      Object.assign(selectedDetailSpot.value.parkingData, fields);
-      // 買方戶別可能被改掉：重新讀取關聯戶別的成交進度（快取先清，確保拿到最新）
-      if (fields.buyerUnitId) householdCache.delete(fields.buyerUnitId);
-      loadLinkedHousehold(selectedDetailSpot.value.parkingData);
-    };
+    // 編輯視窗關閉（取消、X、儲存）就直接回到車位圖，不再露出底下的資訊卡
+    watch(showParkingEditDialog, (open) => { if (!open) closeDetailModal(); });
 
     // 車位確定度層級（已簽約／已訂未簽／暫時保留…）與保留資訊：供畫布虛線框、逾期角標與詳情視窗辨識
     const getSpotTier = (data) => classifyCommitment(data?.status_backend, props.tierOverrides || {});
@@ -813,7 +827,6 @@ export default {
     const handleSpotClick = (spot) => {
       if (!props.previewMode || !spot.parkingData) return;
       if (panMoved) return; // 剛才是抓住拖曳，不當成點選車位
-      console.log('[ParkingCanvas] handleSpotClick - contextMode:', props.contextMode, '| displayMode:', props.displayMode);
       selectedDetailSpot.value = spot;
       showDetailModal.value = true;
     };
@@ -827,7 +840,7 @@ export default {
     // Why: 車位文件只存買方戶別、姓名、銷售人員；電話與小訂／補足／簽約日期在戶別文件，開卡時依 buyerUnitId 補讀。
     const linkedHousehold = ref(null);
     const linkedHouseholdLoading = ref(false);
-    const householdCache = new Map(); // unitId → household（同一次開啟畫布內快取，避免重複查詢）
+    const householdCache = new Map(); // unitId → 上次讀到的 household：先顯示，再換成最新資料
     let householdFetchSeq = 0;
 
     // Firestore Timestamp／Date／字串 統一轉 YYYY/MM/DD
@@ -852,15 +865,12 @@ export default {
       ];
     });
     const loadLinkedHousehold = async (data) => {
-      linkedHousehold.value = null;
+      const seq = ++householdFetchSeq; // 先遞增，上一張卡還沒回來的結果才不會出現在這張卡
       const unitId = data?.buyerUnitId;
+      linkedHousehold.value = householdCache.get(unitId) || null;
+      linkedHouseholdLoading.value = false;
       if (!unitId || !props.projectId || props.contextMode !== 'sales') return;
-      const seq = ++householdFetchSeq;
-      if (householdCache.has(unitId)) {
-        linkedHousehold.value = householdCache.get(unitId);
-        return;
-      }
-      linkedHouseholdLoading.value = true;
+      linkedHouseholdLoading.value = !linkedHousehold.value;
       try {
         const h = await getHouseholdByUnitId(props.projectId, unitId);
         householdCache.set(unitId, h);
@@ -871,9 +881,8 @@ export default {
         if (seq === householdFetchSeq) linkedHouseholdLoading.value = false;
       }
     };
-    watch([showDetailModal, selectedDetailSpot], ([open, spot]) => {
-      if (open && spot?.parkingData) loadLinkedHousehold(spot.parkingData);
-      else linkedHousehold.value = null;
+    watch([showDetailModal, selectedDetailSpot, () => selectedDetailSpot.value?.parkingData?.buyerUnitId], ([open, spot]) => {
+      loadLinkedHousehold(open ? spot?.parkingData : null);
     });
 
     // ── 報價模式：資訊卡「為『戶別』加入此車位」 ──
@@ -906,15 +915,19 @@ export default {
       closeDetailModal();
     };
 
-    // 資訊卡標題列色調：銷控模式依確定度層級，報價模式依報價狀態
+    // 資訊卡標題列色調：銷控模式與車位圖的後台狀態同色，報價模式依報價狀態
     const detailTone = computed(() => {
       const data = selectedDetailSpot.value?.parkingData;
-      return props.contextMode === 'sales' ? backendTone(data?.status_backend, props.tierOverrides) : quoteTone(data?.status);
+      return props.contextMode === 'sales' ? backendTone(data?.status_backend, props.tierOverrides, props.statusColors) : quoteTone(data?.status);
     });
 
     // Methods
+    // 所在分頁隱藏時量不到尺寸，記下來等顯示時再縮放
+    let fitPending = false;
     const fitToScreen = () => {
       if (!containerRef.value || !canvasWidth.value || !canvasHeight.value) return;
+      if (!containerRef.value.clientWidth) { fitPending = true; return; }
+      fitPending = false;
       const containerW = containerRef.value.clientWidth - 40;
       // 有標題列時扣掉標題列高度，最適縮放才不會把畫布塞到標題列底下
       const containerH = containerRef.value.clientHeight - 40 - (headerRef.value?.offsetHeight || 0);
@@ -973,13 +986,17 @@ export default {
       nextTick(fitToScreen);
     };
 
+    // ESC 只關最上層的資訊卡或列印選項；在 capture 階段攔下，外層的全螢幕視窗才不會跟著關閉
+    const handleEscape = (event) => {
+      if (event.key !== 'Escape' || showParkingEditDialog.value || !containerRef.value?.clientWidth) return;
+      if (showPrintDialog.value) closePrintDialog();
+      else if (showDetailModal.value) closeDetailModal();
+      else return;
+      event.stopPropagation();
+    };
+
     const handleKeyDown = (event) => {
       if (event.key === 'Shift') isShiftDown.value = true;
-      if (showDetailModal.value && event.key === 'Escape') {
-        // 編輯車位資料視窗開啟時，Escape 不關閉底下的詳細資訊視窗
-        if (!showParkingEditDialog.value) closeDetailModal();
-        return;
-      }
       // 在輸入框內打字時不觸發畫布快捷鍵
       const tag = event.target && event.target.tagName;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
@@ -1093,77 +1110,76 @@ export default {
       });
     }
 
+    const parkingDataOf = (id, spotId) => parkingById.value.get(id) || { id, number: spotId, status_backend: '可售', price_list: null, status: null };
+
+    let stopParkingListener = null;
+    let parkingsReady = Promise.resolve();
+    const startParkingListener = () => {
+      stopParkingListener?.();
+      let ready = false;
+      parkingsReady = new Promise((resolve, reject) => {
+        stopParkingListener = listenToProjectParkings(props.projectId, (parkings, changedIds) => {
+          projectParkings.value = parkings;
+          spotLayouts.value.forEach((spot) => {
+            const id = spot.parkingData?.id;
+            if (id && changedIds.has(id)) spot.parkingData = parkingDataOf(id, spot.spotId);
+          });
+          ready = true;
+          resolve();
+        }, (error) => {
+          console.error('[ParkingCanvas] 監聽車位資料失敗:', error);
+          if (ready) toast.error('車位資料連線中斷，請重新開啟車位圖');
+          reject(error);
+        });
+      });
+      parkingsReady.catch(() => {}); // 錯誤由 loadFloorData 提示
+    };
+
+    let floorLoadSeq = 0;
+    // 佈局有成功載入才可以存檔，避免載入失敗的空白圖蓋掉原本的位置
+    const layoutsReady = ref(false);
     const loadFloorData = async () => {
-      isCanvasLoading.value = true; 
-      if (!props.floorPlan || !props.floorPlan.id) {
-         isCanvasLoading.value = false;
-         return;
+      const seq = ++floorLoadSeq; // 快速切換樓層時，只採用最後一次的結果
+      const plan = props.floorPlan;
+      isCanvasLoading.value = true;
+      layoutsReady.value = false;
+      if (!plan?.id) {
+        isCanvasLoading.value = false;
+        return;
       }
-      try { 
-        if (props.floorPlan.backgroundImageUrl) {
-          await loadBackgroundImage(props.floorPlan.backgroundImageUrl, {
-            left: props.floorPlan.backgroundImageX,
-            top: props.floorPlan.backgroundImageY,
-            scaleX: props.floorPlan.backgroundImageScaleX,
-            scaleY: props.floorPlan.backgroundImageScaleY,
-            angle: props.floorPlan.backgroundImageRotation,
-            width: props.floorPlan.backgroundImageWidth, 
-            height: props.floorPlan.backgroundImageHeight,
+      try {
+        if (plan.backgroundImageUrl) {
+          await loadBackgroundImage(plan.backgroundImageUrl, {
+            left: plan.backgroundImageX,
+            top: plan.backgroundImageY,
+            scaleX: plan.backgroundImageScaleX,
+            scaleY: plan.backgroundImageScaleY,
+            angle: plan.backgroundImageRotation,
+            width: plan.backgroundImageWidth,
+            height: plan.backgroundImageHeight,
           });
         }
-        await fetchSalesParkingsForFloor();
-        try {
-          const layoutResult = await getSpotLayoutsAPI(props.floorPlan.id, props.projectId);
-          if (layoutResult.status === 'success') {
-            loadSpotLayouts(layoutResult.layouts || []);
-            nextTick(() => applyFocus(true));
-          } else {
-            throw new Error(layoutResult.message || '獲取佈局失敗');
-          }
-        } catch (error) {
-           console.error('抓取車位佈局時發生錯誤:', error);
-           loadSpotLayouts([]); 
-        }
+        const [layoutResult] = await Promise.all([getSpotLayoutsAPI(plan.id, props.projectId), parkingsReady]);
+        if (seq !== floorLoadSeq) return;
+        if (layoutResult.status !== 'success') throw new Error(layoutResult.message || '獲取佈局失敗');
+        loadSpotLayouts(layoutResult.layouts || []);
+        layoutsReady.value = true;
+        nextTick(() => applyFocus(true));
         emit('canvas-ready');
-      } catch (err) { 
-          toast.error(`載入畫布資料時發生錯誤: ${err.message}`);
+      } catch (err) {
+        if (seq !== floorLoadSeq) return;
+        console.error('載入車位圖失敗:', err);
+        loadSpotLayouts([]);
+        toast.error(`載入車位圖失敗：${err.message}`);
       } finally {
-          isCanvasLoading.value = false;
+        if (seq === floorLoadSeq) isCanvasLoading.value = false;
       }
     };
 
-    const fetchSalesParkingsForFloor = async () => {
-      if (!props.floorPlan || !props.floorPlan.id) return
-      loading.value = true
-      try {
-        const floorValue = (typeof props.floorPlan.floor === 'object' && props.floorPlan.floor !== null)
-          ? props.floorPlan.floor.value
-          : props.floorPlan.floor;
-        const resultData = await getSalesParkingsByFloorForManager(
-          props.projectId,
-          floorValue
-        );
-        if (resultData.success) {
-          allParkingData.value = resultData.allData || []
-          previewParkings.value = resultData.preview || []
-          totalParkingCount.value = resultData.total || 0
-        }
-      } finally {
-        loading.value = false
-      }
-    }
-
-    const getStatusColor = (mode, data) => {
-      const statusColors = props.statusColors || {};
-      const modeColors = statusColors[mode] || {};
-      let statusKey = !data ? 'default' : (mode === 'backend' ? (data.status_backend || 'default') : (['已售', '來賓車位'].includes(data.status) ? data.status : 'default'));
-      const defaultColorSet = { backgroundColor: '#f5f5f5', borderColor: '#000000', textColor: '#000000' };
-      return modeColors[statusKey] || modeColors.default || defaultColorSet;
-    };
-
+    const colorOf = (spot) => spotColor(props.statusColors, props.displayMode, spot.parkingData, props.tierOverrides);
     const getSpotStyle = (spot) => {
-      const colorSet = getStatusColor(props.displayMode, spot.parkingData);
-      return typeof colorSet === 'string' ? { backgroundColor: colorSet, borderColor: '#000000', color: '#000000' } : { backgroundColor: colorSet.backgroundColor, borderColor: colorSet.borderColor, color: colorSet.textColor };
+      const { backgroundColor, borderColor, textColor } = colorOf(spot);
+      return { backgroundColor, borderColor, color: textColor };
     };
 
     const getSpotTextStyle = (fieldKey) => {
@@ -1428,7 +1444,7 @@ export default {
       const spot = spotLayouts.value.find(s => s.id === selectedSpot.value.id);
       if (!spot) return;
       switch (property) {
-        case 'spotId': spot.spotId = value; if (spot.parkingData) spot.parkingData.number = value; break;
+        case 'spotId': spot.spotId = value; if (spot.parkingData) spot.parkingData = { ...spot.parkingData, number: value }; break;
         case 'x': spot.x = Number(value); break;
         case 'y': spot.y = Number(value); break;
         case 'width': spot.width = Number(value); break;
@@ -1461,13 +1477,21 @@ export default {
       }
     }
     
+    // 資料庫裡已有的方塊（文件 ID），存檔時用來找出被刪除的方塊
+    let savedDocIds = new Set();
+    const getDeletedIds = () => {
+      const current = new Set(spotLayouts.value.map(s => (s.isNew ? s.parkingData?.id : s.id)));
+      return [...savedDocIds].filter(id => !current.has(id));
+    };
+
     const loadSpotLayouts = (layouts) => {
+      savedDocIds = new Set(layouts.filter(item => item.type !== 'backgroundImage' && item.id).map(item => item.id));
       const savedScale = Number(layouts.find(item => item.type === 'backgroundImage')?.displayScale);
       bgDisplayScale.value = savedScale > 0 && Number.isFinite(savedScale) ? savedScale : 1;
       applyCanvasSize();
       nextTick(fitToScreen);
       spotLayouts.value = layouts.filter(item => item.type !== 'backgroundImage').map(layout => {
-        const fullParkingData = allParkingData.value.find(p => p.id === layout.salesParkingId) || { id: layout.salesParkingId, number: layout.spotId, status_backend: '可售', price_list: null, status: null };
+        const fullParkingData = parkingDataOf(layout.salesParkingId, layout.spotId);
         return { id: layout.id || `layout-${layout.salesParkingId || layout.spotId}-${Math.random()}`, isNew: !layout.id, spotId: layout.spotId, x: layout.x || 0, y: layout.y || 0, width: layout.width || 100, height: layout.height || 100, rotation: layout.rotation || 0, locked: false, parkingData: fullParkingData, displayMode: layout.displayMode || props.displayMode };
       });
     };
@@ -1489,7 +1513,6 @@ export default {
       if (!bgImageUrl.value) { toast.error('請先上傳底圖'); return; }
       aligning.value = true;
       try {
-        if (!allParkingData.value.length) await fetchSalesParkingsForFloor();
         const parkingNumbers = allParkingData.value.map(p => p.number).filter(n => n !== undefined && n !== null && n !== '');
         if (!parkingNumbers.length && !spotLayouts.value.length) { toast.error('這個樓層沒有車位資料'); return; }
         const plan = await autoAlignFloorplan({
@@ -1548,8 +1571,11 @@ export default {
       handleSpotActivated(list[(index + 1) % list.length]);
     };
 
-    // 儲存完成後由宿主呼叫：不再提供還原
-    const clearAlignState = () => { alignUndo.value = null; };
+    // 儲存完成後由宿主呼叫（帶入這次存的內容）：更新已存方塊，不再提供還原
+    const markSaved = (layouts) => {
+      savedDocIds = new Set(layouts.filter(item => item.type !== 'backgroundImage').map(item => item.id || item.salesParkingId).filter(Boolean));
+      alignUndo.value = null;
+    };
 
     // =====================================================
     // 與清單互跳：清單「在圖上看」→ 標示並捲到該車位；資訊卡「在清單看」→ 交給宿主
@@ -1580,7 +1606,8 @@ export default {
         });
       });
     };
-    watch(() => props.focusParkingId, () => applyFocus());
+    // 同時換樓層時，等樓層開始載入後再判斷，才不會在舊樓層上找
+    watch(() => props.focusParkingId, () => nextTick(() => applyFocus(!isCanvasLoading.value)));
     onUnmounted(() => clearTimeout(focusTimer));
 
     const showSpotInList = () => {
@@ -1590,17 +1617,17 @@ export default {
       emit('show-in-list', parking);
     };
 
-    const openImportModal = async () => { importDialog.value = true; await fetchSalesParkingsForFloor(); }
+    const openImportModal = () => { importDialog.value = true; }
     const closeImportModal = () => { importDialog.value = false }
-    const confirmImport = async () => {
-      importing.value = true;
-      try {
-        spotLayouts.value = spotLayouts.value.filter(s => s.type !== 'imported'); 
-        allParkingData.value.forEach((parkingData, index) => {
-          spotLayouts.value.push({ id: `imported-${parkingData.id}-${Math.random()}`, isNew: true, spotId: parkingData.number, x: 100 + (index % 10) * 60, y: 100 + (Math.floor(index / 10) * 200), width: 48, height: 105, rotation: 0, locked: false, parkingData: parkingData, type: 'imported', displayMode: props.displayMode });
-        });
-        emit('spots-changed');
-      } finally { importing.value = false; closeImportModal(); }
+    const confirmImport = () => {
+      const added = missingParkings.value.map((parkingData, index) => ({ id: `imported-${parkingData.id}-${Math.random()}`, isNew: true, spotId: parkingData.number, x: 100 + (index % 10) * 60, y: 100 + (Math.floor(index / 10) * 200), width: 48, height: 105, rotation: 0, locked: false, parkingData, type: 'imported', displayMode: props.displayMode }));
+      closeImportModal();
+      if (!added.length) return;
+      clearSelection();
+      spotLayouts.value = [...spotLayouts.value, ...added];
+      // 圖上已有車位時選取剛加入的，方便找到並整組拖到定位
+      if (spotLayouts.value.length > added.length) multiSelectedIds.value = added.map(s => s.id);
+      emit('spots-changed');
     };
 
     const openAdjustAllPanel = () => {
@@ -1641,6 +1668,39 @@ export default {
     };
     const closePrintDialog = () => { showPrintDialog.value = false; };
 
+    const escapeHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const floorLabelText = () => floorText(props.floorPlan?.floor);
+
+    // 整張車位圖（底圖＋方塊）的 HTML，原始座標、不含畫面縮放；列印與匯出共用
+    // 方塊不可加 overflow:hidden：html2canvas 的裁切範圍不會跟著旋轉，轉向的車位文字會被切掉
+    const buildMapHtml = (imageSrc) => {
+      let bgHtml = '';
+      if (imageSrc) {
+        const st = bgImageStyles.value || {};
+        bgHtml = `<img src="${escapeHtml(imageSrc)}" style="position:absolute;left:${st.left || '0px'};top:${st.top || '0px'};width:${st.width || '100%'};height:${st.height || '100%'};transform:${st.transform || 'none'};transform-origin:top left;object-fit:contain;" />`;
+      }
+      const spotsHtml = spotLayouts.value.map(spot => {
+        const cs = colorOf(spot);
+        const fit = textFitScales.get(spot.id) || 1;
+        const spans = getDisplayFields(props.displayMode, spot.parkingData).map(f => {
+          const ts = props.textStyles[f.key] || {};
+          return `<span style="display:block;text-align:center;font-size:${(ts.fontSize || 10) * fit}px;color:${ts.fill || '#000'};font-weight:${ts.fontWeight || 'normal'};font-family:${ts.fontFamily || 'Arial'};">${escapeHtml(f.value)}</span>`;
+        }).join('');
+        return `<div style="position:absolute;left:${spot.x}px;top:${spot.y}px;width:${spot.width}px;height:${spot.height}px;transform:rotate(${spot.rotation || 0}deg);background-color:${cs.backgroundColor};border:2px solid ${cs.borderColor};color:${cs.textColor};display:flex;flex-direction:column;justify-content:center;align-items:center;padding:4px;box-sizing:border-box;font-family:Arial, sans-serif;"><div style="max-width:100%;">${spans}</div></div>`;
+      }).join('');
+      return bgHtml + spotsHtml;
+    };
+
+    // 匯出圖片／PDF；內容與目前畫面的狀態一致
+    const exportMap = (format) => exportParkingMap({
+      format,
+      width: canvasWidth.value,
+      height: canvasHeight.value,
+      imageUrl: bgImageUrl.value,
+      buildHtml: buildMapHtml,
+      filename: safeFileName(`車位圖_${floorLabelText()}_${printModeLabel.value}_${todayStamp()}`),
+    });
+
     const doPrint = () => {
       const orientation = printOrientation.value;
       const MM_TO_PX = 96 / 25.4;
@@ -1653,29 +1713,7 @@ export default {
       // 整張畫布（含底圖與車位）用同一個縮放係數等比縮入 A3，座標相對位置完全不變
       const scale = Math.min(availW / canvasWidth.value, availH / canvasHeight.value);
 
-      const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-      let bgHtml = '';
-      if (bgImageUrl.value) {
-        const st = bgImageStyles.value || {};
-        bgHtml = `<img src="${esc(bgImageUrl.value)}" style="position:absolute;left:${st.left || '0px'};top:${st.top || '0px'};width:${st.width || '100%'};height:${st.height || '100%'};transform:${st.transform || 'none'};transform-origin:top left;object-fit:contain;" />`;
-      }
-
-      const spotsHtml = spotLayouts.value.map(spot => {
-        const colorSet = getStatusColor(props.displayMode, spot.parkingData);
-        const cs = typeof colorSet === 'string'
-          ? { backgroundColor: colorSet, borderColor: '#000000', textColor: '#000000' }
-          : colorSet;
-        const fit = textFitScales.get(spot.id) || 1;
-        const spans = getDisplayFields(props.displayMode, spot.parkingData).map(f => {
-          const ts = props.textStyles[f.key] || {};
-          return `<span style="display:block;text-align:center;font-size:${(ts.fontSize || 10) * fit}px;color:${ts.fill || '#000'};font-weight:${ts.fontWeight || 'normal'};font-family:${ts.fontFamily || 'Arial'};">${esc(f.value)}</span>`;
-        }).join('');
-        return `<div style="position:absolute;left:${spot.x}px;top:${spot.y}px;width:${spot.width}px;height:${spot.height}px;transform:rotate(${spot.rotation || 0}deg);background-color:${cs.backgroundColor};border:2px solid ${cs.borderColor};color:${cs.textColor};display:flex;flex-direction:column;justify-content:center;align-items:center;padding:4px;box-sizing:border-box;overflow:hidden;font-family:Arial, sans-serif;"><div style="max-width:100%;">${spans}</div></div>`;
-      }).join('');
-
-      const fv = props.floorPlan?.floor;
-      const floorLabel = (typeof fv === 'object' && fv !== null) ? fv.value : (fv || '');
+      const floorLabel = floorLabelText();
       const printTime = new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
       const title = `車位銷控圖_${floorLabel}_${printModeLabel.value}`;
 
@@ -1683,7 +1721,7 @@ export default {
 <html>
 <head>
 <meta charset="utf-8">
-<title>${esc(title)}</title>
+<title>${escapeHtml(title)}</title>
 <style>
   @page { size: A3 ${orientation}; margin: ${marginMm}mm; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -1695,10 +1733,10 @@ export default {
 </head>
 <body>
 <div class="print-header">
-  <span>${esc(floorLabel)} 車位圖</span>
-  <span>顯示狀態：${esc(printModeLabel.value)}｜列印時間：${esc(printTime)}</span>
+  <span>${escapeHtml(floorLabel)} 車位圖</span>
+  <span>顯示狀態：${escapeHtml(printModeLabel.value)}｜列印時間：${escapeHtml(printTime)}</span>
 </div>
-<div class="canvas-outer"><div class="canvas-inner">${bgHtml}${spotsHtml}</div></div>
+<div class="canvas-outer"><div class="canvas-inner">${buildMapHtml(bgImageUrl.value)}</div></div>
 <script>
   window.onload = function () { setTimeout(function () { window.print(); }, 200); };
 <\/script>
@@ -1717,15 +1755,22 @@ export default {
     };
   
     let resizeObserver = null;
-    onMounted(async () => {
-      await nextTick();
-      await fetchAvailableFloors(); 
-      await loadFloorData(); 
-      if (containerRef.value) {
-        resizeObserver = new ResizeObserver(fitToScreen);
-        resizeObserver.observe(containerRef.value);
-      }
+    let fittedSize = '';
+    const onContainerResize = () => {
+      const { clientWidth, clientHeight } = containerRef.value || {};
+      const size = `${clientWidth}x${clientHeight}`;
+      // 切到別的分頁再回來、大小沒變時，保留原本的縮放
+      if (!clientWidth || (size === fittedSize && !fitPending)) return;
+      fittedSize = size;
       fitToScreen();
+    };
+    onMounted(() => {
+      resizeObserver = new ResizeObserver(onContainerResize);
+      resizeObserver.observe(containerRef.value);
+      startParkingListener();
+      fetchAvailableFloors();
+      loadFloorData();
+      window.addEventListener('keydown', handleEscape, true);
       window.addEventListener('keydown', handleKeyDown);
       window.addEventListener('keyup', handleKeyUp);
       window.addEventListener('blur', handleWindowBlur);
@@ -1733,6 +1778,9 @@ export default {
 
     onUnmounted(() => {
       if (resizeObserver) resizeObserver.disconnect();
+      stopParkingListener?.();
+      floorLoadSeq++; // 還沒回來的載入結果作廢
+      window.removeEventListener('keydown', handleEscape, true);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleWindowBlur);
@@ -1751,23 +1799,23 @@ export default {
       loadFloorData();
     })
     
-    watch(() => props.projectId, (newVal, oldVal) => { if (newVal !== oldVal) fetchAvailableFloors(); })
+    watch(() => props.projectId, () => { startParkingListener(); fetchAvailableFloors(); })
 
     return {
-      containerRef, headerRef, hasHeader, spotsHidden, canvasAreaRef, canvasAreaStyle, zoomWrapperStyle, bgImageUrl, bgImageStyles, spotLayouts, selectedSpot, selectedSpotId, spotProperties, importDialog, loading, importing, previewParkings, totalParkingCount, displayMode: computed(() => props.displayMode), floorPlan: computed(() => props.floorPlan), previewMode: computed(() => props.previewMode), contextMode: computed(() => props.contextMode),
+      containerRef, headerRef, hasHeader, spotsHidden, canvasAreaRef, canvasAreaStyle, zoomWrapperStyle, bgImageUrl, bgImageStyles, spotLayouts, selectedSpot, selectedSpotId, spotProperties, importDialog, missingParkings, allParkingData, usedStatuses, displayMode: computed(() => props.displayMode), floorPlan: computed(() => props.floorPlan), previewMode: computed(() => props.previewMode), contextMode: computed(() => props.contextMode),
       multiSelectedIds, marqueeRect, onMarqueeStart, handleSpotDeactivated,
       scrollAreaRef, isPanning, onScrollAreaMouseDown,
-      getSpotLayouts, loadSpotLayouts, updateSpotProperty, closePropertiesPanel: () => selectedSpot.value = null, deleteSelectedSpot, openImportModal, closeImportModal, confirmImport, switchDisplayMode, handleSpotActivated, onBgImageLoad, getSpotStyle, getDisplayFields, getSpotTextStyle, canvasScale, fitToScreen, handleTransform, handleTransformStop, showAdjustAllPanel, adjustAllWidth, adjustAllHeight, openAdjustAllPanel, closeAdjustAllPanel: () => showAdjustAllPanel.value = false, applyAdjustAll, availableFloorPlans, switchFloor, zoomIn, zoomOut, zoomSliderMin, zoomSliderMax, onZoomSlider, isCanvasLoading, propertiesPanelStyle, onPropertiesPanelDragStart,
+      getSpotLayouts, getDeletedIds, layoutsReady, loadSpotLayouts, updateSpotProperty, closePropertiesPanel: () => selectedSpot.value = null, deleteSelectedSpot, openImportModal, closeImportModal, confirmImport, switchDisplayMode, handleSpotActivated, onBgImageLoad, getSpotStyle, getDisplayFields, getSpotTextStyle, canvasScale, fitToScreen, handleTransform, handleTransformStop, showAdjustAllPanel, adjustAllWidth, adjustAllHeight, openAdjustAllPanel, closeAdjustAllPanel: () => showAdjustAllPanel.value = false, applyAdjustAll, availableFloorPlans, switchFloor, zoomIn, zoomOut, zoomSliderMin, zoomSliderMax, onZoomSlider, isCanvasLoading, propertiesPanelStyle, onPropertiesPanelDragStart,
       showDetailModal, selectedDetailSpot, handleSpotClick, closeDetailModal, detailTone,
       linkedHousehold, linkedHouseholdLoading, dealTimeline, formatDealDate,
       isQuoteSpotAdded, isQuoteSpotSelectable, addSpotToQuote, removeSpotFromQuote, isQuotedSpot,
-      canEditParking, showParkingEditDialog, openParkingEditDialog, handleParkingEditSaved,
+      canEditParking, showParkingEditDialog, openParkingEditDialog,
       getSpotTier, getSpotTierMeta, isSpotHeld, isSpotBooked, getSpotHold,
       formatSalespersons,
       canvasWidth, canvasHeight,
       focusedParkingId, showSpotInList, mdiFormatListBulleted,
-      spotFitKey, aligning, alignUndo, unalignedSpots, runAutoAlign, undoAutoAlign, focusNextUnaligned, clearAlignState, mdiAutoFix, mdiUndoVariant,
-      showPrintDialog, printOrientation, recommendedOrientation, printModeLabel, openPrintDialog, closePrintDialog, doPrint,
+      spotFitKey, aligning, alignUndo, unalignedSpots, runAutoAlign, undoAutoAlign, focusNextUnaligned, markSaved, mdiAutoFix, mdiUndoVariant,
+      showPrintDialog, printOrientation, recommendedOrientation, printModeLabel, openPrintDialog, closePrintDialog, doPrint, exportMap,
       mdiDownload, mdiLoading, mdiClose, mdiTrashCanOutline, mdiArrowExpandAll, mdiMinus, mdiPlus, mdiFitToScreenOutline, mdiPrinter, mdiPencil, mdiCheck, mdiCheckBold, mdiEyeOutline, mdiEyeOffOutline,
       onCanvasWheel
     }
