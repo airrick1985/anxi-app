@@ -3,6 +3,7 @@
 //   text    — 內嵌子集字型（可選取、可搜尋）
 //   outline — 轉外框向量路徑（CFF／可變字型／字型集，或使用者指定）
 //   raster  — 600dpi 透明圖（拿不到字型檔，或字型缺字時）
+// 物件有底色（bg＋box）時先畫色塊；同一頁的色塊都在文字下面，不會蓋到旁邊的字。
 import {
   PDFDocument,
   rgb,
@@ -68,10 +69,10 @@ export function openFace(fontkit, bytes, postscriptName) {
   return { face: face || f.fonts[0], collection: true }
 }
 
-function hasAllGlyphs(face, text) {
+function hasAllGlyphs(faces, text) {
   for (const ch of text) {
     if (/\s/.test(ch)) continue
-    if (!face.hasGlyphForCodePoint(ch.codePointAt(0))) return false
+    if (!faces.some((f) => f.hasGlyphForCodePoint(ch.codePointAt(0)))) return false
   }
   return true
 }
@@ -81,48 +82,69 @@ function canEmbed(face) {
   return !!tables.glyf && !tables.fvar
 }
 
-function outlineOps(face, text, size, matrix, color) {
-  const s = size / face.unitsPerEm
-  const run = face.layout(text)
+/** 分片字型：文字依「哪個分片有這個字」拆成幾段；都沒有的空白 face＝null */
+function splitByFace(faces, text) {
+  const runs = []
+  for (const ch of text) {
+    const face = faces.find((f) => f.hasGlyphForCodePoint(ch.codePointAt(0))) || null
+    const last = runs.at(-1)
+    if (last && last.face === face) last.text += ch
+    else runs.push({ face, text: ch })
+  }
+  return runs
+}
+
+/** @param {Array<{face: object|null, text: string}>} runs 依序相接的文字段 */
+function outlineOps(runs, size, matrix, color) {
   const ops = [pushGraphicsState(), concatTransformationMatrix(...matrix), setFillingColor(color)]
-  let penX = 0
+  let startX = 0 // 這一段的起點（pt）
   let drew = false
-  run.glyphs.forEach((glyph, i) => {
-    const pos = run.positions[i]
-    const ox = penX + (pos.xOffset || 0)
-    const oy = pos.yOffset || 0
-    let cx = 0
-    let cy = 0
-    for (const { command, args } of glyph.path.commands) {
-      if (command === 'moveTo') {
-        cx = args[0]
-        cy = args[1]
-        ops.push(moveTo((ox + cx) * s, (oy + cy) * s))
-      } else if (command === 'lineTo') {
-        cx = args[0]
-        cy = args[1]
-        ops.push(lineTo((ox + cx) * s, (oy + cy) * s))
-      } else if (command === 'quadraticCurveTo') {
-        const [qx, qy, x, y] = args
-        const c1x = cx + (2 / 3) * (qx - cx)
-        const c1y = cy + (2 / 3) * (qy - cy)
-        const c2x = x + (2 / 3) * (qx - x)
-        const c2y = y + (2 / 3) * (qy - y)
-        ops.push(appendBezierCurve((ox + c1x) * s, (oy + c1y) * s, (ox + c2x) * s, (oy + c2y) * s, (ox + x) * s, (oy + y) * s))
-        cx = x
-        cy = y
-      } else if (command === 'bezierCurveTo') {
-        const [x1, y1, x2, y2, x, y] = args
-        ops.push(appendBezierCurve((ox + x1) * s, (oy + y1) * s, (ox + x2) * s, (oy + y2) * s, (ox + x) * s, (oy + y) * s))
-        cx = x
-        cy = y
-      } else if (command === 'closePath') {
-        ops.push(closePath())
-      }
-      drew = true
+  for (const { face, text } of runs) {
+    if (!face) {
+      startX += size * 0.25 * text.length
+      continue
     }
-    penX += pos.xAdvance || 0
-  })
+    const s = size / face.unitsPerEm
+    const run = face.layout(text)
+    let penX = startX / s
+    run.glyphs.forEach((glyph, i) => {
+      const pos = run.positions[i]
+      const ox = penX + (pos.xOffset || 0)
+      const oy = pos.yOffset || 0
+      let cx = 0
+      let cy = 0
+      for (const { command, args } of glyph.path.commands) {
+        if (command === 'moveTo') {
+          cx = args[0]
+          cy = args[1]
+          ops.push(moveTo((ox + cx) * s, (oy + cy) * s))
+        } else if (command === 'lineTo') {
+          cx = args[0]
+          cy = args[1]
+          ops.push(lineTo((ox + cx) * s, (oy + cy) * s))
+        } else if (command === 'quadraticCurveTo') {
+          const [qx, qy, x, y] = args
+          const c1x = cx + (2 / 3) * (qx - cx)
+          const c1y = cy + (2 / 3) * (qy - cy)
+          const c2x = x + (2 / 3) * (qx - x)
+          const c2y = y + (2 / 3) * (qy - y)
+          ops.push(appendBezierCurve((ox + c1x) * s, (oy + c1y) * s, (ox + c2x) * s, (oy + c2y) * s, (ox + x) * s, (oy + y) * s))
+          cx = x
+          cy = y
+        } else if (command === 'bezierCurveTo') {
+          const [x1, y1, x2, y2, x, y] = args
+          ops.push(appendBezierCurve((ox + x1) * s, (oy + y1) * s, (ox + x2) * s, (oy + y2) * s, (ox + x) * s, (oy + y) * s))
+          cx = x
+          cy = y
+        } else if (command === 'closePath') {
+          ops.push(closePath())
+        }
+        drew = true
+      }
+      penX += pos.xAdvance || 0
+    })
+    startX = penX * s
+  }
   if (drew) ops.push(fill())
   ops.push(popGraphicsState())
   return ops
@@ -134,8 +156,8 @@ function outlineOps(face, text, size, matrix, color) {
  * @param {Uint8Array} o.srcBytes       原 PDF
  * @param {number[]} [o.pageNumbers]    要輸出的頁（1 起算）；不給＝全部
  * @param {Record<number, number[]>} o.toPdf  各頁「編輯器座標（左上原點、pt）→ PDF 座標」矩陣
- * @param {Array} o.objects             { page, x, y(基線), size, text, color, font }
- * @param {Record<string, {bytes?: Uint8Array, ps?: string}>} o.fonts
+ * @param {Array} o.objects             { page, x, y(基線), size, text, color, font, bg?, box?: {x, y, w, h} }
+ * @param {Record<string, {bytes?: Uint8Array, parts?: Uint8Array[], ps?: string}>} o.fonts  parts＝分片字型（一律轉外框）
  * @param {boolean} [o.outline]         一律轉外框
  * @param {(obj) => Promise<{png: Uint8Array, x: number, top: number, w: number, h: number}|null>} [o.rasterize]
  * @returns {Promise<{bytes: Uint8Array, stats: {text: number, outline: number, raster: number, skipped: number}}>}
@@ -150,7 +172,13 @@ export async function buildPdf({ fontkit, srcBytes, pageNumbers, toPdf, objects,
     if (faces.has(fontId)) return faces.get(fontId)
     let entry = null
     const src = fonts?.[fontId]
-    if (src?.bytes) {
+    if (src?.parts?.length) {
+      try {
+        entry = { parts: src.parts.map((bytes) => openFace(fontkit, bytes).face) }
+      } catch (e) {
+        console.warn('字型無法解析', fontId, e)
+      }
+    } else if (src?.bytes) {
       try {
         const { face, collection } = openFace(fontkit, src.bytes, src.ps || fontId)
         entry = { face, collection, bytes: src.bytes, embedded: null }
@@ -168,6 +196,26 @@ export async function buildPdf({ fontkit, srcBytes, pageNumbers, toPdf, objects,
   const wanted = new Set(pageNumbers?.length ? pageNumbers : pages.map((_, i) => i + 1))
 
   for (const obj of objects) {
+    if (!obj.bg || !obj.box || !wanted.has(obj.page) || !obj.text?.trim()) continue
+    const page = pages[obj.page - 1]
+    const base = toPdf[obj.page]
+    if (!page || !base) continue
+    const { x, y, w, h } = obj.box
+    page.pushOperators(
+      pushGraphicsState(),
+      concatTransformationMatrix(...base),
+      setFillingColor(hexToRgb(obj.bg)),
+      moveTo(x, y),
+      lineTo(x + w, y),
+      lineTo(x + w, y + h),
+      lineTo(x, y + h),
+      closePath(),
+      fill(),
+      popGraphicsState(),
+    )
+  }
+
+  for (const obj of objects) {
     if (!wanted.has(obj.page) || !obj.text || !obj.text.trim()) continue
     const page = pages[obj.page - 1]
     const base = toPdf[obj.page]
@@ -177,9 +225,9 @@ export async function buildPdf({ fontkit, srcBytes, pageNumbers, toPdf, objects,
     }
     const color = hexToRgb(obj.color)
     const entry = faceOf(obj.font)
-    const usable = entry && hasAllGlyphs(entry.face, obj.text)
+    const usable = entry && hasAllGlyphs(entry.parts || [entry.face], obj.text)
 
-    if (usable && !outline && canEmbed(entry.face)) {
+    if (usable && !outline && !entry.parts && canEmbed(entry.face)) {
       try {
         if (!entry.embedded) entry.embedded = await doc.embedFont(entry.bytes, { subset: true })
         const font = entry.embedded
@@ -205,7 +253,8 @@ export async function buildPdf({ fontkit, srcBytes, pageNumbers, toPdf, objects,
     if (usable) {
       try {
         const m = mul(base, [1, 0, 0, -1, obj.x, obj.y])
-        page.pushOperators(...outlineOps(entry.face, obj.text, obj.size, m, color))
+        const runs = entry.parts ? splitByFace(entry.parts, obj.text) : [{ face: entry.face, text: obj.text }]
+        page.pushOperators(...outlineOps(runs, obj.size, m, color))
         stats.outline++
         continue
       } catch (e) {

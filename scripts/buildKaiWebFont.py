@@ -78,14 +78,14 @@ def load_frequency_slices(path=None):
     return slices
 
 
-def write_subset(cps, target):
+def write_subset(cps, target, source=SOURCE):
     options = subset.Options()
     options.flavor = 'woff2'
     options.hinting = False
     options.desubroutinize = True
     options.notdef_outline = True
     options.layout_features = []
-    font = subset.load_font(str(SOURCE), options)
+    font = subset.load_font(str(source), options)
     subsetter = subset.Subsetter(options)
     subsetter.populate(unicodes=cps)
     subsetter.subset(font)

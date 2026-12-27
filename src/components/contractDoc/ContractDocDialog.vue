@@ -1,4 +1,5 @@
 <template>
+ <template v-if="!dataOnly">
   <v-dialog :model-value="show" @update:model-value="$emit('update:show', $event)"
     :fullscreen="isMobile" :max-width="isMobile ? '100%' : '1550px'" scrollable
     transition="dialog-bottom-transition">
@@ -924,6 +925,7 @@
   <ContractPrintDialog v-if="contractPrintDialog" v-model:show="contractPrintDialog" :project-id="projectId"
     :unit-data="unitData" :price-model="priceModel" :split-model="splitModel"
     :all-parkings="allData?.['車位'] || []" />
+ </template>
 </template>
 
 <script setup>
@@ -992,8 +994,9 @@ const props = defineProps({
   projectName: { type: String, required: true },
   unitData: { type: Object, default: () => null },
   allData: { type: Object, default: () => ({}) },
+  dataOnly: Boolean,   // 不顯示視窗，只以 models 事件回報本戶的價款與期款拆分（銷控「功能」的合約套印用）
 });
-defineEmits(['update:show']);
+const emit = defineEmits(['update:show', 'models']);
 
 const { mobile: isMobile, width: windowWidth, lgAndUp } = useDisplay();
 const toast = useToast();
@@ -2181,7 +2184,7 @@ async function loadAll() {
   attachmentFiles.value = [];
   attachmentsLoaded.value = false;
   historyFiles.value = [];
-  loadHistoryFiles(); // 不阻塞開啟：載入該戶別歷史檔案，同時兼預熱產製函式（消除下載時的冷啟動）
+  if (!props.dataOnly) loadHistoryFiles(); // 不阻塞開啟：載入該戶別歷史檔案，同時兼預熱產製函式（消除下載時的冷啟動）
   try {
     projectStore.setCurrentProject(props.projectId);
     // 同時抓該戶最新的 contractDocData：父層 unitData 是開啟戶別時的快照，
@@ -2197,7 +2200,7 @@ async function loadAll() {
     config.value = cfg;
     if (cfg) restoreDocData(cfg, freshDocData);
     // 有合約附圖頁且戶別有連結時，自動載入檔案清單（不阻塞開啟）
-    if (cfg && attachmentsPage.value && attachmentSourceUrl.value) {
+    if (!props.dataOnly && cfg && attachmentsPage.value && attachmentSourceUrl.value) {
       loadAttachmentFiles();
     }
   } catch (e) {
@@ -2207,6 +2210,13 @@ async function loadAll() {
   } finally {
     loading.value = false;
   }
+}
+
+// 只取計算結果：載入中 ready 為 false；flush post＝等期款列依範本重建後才回報
+if (props.dataOnly) {
+  watch([loading, priceModel, splitModel], () => emit('models', {
+    unitId: unitCtx.value.unitId, ready: !loading.value, priceModel: priceModel.value, splitModel: splitModel.value,
+  }), { immediate: true, flush: 'post' });
 }
 
 /* ---------- 合約製作範本（內嵌編輯） ---------- */

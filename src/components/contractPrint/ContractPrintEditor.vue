@@ -53,9 +53,9 @@ import {
   DEFAULT_FONT,
   addFontFile,
   cssFamily,
-  ensureFace,
+  ensureGlyphs,
   familyList,
-  fontBytes,
+  fontSource,
   fontState,
   fontkit,
   hasFontSource,
@@ -74,10 +74,13 @@ const props = defineProps({
   values: { type: Object, default: () => ({}) }, // 本戶欄位值（buildPrintValues）
   fields: { type: Array, default: () => [] }, // 欄位定義（系統＋建案自訂）
   unitLabel: { type: String, default: '' },
+  pending: Boolean, // 還沒選戶別或本戶金額計算中：不可輸出，也不提示缺資料
 })
 const emit = defineEmits(['back', 'close', 'detected', 'settings'])
 
-const SWATCHES = ['#0000ff', '#000000', '#ff0000', '#008000']
+// 基本顏色；底色的 ''＝透明
+const COLORS = [['#ffffff', '白色'], ['#000000', '黑色'], ['#0000ff', '藍色'], ['#ff0000', '紅色'], ['#008000', '綠色']]
+const BG_COLORS = [['', '透明'], ['#ffffff', '白色'], ['#ffff00', '黃色'], ...COLORS.slice(1)]
 const ANCHOR_K = { start: 0, middle: 0.5, end: 1 }
 
 const uid = () => Math.random().toString(36).slice(2, 10)
@@ -93,7 +96,7 @@ const pageNo = ref(1)
 const pg = shallowRef(null) // { w, h }
 const pageBase = shallowRef([]) // 原 PDF 文字基線（吸附用）
 const zoom = ref(1.5)
-// { id, page, x, y(基線), size, text, color, font, group, anchor?, bind?: {field, fmt, place?, lead?}, when?: {field, value}, todo? }
+// { id, page, x, y(基線), size, text, color, bg?(底色，沒有＝透明), font, group, anchor?, bind?: {field, fmt, place?, lead?}, when?: {field, value}, todo? }
 // anchor：x 是文字的左端／中點／右端；bind：由資料帶入；when：欄位等於某值才印
 // todo：自動偵測到但還沒設定欄位／條件（不輸出）
 const objects = ref([])
@@ -111,7 +114,7 @@ const toast = ref('')
 const editing = ref(null) // { id, value, isNew }
 const marquee = ref(null)
 const guides = ref([])
-const lastStyle = reactive({ font: DEFAULT_FONT, size: 14, color: '#0000ff' })
+const lastStyle = reactive({ font: DEFAULT_FONT, size: 14, color: '#0000ff', bg: '' })
 
 const stageEl = ref(null)
 const canvasEl = ref(null)
@@ -119,6 +122,7 @@ const svgEl = ref(null)
 const editEl = ref(null)
 const importInput = ref(null)
 const fontInput = ref(null)
+const panelEl = ref(null)
 
 let toastTimer = 0
 function say(msg) {
@@ -251,6 +255,19 @@ const boxes = computed(() => {
   for (const o of pageObjs.value) map[o.id] = boxOf(o)
   return map
 })
+
+/** 底色範圍：文字寬 × 約一個字高（有些字型的行高很大，照行高塗會蓋到上下行） */
+function bgBoxOf(o, size, text) {
+  const m = measure(o.font, size, text || ' ')
+  const asc = Math.min(m.asc, size * 0.92)
+  const desc = Math.min(m.desc, size * 0.22)
+  return { x: o.x - m.w * (ANCHOR_K[o.anchor] || 0), y: o.y - asc, w: m.w, h: asc + desc }
+}
+const bgBoxes = computed(() =>
+  pageObjs.value
+    .filter((o) => o.bg)
+    .map((o) => ({ id: o.id, fill: o.bg, ghost: view.value[o.id].ghost, ...bgBoxOf(o, view.value[o.id].size, view.value[o.id].text) })),
+)
 
 function makeUnit(members, grouped) {
   const b = union(members.map((o) => boxes.value[o.id]))
@@ -685,6 +702,8 @@ function onObjDown(e, o) {
   }
   commitEdit()
   blurActive()
+  // 插入欄位時點到已插入的物件：改為選取，右側顯示該物件的屬性
+  if (tool.value === 'field') tool.value = 'select'
   const deep = e.metaKey || e.ctrlKey
   const ids = deep || !o.group ? [o.id] : pageObjs.value.filter((x) => x.group === o.group).map((x) => x.id)
   if (e.shiftKey) {
@@ -852,9 +871,18 @@ function onStageDown(e) {
 // ── 文字編輯 ──
 function rememberStyle() {
   const o = selObjs.value[0]
-  if (o) Object.assign(lastStyle, { font: o.font, size: o.size, color: o.color })
+  if (o) Object.assign(lastStyle, { font: o.font, size: o.size, color: o.color, bg: o.bg || '' })
 }
 watch(sel, rememberStyle)
+/** 新物件沿用上一次的樣式 */
+function newStyle() {
+  const { bg, ...rest } = lastStyle
+  return bg ? { ...rest, bg } : rest
+}
+
+// 右側面板換內容時回到最上面
+const panelMode = computed(() => (props.canEdit && tool.value === 'field' ? 'pick' : props.canEdit && selObjs.value.length ? 'props' : 'data'))
+watch(panelMode, () => nextTick(() => panelEl.value?.scrollTo(0, 0)))
 
 /** 插入欄位：點的位置當作文字中心（基線略低於點擊處） */
 function placeField(p) {
@@ -871,7 +899,7 @@ function placeField(p) {
     y: r2(p.y + lastStyle.size * 0.35),
     text: '',
     group: null,
-    ...lastStyle,
+    ...newStyle(),
     anchor: 'middle',
     bind: { field: f.key, fmt },
   }
@@ -881,7 +909,7 @@ function placeField(p) {
 }
 
 function newText(p) {
-  const o = { id: uid(), page: pageNo.value, x: r2(p.x), y: r2(p.y), text: '', group: null, ...lastStyle }
+  const o = { id: uid(), page: pageNo.value, x: r2(p.x), y: r2(p.y), text: '', group: null, ...newStyle() }
   objects.value.push(o)
   sel.value = [o.id]
   editing.value = { id: o.id, value: '', isNew: true }
@@ -952,6 +980,7 @@ const editStyle = computed(() => {
     fontSize: o.size * z + 'px',
     fontFamily: cssFamily(o.font),
     color: o.color,
+    ...(o.bg ? { background: o.bg } : {}),
   }
 })
 
@@ -962,6 +991,14 @@ function setProp(key, value) {
     if (!Number.isFinite(value)) return
   }
   for (const o of selObjs.value) o[key] = value
+  rememberStyle()
+}
+/** 底色：''＝透明 */
+function setBg(value) {
+  for (const o of selObjs.value) {
+    if (value) o.bg = value
+    else delete o.bg
+  }
   rememberStyle()
 }
 /** 最大寬度：空白＝不限 */
@@ -1086,6 +1123,7 @@ function setPos(axis, value) {
   commit()
 }
 
+const curBg = computed(() => commonOf((o) => o.bg || '')) // undefined＝多種
 const fams = computed(() => familyList())
 const curFace = computed(() => fontState.faces.find((f) => f.ps === common('font')) || null)
 const curStyles = computed(() => (curFace.value ? fontState.faces.filter((f) => f.family === curFace.value.family) : []))
@@ -1190,7 +1228,7 @@ function outputObjects(values, pages) {
     const k = ANCHOR_K[o.anchor] || 0
     const size = fitSize(o, r.text)
     const x = k ? o.x - measure(o.font, size, r.text).w * k : o.x
-    list.push({ ...o, x, size, text: r.text })
+    list.push({ ...o, x, size, text: r.text, ...(o.bg ? { box: bgBoxOf(o, size, r.text) } : {}) })
   }
   return list
 }
@@ -1198,11 +1236,17 @@ function outputObjects(values, pages) {
 async function makePdf() {
   commitEdit()
   const pages = scope.value === 'page' ? [pageNo.value] : keptPages.value
-  const need = [...new Set(objects.value.map((o) => o.font))]
+  // 各字型在這次輸出用到的字（內建字型依用到的字下載）
+  const texts = new Map()
+  for (const o of outputObjects(curValues.value, pages)) texts.set(o.font, (texts.get(o.font) || '') + o.text)
+  const need = [...texts.keys()]
   if (fontState.localSupported && !fontState.localGranted && need.some((ps) => !hasFontSource(ps))) await loadLocalFonts()
   const fonts = {}
-  for (const ps of need) fonts[ps] = { bytes: await fontBytes(ps), ps }
-  await Promise.all(need.map(ensureFace))
+  await Promise.all(
+    need.map(async (ps) => {
+      ;[fonts[ps]] = await Promise.all([fontSource(ps, texts.get(ps)), ensureGlyphs(ps, texts.get(ps))])
+    }),
+  )
   const toPdf = {}
   for (const n of new Set(objects.value.map((o) => o.page))) toPdf[n] = (await pageGeometry(doc.value.pdf, n)).toPdf
   const { bytes, stats } = await buildPdf({
@@ -1223,7 +1267,7 @@ const outName = () => {
 }
 
 async function exportPdf(mode) {
-  if (!doc.value || busy.value) return
+  if (!doc.value || busy.value || props.pending) return
   busy.value = true
   try {
     const { bytes, stats, overflow } = await makePdf()
@@ -1297,39 +1341,43 @@ const handles = computed(() => {
 
 <template>
   <div class="ov mac-form">
-    <header class="ov-bar">
-      <button class="mac-btn ov-back" data-tip="回範本清單" aria-label="回範本清單" @click="goBack"><McIcon :d="mdiChevronLeft" />範本</button>
-      <div class="ov-name" :title="tpl ? `${tpl.name}（${tpl.pdfName}）` : ''">
-        <span class="ov-name-text">{{ tpl?.name }}</span>
-        <span v-if="saveState" class="ov-save" :class="'is-' + saveState" :title="{ saving: '儲存中', saved: '已儲存', error: '儲存失敗' }[saveState]">
-          <McIcon :d="{ saving: mdiCloudUploadOutline, saved: mdiCheckCircleOutline, error: mdiAlertCircleOutline }[saveState]" :size="14" />
-        </span>
+    <!-- 寬度不夠時分兩排：文件／頁碼／輸出一排，編輯工具一排 -->
+    <header class="ov-bar" :class="{ 'has-edit': canEdit, 'has-unit': $slots.unit }">
+      <div class="ov-g">
+        <button class="mac-btn ov-back" data-tip="回範本清單" aria-label="回範本清單" @click="goBack"><McIcon :d="mdiChevronLeft" />範本</button>
+        <div class="ov-name" :title="tpl ? `${tpl.name}（${tpl.pdfName}）` : ''">
+          <span class="ov-name-text">{{ tpl?.name }}</span>
+          <span v-if="saveState" class="ov-save" :class="'is-' + saveState" :title="{ saving: '儲存中', saved: '已儲存', error: '儲存失敗' }[saveState]">
+            <McIcon :d="{ saving: mdiCloudUploadOutline, saved: mdiCheckCircleOutline, error: mdiAlertCircleOutline }[saveState]" :size="14" />
+          </span>
+        </div>
+        <slot name="unit" />
       </div>
-      <template v-if="canEdit">
-      <button class="mac-icon-btn" data-tip="自動偵測本頁的金額格與勾選框" aria-label="自動偵測本頁的金額格與勾選框" :disabled="!doc || busy" @click="detectCurrent"><McIcon :d="mdiAutoFix" /></button>
-      <button class="mac-icon-btn" data-tip="從已填好的 PDF 匯入彩色文字" aria-label="從已填好的 PDF 匯入彩色文字" :disabled="!doc" @click="importInput.click()"><McIcon :d="mdiFileImportOutline" /></button>
-      <input ref="importInput" type="file" accept="application/pdf" hidden @change="onImportFile" />
-      <button class="mac-icon-btn" data-tip="頁面（刪除不需要的頁）" aria-label="頁面" :disabled="!doc" @click="showPages = true"><McIcon :d="mdiFileDocumentMultipleOutline" /></button>
+      <div v-if="canEdit" class="ov-g is-edit">
+        <button class="mac-icon-btn" data-tip="自動偵測本頁的金額格與勾選框" aria-label="自動偵測本頁的金額格與勾選框" :disabled="!doc || busy" @click="detectCurrent"><McIcon :d="mdiAutoFix" /></button>
+        <button class="mac-icon-btn" data-tip="從已填好的 PDF 匯入彩色文字" aria-label="從已填好的 PDF 匯入彩色文字" :disabled="!doc" @click="importInput.click()"><McIcon :d="mdiFileImportOutline" /></button>
+        <input ref="importInput" type="file" accept="application/pdf" hidden @change="onImportFile" />
+        <button class="mac-icon-btn" data-tip="頁面（刪除不需要的頁）" aria-label="頁面" :disabled="!doc" @click="showPages = true"><McIcon :d="mdiFileDocumentMultipleOutline" /></button>
 
-      <span class="ov-sep" />
-      <div class="mac-form-seg">
-        <button class="mac-form-seg-btn" :class="{ 'is-active': tool === 'select' }" data-tip="選取 (V)" aria-label="選取 (V)" @click="tool = 'select'">
-          <McIcon :d="mdiCursorDefaultOutline" :size="16" />選取
-        </button>
-        <button class="mac-form-seg-btn" :class="{ 'is-active': tool === 'text' }" data-tip="文字 (T)" aria-label="文字 (T)" @click="tool = 'text'">
-          <McIcon :d="mdiFormatText" :size="16" />文字
-        </button>
-        <button class="mac-form-seg-btn" :class="{ 'is-active': tool === 'field' }" data-tip="插入欄位 (F)" aria-label="插入欄位 (F)" @click="tool = 'field'">
-          <McIcon :d="mdiFormTextbox" :size="16" />欄位
-        </button>
+        <span class="ov-sep" />
+        <div class="mac-form-seg">
+          <button class="mac-form-seg-btn" :class="{ 'is-active': tool === 'select' }" data-tip="選取 (V)" aria-label="選取 (V)" @click="tool = 'select'">
+            <McIcon :d="mdiCursorDefaultOutline" :size="16" />選取
+          </button>
+          <button class="mac-form-seg-btn" :class="{ 'is-active': tool === 'text' }" data-tip="文字 (T)" aria-label="文字 (T)" @click="tool = 'text'">
+            <McIcon :d="mdiFormatText" :size="16" />文字
+          </button>
+          <button class="mac-form-seg-btn" :class="{ 'is-active': tool === 'field' }" data-tip="插入欄位 (F)" aria-label="插入欄位 (F)" @click="tool = 'field'">
+            <McIcon :d="mdiFormTextbox" :size="16" />欄位
+          </button>
+        </div>
+        <button class="mac-icon-btn" data-tip="復原 (⌘Z)" aria-label="復原 (⌘Z)" :disabled="!canUndo" @click="travel(-1)"><McIcon :d="mdiUndo" /></button>
+        <button class="mac-icon-btn" data-tip="重做 (⇧⌘Z)" aria-label="重做 (⇧⌘Z)" :disabled="!canRedo" @click="travel(1)"><McIcon :d="mdiRedo" /></button>
+        <button class="mac-icon-btn" :class="{ 'is-on': snapOn }" data-tip="吸附" aria-label="吸附" @click="snapOn = !snapOn"><McIcon :d="mdiMagnet" /></button>
       </div>
-      <button class="mac-icon-btn" data-tip="復原 (⌘Z)" aria-label="復原 (⌘Z)" :disabled="!canUndo" @click="travel(-1)"><McIcon :d="mdiUndo" /></button>
-      <button class="mac-icon-btn" data-tip="重做 (⇧⌘Z)" aria-label="重做 (⇧⌘Z)" :disabled="!canRedo" @click="travel(1)"><McIcon :d="mdiRedo" /></button>
-      <button class="mac-icon-btn" :class="{ 'is-on': snapOn }" data-tip="吸附" aria-label="吸附" @click="snapOn = !snapOn"><McIcon :d="mdiMagnet" /></button>
-      </template>
 
-      <span class="ov-sep" />
-      <template v-if="doc">
+      <div v-if="doc" class="ov-g">
+        <span class="ov-sep" />
         <button class="mac-icon-btn" data-tip="上一頁" aria-label="上一頁" :disabled="pagePos <= 1" @click="gotoPagePos(pagePos - 1)"><McIcon :d="mdiChevronLeft" /></button>
         <input class="mac-form-input ov-num" type="number" min="1" :max="keptPages.length" :value="pagePos" @change="gotoPagePos($event.target.value)" />
         <span class="ov-dim">/ {{ keptPages.length }}</span>
@@ -1339,22 +1387,25 @@ const handles = computed(() => {
         <button class="mac-icon-btn" data-tip="縮小" aria-label="縮小" @click="setZoom(zoom / 1.2)"><McIcon :d="mdiMinus" /></button>
         <button class="mac-btn mac-btn--sm ov-zoom" data-tip="符合寬度" aria-label="符合寬度" @click="fitWidth">{{ Math.round(zoom * 100) }}%</button>
         <button class="mac-icon-btn" data-tip="放大" aria-label="放大" @click="setZoom(zoom * 1.2)"><McIcon :d="mdiPlus" /></button>
-      </template>
+      </div>
 
-      <span class="ov-sep" />
-      <span v-if="issues.length" class="ov-warn" :title="issues.join('、') + ' 位數不足'">位數不足</span>
-      <span v-if="missingFields.length" class="ov-miss" :title="'沒有資料：' + missingFields.join('、')">缺資料 {{ missingFields.length }}</span>
-      <button v-if="canEdit && todoCount" class="ov-todo-chip" title="選取本頁待設定；再按跳下一頁" @click="gotoTodo">待設定 {{ todoCount }}</button>
-      <button class="mac-icon-btn" :class="{ 'is-on': markVars }" data-tip="標示變數" aria-label="標示變數" @click="markVars = !markVars"><McIcon :d="mdiVariable" /></button>
+      <div class="ov-g is-edit">
+        <span class="ov-sep" />
+        <span v-if="!pending && issues.length" class="ov-warn" :title="issues.join('、') + ' 位數不足'">位數不足</span>
+        <span v-if="!pending && missingFields.length" class="ov-miss" :title="'沒有資料：' + missingFields.join('、')">缺資料 {{ missingFields.length }}</span>
+        <button v-if="canEdit && todoCount" class="ov-todo-chip" title="選取本頁待設定；再按跳下一頁" @click="gotoTodo">待設定 {{ todoCount }}</button>
+        <button class="mac-icon-btn" :class="{ 'is-on': markVars }" data-tip="標示變數" aria-label="標示變數" @click="markVars = !markVars"><McIcon :d="mdiVariable" /></button>
+      </div>
 
-      <span class="ov-grow" />
-      <select v-model="scope" class="mac-form-input mac-form-select ov-scope" title="輸出範圍" @change="$event.target.blur()">
-        <option value="all">全部頁</option>
-        <option value="page">本頁</option>
-      </select>
-      <button class="mac-icon-btn" data-tip="列印" aria-label="列印" data-tip-end :disabled="!doc || busy" @click="exportPdf('print')"><McIcon :d="mdiPrinterOutline" /></button>
-      <button class="mac-btn mac-btn--primary" :disabled="!doc || busy" @click="exportPdf('save')"><McIcon :d="mdiTrayArrowDown" />儲存 PDF</button>
-      <button class="mac-icon-btn" data-tip="關閉" aria-label="關閉" data-tip-end @click="close"><McIcon :d="mdiClose" /></button>
+      <div class="ov-g ov-g--out">
+        <select v-model="scope" class="mac-form-input mac-form-select ov-scope" title="輸出範圍" @change="$event.target.blur()">
+          <option value="all">全部頁</option>
+          <option value="page">本頁</option>
+        </select>
+        <button class="mac-icon-btn" :data-tip="pending && !unitLabel ? '請先選擇戶別' : '列印'" aria-label="列印" data-tip-end :disabled="!doc || busy || pending" @click="exportPdf('print')"><McIcon :d="mdiPrinterOutline" /></button>
+        <button class="mac-btn mac-btn--primary" :data-tip="pending && !unitLabel ? '請先選擇戶別' : null" data-tip-end :disabled="!doc || busy || pending" @click="exportPdf('save')"><McIcon :d="mdiTrayArrowDown" />儲存 PDF</button>
+        <button class="mac-icon-btn" data-tip="關閉" aria-label="關閉" data-tip-end @click="close"><McIcon :d="mdiClose" /></button>
+      </div>
     </header>
 
     <div class="ov-body">
@@ -1369,6 +1420,18 @@ const handles = computed(() => {
             @mousedown.prevent
             @dblclick="onBgDblClick"
           >
+            <!-- 底色一律在所有文字下面，與輸出的 PDF 相同 -->
+            <rect
+              v-for="b in bgBoxes"
+              v-show="editing?.id !== b.id"
+              :key="'bg' + b.id"
+              :class="['ov-bg', { 'is-ghost': b.ghost }]"
+              :x="b.x"
+              :y="b.y"
+              :width="b.w"
+              :height="b.h"
+              :fill="b.fill"
+            />
             <g v-for="o in pageObjs" :key="o.id">
               <rect
                 v-if="view[o.id].todo"
@@ -1380,7 +1443,7 @@ const handles = computed(() => {
               />
               <rect
                 v-else-if="markVars && (o.bind || o.when)"
-                class="ov-var"
+                :class="['ov-var', { 'has-bg': o.bg }]"
                 :x="boxes[o.id].x"
                 :y="boxes[o.id].y"
                 :width="boxes[o.id].w"
@@ -1450,8 +1513,8 @@ const handles = computed(() => {
         </div>
       </main>
 
-      <aside class="ov-panel">
-        <div v-if="canEdit && tool === 'field'" class="ov-pick">
+      <aside ref="panelEl" class="ov-panel">
+        <div v-if="panelMode === 'pick'" class="ov-pick">
           <div class="ov-data-head">
             <label>插入欄位</label>
             <button class="mac-icon-btn" title="建案設定（自訂欄位）" @click="emit('settings')"><McIcon :d="mdiCogOutline" /></button>
@@ -1469,7 +1532,7 @@ const handles = computed(() => {
             </button>
           </template>
         </div>
-        <template v-else-if="canEdit && selObjs.length">
+        <template v-else-if="panelMode === 'props'">
           <div class="ov-field">
             <label>文字</label>
             <input
@@ -1566,6 +1629,9 @@ const handles = computed(() => {
             <label>字型</label>
             <select class="mac-form-input mac-form-select" :value="curFace?.family ?? ''" @change="(setFamily($event.target.value), $event.target.blur())">
               <option v-if="!curFace" value="" disabled>{{ common('font') || '多種' }}</option>
+              <optgroup label="內建繁體">
+                <option v-for="f in fams.builtin" :key="f.family" :value="f.family">{{ f.label }}</option>
+              </optgroup>
               <optgroup v-if="fams.common.length" label="常用">
                 <option v-for="f in fams.common" :key="f.family" :value="f.family">{{ f.label }}</option>
               </optgroup>
@@ -1579,7 +1645,7 @@ const handles = computed(() => {
               :value="curFace.ps"
               @change="(setProp('font', $event.target.value), commit(), $event.target.blur())"
             >
-              <option v-for="f in curStyles" :key="f.ps" :value="f.ps">{{ f.style }}</option>
+              <option v-for="f in curStyles" :key="f.ps" :value="f.ps">{{ f.styleLabel || f.style }}</option>
             </select>
             <div class="ov-row">
               <button v-if="fontState.localSupported && !fontState.localGranted" class="mac-btn mac-btn--sm" @click="moreFonts">本機字型</button>
@@ -1594,35 +1660,53 @@ const handles = computed(() => {
               <input class="mac-form-input" type="number" min="1" max="400" step="0.5" :value="common('size') ?? ''" placeholder="多種" @change="(setProp('size', $event.target.value), commit())" />
             </div>
             <div>
-              <label>顏色</label>
-              <div class="ov-row">
-                <input class="ov-color" type="color" :value="common('color') || '#000000'" @input="setProp('color', $event.target.value)" @change="commit" />
+              <label>文字對齊</label>
+              <div class="mac-form-seg">
                 <button
-                  v-for="c in SWATCHES"
-                  :key="c"
-                  class="ov-swatch"
-                  :class="{ 'is-on': common('color') === c }"
-                  :style="{ background: c }"
-                  :title="c"
-                  @click="(setProp('color', c), commit())"
-                />
+                  v-for="[a, icon, t] in [['start', mdiFormatAlignLeft, '靠左'], ['middle', mdiFormatAlignCenter, '置中'], ['end', mdiFormatAlignRight, '靠右']]"
+                  :key="a"
+                  class="mac-form-seg-btn"
+                  :class="{ 'is-active': commonOf((o) => o.anchor || 'start') === a }"
+                  :title="t"
+                  @click="setAnchor(a)"
+                >
+                  <McIcon :d="icon" :size="16" />
+                </button>
               </div>
             </div>
           </div>
 
           <div class="ov-field">
-            <label>文字對齊</label>
-            <div class="mac-form-seg">
+            <label>文字顏色</label>
+            <div class="ov-row">
+              <input class="ov-color" type="color" title="其他顏色" :value="common('color') || '#000000'" @input="setProp('color', $event.target.value)" @change="commit" />
               <button
-                v-for="[a, icon, t] in [['start', mdiFormatAlignLeft, '靠左'], ['middle', mdiFormatAlignCenter, '置中'], ['end', mdiFormatAlignRight, '靠右']]"
-                :key="a"
-                class="mac-form-seg-btn"
-                :class="{ 'is-active': commonOf((o) => o.anchor || 'start') === a }"
+                v-for="[c, t] in COLORS"
+                :key="c"
+                class="ov-swatch"
+                :class="{ 'is-on': common('color') === c }"
+                :style="{ background: c }"
                 :title="t"
-                @click="setAnchor(a)"
-              >
-                <McIcon :d="icon" :size="16" />
-              </button>
+                :aria-label="t"
+                @click="(setProp('color', c), commit())"
+              />
+            </div>
+          </div>
+
+          <div class="ov-field">
+            <label>底色</label>
+            <div class="ov-row">
+              <input class="ov-color" type="color" title="其他顏色" :value="curBg || '#ffffff'" @input="setBg($event.target.value)" @change="commit" />
+              <button
+                v-for="[c, t] in BG_COLORS"
+                :key="t"
+                class="ov-swatch"
+                :class="{ 'is-on': curBg === c, 'is-none': !c }"
+                :style="c ? { background: c } : null"
+                :title="t"
+                :aria-label="t"
+                @click="(setBg(c), commit())"
+              />
             </div>
           </div>
 
@@ -1688,11 +1772,11 @@ const handles = computed(() => {
         </template>
         <div v-else class="ov-data">
           <div class="ov-data-head">
-            <label>{{ unitLabel || curValues.unit }}</label>
+            <label>{{ unitLabel || curValues.unit || '未選戶別' }}</label>
             <button v-if="canEdit" class="mac-icon-btn" title="建案設定" @click="emit('settings')"><McIcon :d="mdiCogOutline" /></button>
           </div>
-          <div v-if="issues.length" class="mac-callout mac-callout--error ov-issue">位數不足：{{ issues.join('、') }}</div>
-          <div v-if="missingFields.length" class="mac-callout mac-callout--warning ov-issue">沒有資料：{{ missingFields.join('、') }}</div>
+          <div v-if="!pending && issues.length" class="mac-callout mac-callout--error ov-issue">位數不足：{{ issues.join('、') }}</div>
+          <div v-if="!pending && missingFields.length" class="mac-callout mac-callout--warning ov-issue">沒有資料：{{ missingFields.join('、') }}</div>
           <template v-for="g in fieldGroups" :key="g.group">
             <div class="ov-dgroup">{{ g.group }}</div>
             <div v-for="f in g.fields" :key="f.key" class="ov-drow" :title="f.source">
@@ -1724,7 +1808,17 @@ const handles = computed(() => {
   padding: 8px 12px; background: #f5f5f7; border-bottom: 1px solid rgba(0, 0, 0, 0.1);
 }
 .ov-sep { width: 1px; height: 20px; margin: 0 2px; background: rgba(0, 0, 0, 0.12); }
-.ov-grow { flex: 1; }
+.ov-g { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ov-g--out { margin-left: auto; }
+/* 兩排：編輯工具與提示換到第二排 */
+@media (max-width: 1399px) {
+  .ov-bar.has-edit::before { content: ''; order: 1; flex: 0 0 100%; }
+  .ov-bar.has-edit .ov-g.is-edit { order: 2; }
+}
+@media (max-width: 1679px) {
+  .ov-bar.has-edit.has-unit::before { content: ''; order: 1; flex: 0 0 100%; }
+  .ov-bar.has-edit.has-unit .ov-g.is-edit { order: 2; }
+}
 .ov-dim { color: #6e6e73; white-space: nowrap; }
 .ov-num { flex: none; width: 56px; text-align: center; }
 .ov-zoom { min-width: 56px; }
@@ -1761,7 +1855,11 @@ const handles = computed(() => {
 .ov-text.is-ghost { opacity: 0.22; }
 .ov-todo { fill: rgba(255, 149, 0, 0.12); stroke: #ff9500; stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; pointer-events: none; }
 .ov-svg.is-field { cursor: crosshair; }
+.ov-bg { pointer-events: none; }
+.ov-bg.is-ghost { opacity: 0.35; }
 .ov-var { fill: rgba(255, 196, 0, 0.2); pointer-events: none; }
+/* 有底色時只畫外框，不蓋掉底色 */
+.ov-var.has-bg { fill: none; stroke: #e0a800; stroke-width: 1; stroke-dasharray: 2 2; vector-effect: non-scaling-stroke; }
 .ov-hit { fill: transparent; cursor: move; }
 .is-text .ov-hit { cursor: text; }
 .ov-hit:hover { stroke: rgba(0, 113, 227, 0.55); stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -1813,6 +1911,8 @@ const handles = computed(() => {
 .ov-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .ov-color { width: 28px; height: 28px; padding: 0; border: 1px solid rgba(0, 0, 0, 0.14); border-radius: 6px; background: #fff; cursor: pointer; }
 .ov-swatch { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15); }
+/* 透明：白底紅斜線 */
+.ov-swatch.is-none { background: linear-gradient(to top right, #fff calc(50% - 1px), #ff3b30 calc(50% - 1px), #ff3b30 calc(50% + 1px), #fff calc(50% + 1px)); }
 .ov-swatch.is-on { box-shadow: 0 0 0 2px #f5f5f7, 0 0 0 4px #0071e3; }
 .ov-none { padding: 24px 0; text-align: center; color: #8e8e93; }
 .ov-data-head { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }

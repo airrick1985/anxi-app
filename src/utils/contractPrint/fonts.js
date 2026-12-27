@@ -1,8 +1,10 @@
 // 字型登記：畫面顯示用 CSS 字族、輸出 PDF 用字型檔。
 // 字型一律以 PostScript 名稱（ps）識別；畫面上用 @font-face local(ps) 取得同一套字。
+// 內建繁體字型（webFonts.js）的 ps 以 web- 開頭，不會與本機字型相衝。
 import { reactive } from 'vue'
 import fontkitModule from '@pdf-lib/fontkit'
 import { openFace } from './pdfExport.js'
+import { WEB_FACES, ensureWebSheet, loadWebGlyphs, webFace, webFontParts } from './webFonts.js'
 
 export const fontkit = fontkitModule
 
@@ -61,7 +63,7 @@ const DEFAULT_FALLBACK = '"PingFang TC", "Microsoft JhengHei", "Heiti TC", sans-
 export const DEFAULT_FONT = 'DFKaiShu-SB-Estd-BF'
 
 export const fontState = reactive({
-  faces: [], // { ps, family, style, source: 'known' | 'local' | 'file' }
+  faces: WEB_FACES.map(({ ps, family, style, styleLabel }) => ({ ps, family, style, styleLabel, source: 'web' })), // source: 'web' | 'known' | 'local' | 'file'
   localSupported: typeof window !== 'undefined' && 'queryLocalFonts' in window,
   localGranted: false,
   epoch: 0, // 字型載入完成就 +1，用來讓量測結果重算
@@ -75,18 +77,21 @@ const registered = new Map() // ps → Promise<boolean>
 const alias = (ps) => 'pf-' + String(ps).replace(/[^\w-]/g, '_')
 
 export function familyLabel(family) {
+  const web = WEB_FACES.find((f) => f.family === family)
+  if (web) return web.familyLabel
   return ZH_NAMES[family] ? `${ZH_NAMES[family]}（${family}）` : family
 }
 
 export function cssFamily(ps) {
   const fb = FALLBACKS.find(([re]) => re.test(ps))?.[1] || DEFAULT_FALLBACK
-  return `"${alias(ps)}", ${fb}`
+  return `"${webFace(ps)?.css || alias(ps)}", ${fb}`
 }
 
 /** 讓 ps 對應的字型可在畫面上使用；回傳是否真的找到該字型 */
 export function ensureFace(ps) {
   if (!ps) return Promise.resolve(false)
   if (registered.has(ps)) return registered.get(ps)
+  if (webFace(ps)) return ensureWebFace(ps)
   const p = (async () => {
     try {
       const ff = new FontFace(alias(ps), `local("${String(ps).replace(/"/g, '')}")`)
@@ -101,6 +106,32 @@ export function ensureFace(ps) {
   })()
   registered.set(ps, p)
   return p
+}
+
+/** 內建字型：掛上樣式表；分片隨畫面用到的字陸續下載，每載完一批就重算量測 */
+let watchingWeb = false
+function ensureWebFace(ps) {
+  if (!watchingWeb) {
+    watchingWeb = true
+    document.fonts.addEventListener('loadingdone', () => fontState.epoch++)
+  }
+  const p = ensureWebSheet(ps).then(
+    () => true,
+    () => {
+      registered.delete(ps)
+      return false
+    },
+  )
+  registered.set(ps, p)
+  return p.finally(() => fontState.epoch++)
+}
+
+/** 輸出前確定這段文字的字都已載入（內建字型依用到的字分批下載） */
+export async function ensureGlyphs(ps, text) {
+  await ensureFace(ps)
+  if (!webFace(ps)) return
+  await loadWebGlyphs(ps, text).catch(() => {})
+  fontState.epoch++
 }
 
 function addFace(face) {
@@ -162,8 +193,19 @@ export async function addFontFile(file) {
   return ps
 }
 
+/** 輸出 PDF 用的字型來源：內建字型為用到的分片，其他為整個字型檔 */
+export async function fontSource(ps, text) {
+  if (!webFace(ps)) return { bytes: await fontBytes(ps), ps }
+  try {
+    return { parts: await webFontParts(ps, text), ps }
+  } catch (e) {
+    console.warn('內建字型下載失敗，改用圖片', ps, e)
+    return { ps }
+  }
+}
+
 /** 輸出 PDF 用的字型檔內容；拿不到回傳 null */
-export async function fontBytes(ps) {
+async function fontBytes(ps) {
   if (bytesCache.has(ps)) return bytesCache.get(ps)
   let bytes = fileBytes.get(ps) || null
   if (!bytes && localData.has(ps)) {
@@ -178,9 +220,9 @@ export async function fontBytes(ps) {
   return bytes
 }
 
-export const hasFontSource = (ps) => fileBytes.has(ps) || localData.has(ps)
+export const hasFontSource = (ps) => !!webFace(ps) || fileBytes.has(ps) || localData.has(ps)
 
-/** 依字族分組，常用中文字型排前面 */
+/** 依字族分組：內建繁體、常用中文字型、其他 */
 export function familyList() {
   const map = new Map()
   for (const f of fontState.faces) {
@@ -191,6 +233,12 @@ export function familyList() {
     const i = ['Regular', 'Light', 'Medium', 'Semibold', 'Bold', 'Heavy'].indexOf(s)
     return i < 0 ? 99 : i
   }
+  const builtin = WEB_FACES.filter((f, i) => WEB_FACES.findIndex((x) => x.family === f.family) === i).map((f) => ({
+    family: f.family,
+    label: f.familyLabel,
+    faces: map.get(f.family),
+  }))
+  for (const f of builtin) map.delete(f.family)
   const all = [...map.entries()].map(([family, faces]) => ({
     family,
     label: familyLabel(family),
@@ -198,6 +246,7 @@ export function familyList() {
   }))
   all.sort((a, b) => a.family.localeCompare(b.family))
   return {
+    builtin,
     common: all.filter((f) => ZH_NAMES[f.family] || f.faces.some((x) => x.source === 'file')),
     others: all.filter((f) => !ZH_NAMES[f.family] && !f.faces.some((x) => x.source === 'file')),
   }
@@ -234,7 +283,7 @@ export function measure(ps, size, text) {
 
 /** 拿不到字型檔時，把文字畫成 600dpi 透明圖 */
 export async function rasterizeText(obj) {
-  await ensureFace(obj.font)
+  await ensureGlyphs(obj.font, obj.text)
   const k = 600 / 72
   const m = measure(obj.font, obj.size, obj.text)
   const pad = obj.size * 0.25

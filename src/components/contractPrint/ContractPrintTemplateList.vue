@@ -170,6 +170,7 @@ onMounted(refresh)
   <div class="tl mac-form" @dragover.prevent @drop.prevent="onDrop">
     <header class="tl-bar">
       <div class="tl-title">合約套印<span v-if="title" class="tl-sub">{{ title }}</span></div>
+      <slot name="unit" />
       <button class="mac-btn" @click="emit('settings')"><McIcon :d="mdiCogOutline" />建案設定</button>
       <button v-if="canEdit" class="mac-btn mac-btn--primary" @click="openNew()"><McIcon :d="mdiPlus" />新增範本</button>
       <button class="mac-icon-btn" title="關閉" @click="emit('close')"><McIcon :d="mdiClose" /></button>
@@ -246,7 +247,7 @@ onMounted(refresh)
 </template>
 
 <style scoped>
-.tl { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: #f5f5f7; }
+.tl { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; background: #f5f5f7; }
 .tl-sub { margin-left: 10px; font-size: 14px; font-weight: 500; color: #6e6e73; }
 .tl, .tl :deep(*) { box-sizing: border-box; }
 .tl-bar { display: flex; align-items: center; gap: 12px; padding: 14px 24px; border-bottom: 1px solid rgba(0, 0, 0, 0.08); }
@@ -275,6 +276,13 @@ onMounted(refresh)
 @media (hover: none) { .tl-actions { opacity: 1; } }
 .tl-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 18vh; color: #8e8e93; font-size: 15px; }
 .tl-empty .mac-btn--primary svg { color: #fff; }
+@media (max-width: 600px) {
+  .tl-bar { flex-wrap: wrap; gap: 10px; padding: 12px 16px; }
+  .tl-title { flex: 1 1 100%; padding-right: 40px; }
+  .tl-bar > .mac-icon-btn { position: absolute; top: 10px; right: 12px; }
+  .tl-bar :deep(.cpu) { flex: 1 1 100%; }
+  .tl-main { padding: 16px; }
+}
 .tl-mask { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.25); z-index: 3000; }
 .tl-dialog { width: min(420px, 100%); background: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3); }
 .tl-input { width: 100%; }

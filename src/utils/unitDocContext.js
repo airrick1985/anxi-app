@@ -30,6 +30,22 @@ export function getOwnedParkingSpots(unitData, allParkings = []) {
   return getUnitDealParkings(unitId, allParkings, unitData?.salesStatus_backend);
 }
 
+/**
+ * 戶別資料＋最新的成交車位：以 salesParkings 重建「持有車位」（戶別文件裡的只是上次儲存的快照，會過時）。
+ * 價款公式（usePriceFormula）從「持有車位」取車位價，合約相關功能要先經過這裡，總價才會含車位。
+ */
+export function withDealParkings(unit, allParkings = []) {
+  if (!unit) return null;
+  const spots = getUnitDealParkings(unit.unitId, allParkings, unit.salesStatus_backend).map(p => ({
+    ...p,
+    '車位編號': p.spotId || p['車位編號'],
+    '車位尺寸': p.size || p['車位尺寸'] || '標準',
+    '車位底價': p.price_floor || p['底價'] || p['車位底價'] || 0,
+    '車位成交價': p.price_transaction ?? (p.price_list || p['表價'] || 0),
+  }));
+  return { ...unit, '持有車位': spots };
+}
+
 /** 車位顯示字串：B2-058(法定/坡道平面/550*250) */
 export function formatParkingSpotLabel(p) {
   if (!p) return '';

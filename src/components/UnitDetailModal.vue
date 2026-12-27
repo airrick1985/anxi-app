@@ -1538,6 +1538,7 @@ const UnitHandover = defineAsyncComponent(() => import('@/components/customerCar
 const ParkingEditModal = defineAsyncComponent(() => import('@/components/ParkingEditModal.vue'));
 // 🚗 加購或保留車位 → 編輯車位（元件很小且 modelValue watcher 非 immediate，同步載入避免首開時漏帶資料）
 import ParkingSpotEditDialog from '@/components/ParkingSpotEditDialog.vue';
+import { withDealParkings } from '@/utils/unitDocContext';
 import { classifyCommitment, COMMITMENT_TIERS, buildCommitmentOverrides, isPreparatoryParkingStatus, isDealParking } from '@/utils/salesStatusGroups';
 import { buildHeldEntry, todayKey, toDateKey, addDaysKey, DEFAULT_RESERVATION_DAYS } from '@/composables/useParkingRatio';
 import MobileBottomSheet from '@/components/MobileBottomSheet.vue';
@@ -2191,26 +2192,9 @@ const enrichedUnitData = computed(() => {
   }
 
   // 預設模式：讀取資料庫原始關聯
-  const allParkingLotsForProject = props.allData?.['車位'] || [];
-  const currentUnitId = props.unitData.unitId;
-
   // 準備購買（保留等）的車位不算本戶成交車位，不進車位明細與成交／底價合計（另列於「加購或保留車位」）
   // 車位狀態與戶別相同（戶別保留／現場銷控時選的車位）仍屬本戶車位
-  const assignedParkings = allParkingLotsForProject
-    .filter(parkingLot => isDealParking(parkingLot, currentUnitId, props.unitData.salesStatus_backend))
-    .map(parkingLot => ({
-      ...parkingLot,
-      '車位編號': parkingLot.spotId || parkingLot['車位編號'],
-      '車位尺寸': parkingLot.size || parkingLot['車位尺寸'] || '標準',
-      // ✅ [修復] 確保原始資料也能正確對到底價
-      '車位底價': parkingLot.price_floor || parkingLot['底價'] || parkingLot['車位底價'] || 0,
-      '車位成交價': parkingLot.price_transaction !== undefined && parkingLot.price_transaction !== null
-        ? parkingLot.price_transaction
-        : (parkingLot.price_list || parkingLot['表價'] || 0),
-    }));
-
-  enriched['持有車位'] = assignedParkings;
-  return enriched;
+  return withDealParkings(enriched, props.allData?.['車位'] || []);
 });
 
 const assignedParkingLots = computed(() => enrichedUnitData.value?.['持有車位'] || []);

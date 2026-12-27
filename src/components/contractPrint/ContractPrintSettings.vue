@@ -10,6 +10,7 @@ const props = defineProps({
   projectId: { type: String, required: true },
   config: { type: Object, default: null },
   installmentNames: { type: Array, default: () => [] }, // 本戶期款的期別名稱
+  noUnit: Boolean, // 還沒選戶別：沒有期別名稱可列
   canEdit: Boolean,
 })
 const emit = defineEmits(['close', 'saved'])
@@ -161,7 +162,7 @@ async function save() {
               >
                 {{ n }}
               </button>
-              <span v-if="!nameOptions.length" class="cps-dim">本戶尚未設定期款</span>
+              <span v-if="!nameOptions.length" class="cps-dim">{{ noUnit ? '請先選擇戶別' : '本戶尚未設定期款' }}</span>
             </div>
           </div>
         </section>

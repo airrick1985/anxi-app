@@ -4,8 +4,10 @@
 
 ## 1. 入口與權限
 
-- 入口：銷控系統 › 戶別 › **合約製作設定** 視窗標題列「合約套印」按鈕（`ContractDocDialog.vue`）。
-- 開啟後先看到本建案的範本清單；點範本進入預覽（本戶資料）。
+- 入口一：銷控系統 › **功能 › 合約套印**（手機在「全部功能」）。可不選戶別直接管理範本；上方選戶別後帶入該戶資料，可隨時切換。沒選戶別或金額還在計算時不能列印、存 PDF。
+- 入口二：銷控系統 › 戶別 › **合約製作設定** 視窗標題列「合約套印」按鈕（`ContractDocDialog.vue`），固定為該戶。
+- 開啟後先看到本建案的範本清單；點範本進入預覽。
+- 兩個入口的價款與期款都由 `ContractDocDialog.vue` 計算：入口一由 `ContractPrintHub.vue` 以 `dataOnly` 掛載它，只取 `models` 事件的結果、不顯示視窗。戶別資料要先經過 `withDealParkings()`（`unitDocContext.js`），總價才會含車位。
 - **有本建案「銷控系統」權限者**（超管／系管免勾）：新增／改名／刪除範本、編輯範本（拖曳位置、字型字級、綁定欄位、顯示條件、自動偵測）、修改建案設定。
 - 沒有銷控系統權限者（例如從報價系統開啟）：只能預覽、列印、存 PDF（工具列不顯示編輯工具，物件不可選取）。
 
@@ -17,7 +19,7 @@
 | Firestore `contractPrintConfigs/{projectId}` | 建案層級設定（見 §4） |
 | Storage `contractPrint/{projectId}/{templateId}.pdf` | 空白合約 PDF |
 
-`objects[]` 每個物件：`page`、`x`、`y`（基線）、`size`、`font`（PostScript 名稱）、`color`、`anchor`（start/middle/end）、`maxW`（最大寬度，超過自動縮小）、`group`、`text`（固定文字）、`bind: { field, fmt, place?, lead?, index? }`、`when: { field, value, index? }`、`todo`（自動偵測到但未設定，不輸出）。
+`objects[]` 每個物件：`page`、`x`、`y`（基線）、`size`、`font`（PostScript 名稱；內建繁體字型以 `web-` 開頭）、`color`、`bg`（底色，沒有＝透明）、`anchor`（start/middle/end）、`maxW`（最大寬度，超過自動縮小）、`group`、`text`（固定文字）、`bind: { field, fmt, place?, lead?, index? }`、`when: { field, value, index? }`、`todo`（自動偵測到但未設定，不輸出）。
 
 ### Firestore 規則（Console 手動新增；前端未用 Firebase Auth，寫入權限由前端依銷控系統權限判斷）
 
@@ -68,7 +70,7 @@ Storage：`contractPrint/**` 需允許已登入讀寫（目前正式環境 Stora
 | 建物 | 門牌縣市／鄉鎮市區／街路／段巷弄／號樓 | 門牌拆解 |
 | 建物 | 共用部分建號、共用部分面積 | 建案設定 |
 | 建物 | 共用部分持分（車位） | 建案設定的車位持分 × 成交車位數 |
-| 車位（每個） | 種類、樓層、型式、權狀、編號、面積㎡／坪、單一車位價款 | 合約製作的成交車位；屬性以 `salesParkings` 為準 |
+| 車位（每個） | 種類、樓層、型式、權狀、編號、尺寸長／寬（公尺）、面積㎡／坪、單一車位價款 | 合約製作的成交車位；屬性以 `salesParkings` 為準 |
 | 車位 | 個數 | 成交車位數 |
 | 價款 | 土地、建物、車位、總價款 | 合約製作的價款計算（`priceModel.fullContext`：`landPrice`、`houseAmount`／`housePrice`、`parking`、`total`），萬→元 |
 | 付款 | 定金、簽約款、備證款、完稅款、銀行貸款、交屋款 | 合約製作的期款拆分（`splitModel.rows`），萬→元 |
@@ -85,14 +87,19 @@ Storage：`contractPrint/**` 需允許已登入讀寫（目前正式環境 Stora
 - 工具列可對本頁再偵測；新增自訂欄位後再偵測，待設定的格子會補上欄位。
 - 頁面：工具列「頁面」以縮圖標記刪除／還原頁面，存在 `removedPages`（原始頁碼）。PDF 不變；刪除的頁不顯示、不輸出、不計入待設定與缺資料，頁上的物件保留，還原後回來。至少保留一頁。
 
-## 7. 輸出
+## 7. 字型、底色與輸出
 
-前端 pdf-lib 疊字（`pdfExport.js`）：本機有字型檔（Chrome 本機字型授權或載入字型檔）時內嵌子集字型，否則以 600dpi 圖片輸出。檔名「範本名稱-戶別.pdf」。
+- 內建繁體字型（`webFonts.js`）：標楷體、思源宋體（明體）、思源黑體，後兩種含粗體。字型檔在 `public/fonts`，依 unicode-range 分片，只下載用到的字；輸出 PDF 時轉成向量外框，不靠本機字型。
+- 底色：文字寬 × 約一個字高；同一頁的底色都畫在文字下面。沒有值或條件不成立時文字與底色都不輸出。
+- 「欄位」工具可連續插入；點到已插入的物件就切回「選取」，右側顯示該物件的屬性。
+- 車位尺寸由車位資料的「車位尺寸」（公分，如 550*250）拆成長、寬，與合約製作共用 `parseParkingSize`。
+
+前端 pdf-lib 疊字（`pdfExport.js`）：其他字型在本機有字型檔（Chrome 本機字型授權或載入字型檔）時內嵌子集字型，否則以 600dpi 圖片輸出。檔名「範本名稱-戶別.pdf」。
 
 ## 8. 檔案
 
 - 新增：`src/utils/contractPrint/*`、`src/components/contractPrint/*`、本文件
-- 修改：`src/components/contractDoc/ContractDocDialog.vue`（入口）、`src/api.js`（合約套印 API）、`src/constants/householdColumns.js`、`src/views/SalesControlSystem.vue`（匯入轉型）、`src/views/ParkingControl.vue`（車位權狀、依標頭匯入）、`functions/utils/householdUploadRow.js`（數字欄位）
+- 修改：`src/views/SalesControlSystem.vue`（功能入口）、`src/components/contractDoc/ContractDocDialog.vue`（入口、`dataOnly`）、`src/api.js`（合約套印 API）、`src/constants/householdColumns.js`、`src/views/SalesControlSystem.vue`（匯入轉型）、`src/views/ParkingControl.vue`（車位權狀、依標頭匯入）、`functions/utils/householdUploadRow.js`（數字欄位）
 - 套件：`pdf-lib`、`@pdf-lib/fontkit`
 
 ## 9. 部署

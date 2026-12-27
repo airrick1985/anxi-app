@@ -2,6 +2,7 @@
 // 欄位 key 與本機試做版範本相同，範本可以直接沿用。
 import { toNumber } from './cnNumber.js';
 import { getOwnedParkingSpots, parkingTransactionPrice } from '@/utils/unitDocContext';
+import { parseParkingSize } from '@/utils/contractDocModel';
 
 /**
  * type：text 文字、choice 選項、number 數字、money 金額（元）
@@ -50,6 +51,8 @@ export const PRINT_FIELDS = [
   { key: 'parkDeed', label: '車位權狀', type: 'choice', group: '車位', list: 'park', source: '車位權狀（空白用建案預設）',
     options: ['有獨立權狀', '無獨立權狀'] },
   { key: 'parkNo', label: '車位編號', type: 'text', group: '車位', list: 'park', source: '車位號碼' },
+  { key: 'parkLength', label: '車位尺寸 長', type: 'number', group: '車位', list: 'park', source: '車位尺寸（公尺）' },
+  { key: 'parkWidth', label: '車位尺寸 寬', type: 'number', group: '車位', list: 'park', source: '車位尺寸（公尺）' },
   { key: 'parkArea', label: '車位面積㎡', type: 'number', dp: 2, group: '車位', list: 'park', source: '車位面積' },
   { key: 'parkAreaPing', label: '車位面積坪', type: 'number', dp: 2, group: '車位', list: 'park', source: '車位面積（坪）' },
   { key: 'parkPriceEach', label: '單一車位價款', type: 'money', group: '車位', list: 'park', source: '車位成交價' },
@@ -285,6 +288,10 @@ export function buildPrintValues({ unitData, priceModel, splitModel, allParkings
     if (t.includes('有')) return '有獨立權狀'
     return t || deedDefault
   });
+  // 車位尺寸（公分，如 550*250）：與合約製作相同，大數＝長、小數＝寬，換成公尺
+  const sizes = spots.map((p) => parseParkingSize(p.size ?? p['車位尺寸']));
+  v.parkLength = sizes.map((s) => s?.lengthM ?? '');
+  v.parkWidth = sizes.map((s) => s?.widthM ?? '');
   v.parkArea = spots.map((p) => num(p.area));
   v.parkAreaPing = spots.map((p) => {
     const ping = toNumber(p.area_ping);

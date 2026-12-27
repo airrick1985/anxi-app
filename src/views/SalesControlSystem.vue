@@ -1967,6 +1967,15 @@
       @update:show="paymentPopup.contractDocOpen = $event"
     />
 
+    <!-- 合約套印：範本清單，選戶別後帶入資料 -->
+    <ContractPrintHub
+      v-if="isContractPrintVisible && projectId"
+      v-model:show="isContractPrintVisible"
+      :project-id="projectId"
+      :project-name="project.name || ''"
+      :all-data="allDataForModal"
+    />
+
     <!-- 資料透視下鑽明細：點儲存格顯示對應戶別清單 -->
     <v-dialog v-model="isPivotDrillVisible" max-width="720px" scrollable>
       <v-card>
@@ -2274,6 +2283,7 @@ import { useToast, POSITION } from 'vue-toastification';
 import { useSalesDataStore } from '@/store/salesDataStore';
 import { useParkingRatio, PARKING_RATIO_LEVEL_META } from '@/composables/useParkingRatio';
 import { buildCommitmentOverrides, isDealParking, buildUnitStatusMap } from '@/utils/salesStatusGroups';
+import { withDealParkings } from '@/utils/unitDocContext';
 import { unitParkingFields } from '@/utils/unitParkingFields';
 import { feeGiftFields } from '@/utils/unitFeeGifts';
 import { useProjectStore } from '@/store/projectStore';
@@ -2298,6 +2308,7 @@ import { isSpecialContractType } from '@/composables/usePriceFormula';
 const loadUnitDetailModal = () => import('@/components/UnitDetailModal.vue');
 const UnitDetailModal = defineAsyncComponent(loadUnitDetailModal);
 const ContractDocDialog = defineAsyncComponent(() => import('@/components/contractDoc/ContractDocDialog.vue'));
+const ContractPrintHub = defineAsyncComponent(() => import('@/components/contractPrint/ContractPrintHub.vue'));
 import MobileBottomSheet from '@/components/MobileBottomSheet.vue';
 import SalesFilterPanel from '@/components/SalesFilterPanel.vue';
 import { activeSalesFilters, createSalesFilters, emptyFilter, salesFilterFields } from '@/utils/salesFilters';
@@ -2406,6 +2417,7 @@ const moreToolGroups = computed(() => {
     { icon: 'mdi-car-side', label: '車位銷控', action: openParkingCanvasEditor },
     { icon: 'mdi-map-marker-multiple-outline', label: '銷售圖面', action: goToSalesDrawings },
     { icon: 'mdi-calendar-alert', label: '繳款到期', action: goToPaymentDue },
+    { icon: 'mdi-printer-outline', label: '合約套印', action: () => { isContractPrintVisible.value = true; } },
     { icon: 'mdi-bullhorn-outline', label: '活動訊息', action: handleOpenActivityMessage },
     { icon: 'mdi-refresh', label: '重新載入', action: handleRefreshData },
   );
@@ -2440,6 +2452,9 @@ function runMoreAction(action) {
   setTimeout(() => action(), 150);
 }
 
+// 合約套印（功能選單開啟，銷控模式）
+const isContractPrintVisible = ref(false);
+
 // 🖥️ [改版] 桌面版工具列「功能」下拉選單：原本 10+ 顆圖示按鈕整合為分群磚格，
 // 工具列僅保留高頻操作（檢視/篩選/顯示切換/報價單/申報提醒/重新載入）
 const isDesktopToolsMenuOpen = ref(false);
@@ -2472,6 +2487,7 @@ const desktopToolGroups = computed(() => {
     { icon: 'mdi-car-side', label: '車位銷控', action: openParkingCanvasEditor },
     { icon: 'mdi-map-marker-multiple-outline', label: '銷售圖面', action: goToSalesDrawings },
     { icon: 'mdi-calendar-alert', label: '繳款到期', action: goToPaymentDue },
+    { icon: 'mdi-printer-outline', label: '合約套印', action: () => { isContractPrintVisible.value = true; } },
     { icon: 'mdi-bullhorn-outline', label: '活動訊息', action: handleOpenActivityMessage },
   );
   if (canManageAnnouncements.value) common.push({ icon: 'mdi-bullhorn-variant-outline', label: '公告管理', action: openAnnouncementManager });
@@ -5453,11 +5469,11 @@ const summaryRow = computed(() => {
 
 // ✅ [繳款紀錄] 列表模式：點繳款比例浮動顯示該戶繳款紀錄一覽（銷控模式可直接新增/編輯/刪除）
 const paymentPopup = reactive({ open: false, unit: null, contractDocOpen: false });
-// 給合約製作設定的戶別資料，口徑同戶別視窗：拿掉過時的持有車位快照，車位改由 salesParkings 判斷
+// 給合約製作設定的戶別資料，口徑同戶別視窗：成交車位以 salesParkings 為準
 const popupContractUnit = computed(() => {
   const unitId = paymentPopup.unit?.unitId;
-  const { 持有車位: _staleParkings, ...unit } = (salesHouseholds.value || []).find(u => u.unitId === unitId) || paymentPopup.unit || {};
-  return unit;
+  const unit = (salesHouseholds.value || []).find(u => u.unitId === unitId) || paymentPopup.unit || {};
+  return withDealParkings(unit, salesParkings.value);
 });
 function openPaymentRecordsPopup(item) {
   paymentPopup.unit = item;
