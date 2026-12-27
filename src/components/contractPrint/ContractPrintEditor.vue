@@ -42,11 +42,12 @@ import {
 import { alignMoves, distributeMoves, intersects, snapAxis, union } from '@/utils/contractPrint/geometry.js'
 import { extractColoredText, pageBaselines, pageGeometry } from '@/utils/contractPrint/pdfSource.js'
 import { buildPdf } from '@/utils/contractPrint/pdfExport.js'
-import { FORMATS, PLACES, digitOverflow, formatValue, formatsFor, toNumber } from '@/utils/contractPrint/cnNumber.js'
+import { DP_FORMATS, FORMATS, MAX_DP, PLACES, digitOverflow, dpOf, formatValue, formatsFor, toNumber } from '@/utils/contractPrint/cnNumber.js'
 import { detectPage } from '@/utils/contractPrint/detect.js'
 import { getPdfjs, openPdfBytes } from '@/utils/contractPrint/pdfjsLoader.js'
-import { groupFields, valueAt } from '@/utils/contractPrint/fields.js'
-import { getContractPrintTemplate, getContractPrintTemplatePdf, saveContractPrintTemplate } from '@/api'
+import { LIST_FIELDS, groupFields, listCount, valueAt } from '@/utils/contractPrint/fields.js'
+import { composePdf, pageErrorText, remapObjects, structureChanged } from '@/utils/contractPrint/pages.js'
+import { getContractPrintTemplate, getContractPrintTemplatePdf, replaceContractPrintTemplatePdf, saveContractPrintTemplate } from '@/api'
 import McIcon from './McIcon.js'
 import ContractPrintPages from './ContractPrintPages.vue'
 import {
@@ -89,7 +90,7 @@ const r1 = (n) => Math.round(n * 10) / 10
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n))
 
 // ── 狀態 ──
-const tpl = ref(null) // { id, name, pdfName }
+const tpl = ref(null) // { id, projectId, name, pdfName, pdfPath }
 const loadError = ref('')
 const doc = shallowRef(null) // { name, bytes, pdf }
 const pageNo = ref(1)
@@ -103,6 +104,8 @@ const objects = ref([])
 // 已刪除的頁（原始頁碼）：PDF 不變，編輯、換頁與輸出都略過這些頁，可在「頁面」還原
 const removedPages = ref([])
 const showPages = ref(false)
+const pagesBusy = ref(false)
+const pagesError = ref('')
 const sel = ref([])
 const tool = ref('select') // select | text | field
 const insertKey = ref('') // 插入欄位工具目前選的欄位
@@ -136,7 +139,6 @@ let pdfjs = null
 const curValues = computed(() => props.values || {})
 const fieldMap = computed(() => Object.fromEntries(props.fields.map((f) => [f.key, f])))
 const fieldGroups = computed(() => groupFields(props.fields))
-const isListField = (key) => !!fieldMap.value[key]?.list
 
 const removedSet = computed(() => new Set(removedPages.value))
 const keptPages = computed(() =>
@@ -160,7 +162,7 @@ function evalObj(o, values) {
 function placeholderOf(o) {
   if (o.bind?.fmt === 'digit') return PLACES[o.bind.place ?? 0]
   if (!o.bind) return o.text || ' '
-  return `〔${fieldMap.value[o.bind.field]?.label || '未設定'}〕`
+  return `〔${fieldMap.value[o.bind.field]?.label || '未設定'}${o.bind.index > 1 ? ` ${o.bind.index}` : ''}〕`
 }
 
 /** 依閱讀順序（由上而下、由左而右）排序 */
@@ -187,17 +189,56 @@ function overflowFields(values) {
 const issues = computed(() => overflowFields(curValues.value))
 
 /** 資料面板顯示用：金額千分位、清單欄位以頓號串接 */
+function displayOne(f, v) {
+  if (v == null || v === '') return ''
+  if (f.type === 'money' && toNumber(v) != null) return toNumber(v).toLocaleString('en-US')
+  if (f.type === 'number' && f.dp != null && toNumber(v) != null) return toNumber(v).toFixed(f.dp)
+  return String(v)
+}
 function displayValue(f) {
   const raw = curValues.value[f.key]
-  const one = (v) => {
-    if (v == null || v === '') return ''
-    if (f.type === 'money' && toNumber(v) != null) return toNumber(v).toLocaleString('en-US')
-    if (f.type === 'number' && f.dp != null && toNumber(v) != null) return toNumber(v).toFixed(f.dp)
-    return String(v)
-  }
-  if (Array.isArray(raw)) return raw.map(one).filter(Boolean).join('、')
-  return one(raw)
+  if (Array.isArray(raw)) return raw.map((v) => displayOne(f, v)).filter(Boolean).join('、')
+  return displayOne(f, raw)
 }
+
+// ── 清單欄位（土地、車位）：一戶可以有多筆 ──
+const LISTS = Object.keys(LIST_FIELDS)
+const perList = (fn) => Object.fromEntries(LISTS.map((k) => [k, fn(k)]))
+const listLen = computed(() => perList((k) => listCount(curValues.value, k)))
+/** 範本用到第幾筆 */
+const listUsed = computed(() => {
+  const max = perList(() => 0)
+  for (const o of liveObjects.value) {
+    for (const ref of [o.bind, o.when]) {
+      const list = fieldMap.value[ref?.field]?.list
+      if (list) max[list] = Math.max(max[list], ref.index || 1)
+    }
+  }
+  return max
+})
+/** 可以選到第幾筆：至少 6 筆，本戶更多時跟著增加 */
+const listMax = computed(() => perList((k) => Math.max(6, listLen.value[k], listUsed.value[k])))
+// 插入欄位時要放第幾筆（數字或 'all'＝全部）；選項數量依本戶的筆數，可再往後加
+const pickNth = reactive(perList(() => 1))
+const pickMore = reactive(perList(() => 1))
+const pickSlots = computed(() => perList((k) => Math.max(listLen.value[k], listUsed.value[k], pickMore[k])))
+const nthOf = (list) => {
+  const n = pickNth[list]
+  const slots = pickSlots.value[list]
+  return n === 'all' ? (slots > 1 ? 'all' : 1) : Math.min(n, slots)
+}
+function addSlot(list) {
+  pickMore[list] = pickSlots.value[list] + 1
+  pickNth[list] = pickMore[list]
+}
+const groupList = (g) => g.fields.find((f) => f.list)?.list || ''
+/** 插入清單上顯示的本戶資料 */
+const pickValue = (f) => (f.list && nthOf(f.list) !== 'all' ? displayOne(f, valueAt(curValues.value, f.key, nthOf(f.list))) : displayValue(f))
+/** 本戶筆數比範本放的多：多出來的不會印 */
+const listShort = computed(() =>
+  LISTS.filter((k) => listUsed.value[k] && listLen.value[k] > listUsed.value[k])
+    .map((k) => `${LIST_FIELDS[k].label}有 ${listLen.value[k]} 筆，範本只放到第 ${listUsed.value[k]} 筆`),
+)
 /** 範本有用到、但本戶沒有值的欄位 */
 const missingFields = computed(() => {
   const used = new Map()
@@ -209,11 +250,13 @@ const missingFields = computed(() => {
   const out = []
   for (const k of used.keys()) {
     const [field, index] = k.split('|')
-    if (fieldMap.value[field]?.optional) continue
+    const f = fieldMap.value[field]
+    if (f?.optional) continue
+    if (f?.list && Number(index) > Math.max(1, listLen.value[f.list])) continue // 本戶沒有這麼多筆
     const v = valueAt(curValues.value, field, index)
     if (v === '' || v == null) {
       const label = fieldMap.value[field]?.label || field
-      out.push(isListField(field) && Number(index) > 1 ? `${label}（第 ${index} 筆）` : label)
+      out.push(f?.list && Number(index) > 1 ? `${label}（第 ${index} 筆）` : label)
     }
   }
   return [...new Set(out)]
@@ -332,11 +375,13 @@ function flushSave() {
     dirty = false
     saveState.value = 'saving'
     try {
-      await saveContractPrintTemplate(tpl.value.id, { objects: objects.value })
+      await saveContractPrintTemplate(tpl.value.id, { objects: objects.value }, { pdfPath: tpl.value.pdfPath })
       saveState.value = dirty ? 'saving' : 'saved'
-    } catch {
-      dirty = true
+    } catch (e) {
       saveState.value = 'error'
+      // 頁面已被別人改過：這裡的頁碼是舊的，重試也不能寫入
+      if (e?.code === 'template-changed') say(pageErrorText(e))
+      else dirty = true
     }
   })
   return saveChain
@@ -388,7 +433,7 @@ async function load() {
     const t = await getContractPrintTemplate(props.templateId)
     const bytes = await getContractPrintTemplatePdf(t)
     const pdf = await openPdfBytes(bytes)
-    tpl.value = { id: t.id, name: t.name, pdfName: t.pdfName }
+    tpl.value = { id: t.id, projectId: t.projectId, name: t.name, pdfName: t.pdfName, pdfPath: t.pdfPath }
     doc.value = markRaw({ name: t.pdfName || 'blank.pdf', bytes, pdf })
     objects.value = Array.isArray(t.objects) ? t.objects : []
     removedPages.value = Array.isArray(t.removedPages) ? t.removedPages.filter((n) => n >= 1 && n <= pdf.numPages) : []
@@ -619,26 +664,65 @@ function gotoPagePos(pos) {
   gotoPage(list[clamp(Math.round(Number(pos)) || 1, 1, list.length) - 1])
 }
 
-async function savePages(list) {
-  showPages.value = false
-  const removed = [...new Set(list)].sort((a, b) => a - b)
-  if (removed.length >= doc.value.pdf.numPages) return
+/** 儲存「頁面」：只有刪除／還原時改 removedPages；有插入或換順序時重組 PDF，物件跟著頁走 */
+async function savePages({ entries, sources }) {
+  if (pagesBusy.value) return
+  pagesBusy.value = true
+  pagesError.value = ''
+  try {
+    if (structureChanged(entries, doc.value.pdf.numPages)) await rebuildPages(entries, sources)
+    else await saveRemovedPages(entries.filter((e) => e.removed).map((e) => e.origin))
+    showPages.value = false
+  } catch (e) {
+    console.error(e)
+    pagesError.value = pageErrorText(e, '儲存失敗')
+  } finally {
+    pagesBusy.value = false
+  }
+}
+async function saveRemovedPages(removed) {
+  await saveContractPrintTemplate(tpl.value.id, { removedPages: removed }, { pdfPath: tpl.value.pdfPath })
   removedPages.value = removed
   sel.value = []
   if (removedSet.value.has(pageNo.value)) {
-    const next = keptPages.value.find((p) => p > pageNo.value) ?? keptPages.value.at(-1)
-    pageNo.value = next
+    pageNo.value = keptPages.value.find((p) => p > pageNo.value) ?? keptPages.value.at(-1)
     showPage()
   }
-  saveState.value = 'saving'
-  try {
-    await saveContractPrintTemplate(tpl.value.id, { removedPages: removed })
-    saveState.value = 'saved'
-    say(removed.length ? `已刪除 ${removed.length} 頁` : '已還原全部頁面')
-  } catch {
-    saveState.value = 'error'
-    say('儲存失敗')
-  }
+  saveState.value = 'saved'
+  say(removed.length ? `已刪除 ${removed.length} 頁` : '已還原全部頁面')
+}
+async function rebuildPages(entries, sources) {
+  commitEdit()
+  clearTimeout(commitTimer)
+  commit()
+  await flushSave()
+  const bytes = await composePdf(entries, { doc: doc.value.bytes, ...sources })
+  const next = remapObjects(entries, objects.value)
+  const pdf = await openPdfBytes(bytes)
+  if (pdf.numPages !== entries.length) throw new Error('頁數不符')
+  const pdfPath = await replaceContractPrintTemplatePdf(tpl.value, {
+    bytes, pages: entries.length, objects: next.objects, removedPages: next.removedPages,
+  })
+  // 已存檔：畫面換成新的 PDF；頁碼都變了，復原紀錄從這裡重新開始
+  clearTimeout(saveTimer)
+  dirty = false
+  const old = doc.value.pdf
+  const added = entries.findIndex((e) => !e.origin)
+  const here = entries.findIndex((e) => e.origin === pageNo.value)
+  tpl.value.pdfPath = pdfPath
+  doc.value = markRaw({ ...doc.value, bytes, pdf })
+  objects.value = next.objects
+  removedPages.value = next.removedPages
+  sel.value = []
+  resetHistory()
+  const go = (added >= 0 ? added : here) + 1
+  pageNo.value = removedSet.value.has(go) ? keptPages.value[0] : go
+  await showPage()
+  old.destroy()
+  saveState.value = 'saved'
+  if (!next.detectPages.length) return say('頁面已更新')
+  const r = await detectPages(next.detectPages)
+  say(r.added ? detectMsg(r) : '頁面已更新')
 }
 
 
@@ -892,19 +976,22 @@ function placeField(p) {
     return
   }
   const fmt = f.type === 'money' ? 'comma' : formatsFor(f)[0]
-  const o = {
+  // 清單欄位：放選定的那一筆；選「全部」時由上往下各放一格
+  const nth = f.list ? nthOf(f.list) : 0
+  const list = nth === 'all' ? Array.from({ length: pickSlots.value[f.list] }, (_, i) => i + 1) : [nth]
+  const added = list.map((index, i) => ({
     id: uid(),
     page: pageNo.value,
     x: r2(p.x),
-    y: r2(p.y + lastStyle.size * 0.35),
+    y: r2(p.y + lastStyle.size * (0.35 + i * 1.8)),
     text: '',
     group: null,
     ...newStyle(),
     anchor: 'middle',
-    bind: { field: f.key, fmt },
-  }
-  objects.value.push(o)
-  sel.value = [o.id]
+    bind: { field: f.key, fmt, ...(index > 1 ? { index } : {}) },
+  }))
+  objects.value.push(...added)
+  sel.value = added.map((o) => o.id)
   commit()
 }
 
@@ -1034,6 +1121,11 @@ const commonOf = (fn) => {
 const bindField = computed(() => commonOf((o) => (o.todo && o.bind && !o.bind.field ? '?' : o.bind?.field || '')))
 const bindDef = computed(() => fieldMap.value[bindField.value] || null)
 const bindFmt = computed(() => commonOf((o) => o.bind?.fmt || ''))
+const DP_OPTIONS = Array.from({ length: MAX_DP + 1 }, (_, i) => ({ value: i, label: (0).toFixed(i) }))
+// 小數位數：'auto'＝照原值
+const bindDp = computed(() => commonOf((o) => dpOf(o.bind, bindDef.value) ?? 'auto'))
+// 數字類欄位本身有固定小數位數時，沒有「照原值」可選
+const dpAuto = computed(() => dpOf({ fmt: bindFmt.value }, bindDef.value) == null)
 const bindLead = computed(() => commonOf((o) => o.bind?.lead ?? '零'))
 const bindPlace = computed(() => {
   const ps = selObjs.value.map((o) => o.bind?.place ?? 0)
@@ -1077,8 +1169,21 @@ function setBindField(key) {
   commit()
 }
 function setBindFmt(fmt) {
-  for (const o of selObjs.value) if (o.bind) o.bind.fmt = fmt
+  for (const o of selObjs.value) {
+    if (!o.bind) continue
+    const dp = dpOf(o.bind, bindDef.value) // 8.00 改成國字時沿用兩位小數 → 捌點零零
+    o.bind.fmt = fmt
+    if (dp != null && DP_FORMATS.includes(fmt)) o.bind.dp = dp
+  }
   if (fmt === 'digit') ensurePlaces()
+  commit()
+}
+function setBindDp(value) {
+  for (const o of selObjs.value) {
+    if (!o.bind) continue
+    if (value === 'auto') delete o.bind.dp
+    else o.bind.dp = Number(value)
+  }
   commit()
 }
 function setPlace(place) {
@@ -1108,6 +1213,22 @@ const bindIndex = computed(() => commonOf((o) => o.bind?.index || 1))
 const whenIndex = computed(() => commonOf((o) => o.when?.index || 1))
 function setBindIndex(n) {
   for (const o of selObjs.value) if (o.bind) o.bind.index = n
+  commit()
+}
+// 多選同一種清單的不同欄位（例如一整列車位欄位＋勾選框）：一起改成第幾筆
+const listsOf = (o) => [o.bind, o.when].map((r) => fieldMap.value[r?.field]?.list).filter(Boolean)
+const multiList = computed(() => {
+  if (selObjs.value.length < 2 || bindDef.value?.list || whenDef.value?.list) return ''
+  const kinds = new Set(selObjs.value.flatMap(listsOf))
+  return kinds.size === 1 ? [...kinds][0] : ''
+})
+const multiIndex = computed(() => {
+  const refs = selObjs.value.flatMap((o) => [o.bind, o.when]).filter((r) => fieldMap.value[r?.field]?.list)
+  const all = new Set(refs.map((r) => r.index || 1))
+  return all.size === 1 ? [...all][0] : undefined
+})
+function setMultiIndex(n) {
+  for (const o of selObjs.value) for (const r of [o.bind, o.when]) if (fieldMap.value[r?.field]?.list) r.index = n
   commit()
 }
 function setWhenIndex(n) {
@@ -1191,7 +1312,7 @@ function nudge(dx, dy) {
 
 function onKey(e) {
   const t = e.target
-  if (!props.canEdit || editing.value || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '')) return
+  if (!props.canEdit || editing.value || showPages.value || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '')) return
   const mod = e.metaKey || e.ctrlKey
   const k = e.key.toLowerCase()
   const done = () => e.preventDefault()
@@ -1357,7 +1478,7 @@ const handles = computed(() => {
         <button class="mac-icon-btn" data-tip="自動偵測本頁的金額格與勾選框" aria-label="自動偵測本頁的金額格與勾選框" :disabled="!doc || busy" @click="detectCurrent"><McIcon :d="mdiAutoFix" /></button>
         <button class="mac-icon-btn" data-tip="從已填好的 PDF 匯入彩色文字" aria-label="從已填好的 PDF 匯入彩色文字" :disabled="!doc" @click="importInput.click()"><McIcon :d="mdiFileImportOutline" /></button>
         <input ref="importInput" type="file" accept="application/pdf" hidden @change="onImportFile" />
-        <button class="mac-icon-btn" data-tip="頁面（刪除不需要的頁）" aria-label="頁面" :disabled="!doc" @click="showPages = true"><McIcon :d="mdiFileDocumentMultipleOutline" /></button>
+        <button class="mac-icon-btn" data-tip="頁面（插入、刪除、排序）" aria-label="頁面" :disabled="!doc" @click="(pagesError = '', showPages = true)"><McIcon :d="mdiFileDocumentMultipleOutline" /></button>
 
         <span class="ov-sep" />
         <div class="mac-form-seg">
@@ -1521,6 +1642,13 @@ const handles = computed(() => {
           </div>
           <template v-for="g in fieldGroups" :key="g.group">
             <div class="ov-dgroup">{{ g.group }}</div>
+            <div v-if="groupList(g)" class="ov-nth" role="group" :aria-label="`第幾${groupList(g) === 'park' ? '個車位' : '筆土地'}`">
+              <span>第</span>
+              <button v-for="n in pickSlots[groupList(g)]" :key="n" :class="{ 'is-on': nthOf(groupList(g)) === n }" @click="pickNth[groupList(g)] = n">{{ n }}</button>
+              <button v-if="pickSlots[groupList(g)] < listMax[groupList(g)]" title="增加" aria-label="增加" @click="addSlot(groupList(g))">＋</button>
+              <span>{{ groupList(g) === 'park' ? '個' : '筆' }}</span>
+              <button v-if="pickSlots[groupList(g)] > 1" :class="{ 'is-on': nthOf(groupList(g)) === 'all' }" @click="pickNth[groupList(g)] = 'all'">全部</button>
+            </div>
             <button
               v-for="f in g.fields"
               :key="f.key"
@@ -1528,7 +1656,8 @@ const handles = computed(() => {
               :class="{ 'is-on': insertKey === f.key }"
               @click="insertKey = f.key"
             >
-              {{ f.label }}
+              <span class="ov-pick-label">{{ f.label }}</span>
+              <span class="ov-pick-val">{{ pickValue(f) }}</span>
             </button>
           </template>
         </div>
@@ -1555,6 +1684,16 @@ const handles = computed(() => {
                 <option v-for="f in g.fields" :key="f.key" :value="f.key">{{ f.label }}</option>
               </optgroup>
             </select>
+            <select
+              v-if="multiList"
+              class="mac-form-input mac-form-select"
+              :aria-label="LIST_FIELDS[multiList].label"
+              :value="multiIndex ?? '*'"
+              @change="(setMultiIndex(+$event.target.value), $event.target.blur())"
+            >
+              <option v-if="multiIndex === undefined" value="*" disabled>多種</option>
+              <option v-for="n in listMax[multiList]" :key="n" :value="n">{{ LIST_FIELDS[multiList].nth(n) }}</option>
+            </select>
             <template v-if="bindDef">
               <select
                 v-if="formatsFor(bindDef).length > 1"
@@ -1572,8 +1711,21 @@ const handles = computed(() => {
                 @change="(setBindIndex(+$event.target.value), $event.target.blur())"
               >
                 <option v-if="bindIndex === undefined" value="*" disabled>多種</option>
-                <option v-for="n in 6" :key="n" :value="n">第 {{ n }} 筆</option>
+                <option v-for="n in listMax[bindDef.list]" :key="n" :value="n">{{ LIST_FIELDS[bindDef.list].nth(n) }}</option>
               </select>
+              <div v-if="DP_FORMATS.includes(bindFmt)" class="ov-field ov-sub">
+                <label>小數位數</label>
+                <select
+                  class="mac-form-input mac-form-select"
+                  aria-label="小數位數"
+                  :value="bindDp ?? '*'"
+                  @change="(setBindDp($event.target.value), $event.target.blur())"
+                >
+                  <option v-if="bindDp === undefined" value="*" disabled>多種</option>
+                  <option v-if="dpAuto" value="auto">自動</option>
+                  <option v-for="d in DP_OPTIONS" :key="d.value" :value="d.value">{{ d.label }}</option>
+                </select>
+              </div>
               <div v-if="bindFmt === 'digit'" class="ov-field ov-field--half ov-sub">
                 <div>
                   <label>{{ selObjs.length > 1 ? '最右一格' : '位數' }}</label>
@@ -1610,7 +1762,7 @@ const handles = computed(() => {
                 @change="(setWhenIndex(+$event.target.value), $event.target.blur())"
               >
                 <option v-if="whenIndex === undefined" value="*" disabled>多種</option>
-                <option v-for="n in 6" :key="n" :value="n">第 {{ n }} 筆</option>
+                <option v-for="n in listMax[whenDef.list]" :key="n" :value="n">{{ LIST_FIELDS[whenDef.list].nth(n) }}</option>
               </select>
               <select
                 v-if="whenDef.options"
@@ -1777,6 +1929,7 @@ const handles = computed(() => {
           </div>
           <div v-if="!pending && issues.length" class="mac-callout mac-callout--error ov-issue">位數不足：{{ issues.join('、') }}</div>
           <div v-if="!pending && missingFields.length" class="mac-callout mac-callout--warning ov-issue">沒有資料：{{ missingFields.join('、') }}</div>
+          <div v-if="!pending && listShort.length" class="mac-callout mac-callout--warning ov-issue">{{ listShort.join('、') }}</div>
           <template v-for="g in fieldGroups" :key="g.group">
             <div class="ov-dgroup">{{ g.group }}</div>
             <div v-for="f in g.fields" :key="f.key" class="ov-drow" :title="f.source">
@@ -1793,6 +1946,11 @@ const handles = computed(() => {
       :pdf="doc.pdf"
       :removed="removedPages"
       :objects="objects"
+      :current="pageNo"
+      :project-id="tpl.projectId"
+      :template-id="tpl.id"
+      :busy="pagesBusy"
+      :error="pagesError"
       @close="showPages = false"
       @save="savePages"
     />
@@ -1890,9 +2048,19 @@ const handles = computed(() => {
 .ov-todo-chip:hover { background: rgba(255, 149, 0, 0.26); }
 .ov-dgroup { margin: 12px 0 4px; font-size: 11px; font-weight: 600; color: #8e8e93; }
 .ov-pick-row {
-  display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent;
+  display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px; background: transparent;
   color: #1d1d1f; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
 }
+.ov-pick-label { flex: none; }
+.ov-pick-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font-size: 12px; color: #8e8e93; }
+.is-on .ov-pick-val { color: rgba(255, 255, 255, 0.8); }
+.ov-nth { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 10px 6px; font-size: 12.5px; color: #6e6e73; }
+.ov-nth button {
+  min-width: 26px; height: 24px; padding: 0 7px; border: 0; border-radius: 6px; background: rgba(0, 0, 0, 0.06);
+  color: #1d1d1f; font: inherit; font-weight: 600; cursor: pointer;
+}
+.ov-nth button:hover { background: rgba(0, 0, 0, 0.11); }
+.ov-nth button.is-on { background: #0071e3; color: #fff; }
 .ov-pick-row:hover { background: rgba(0, 0, 0, 0.05); }
 .ov-pick-row.is-on { background: #0071e3; color: #fff; }
 

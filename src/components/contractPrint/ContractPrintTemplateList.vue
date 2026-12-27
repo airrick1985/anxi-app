@@ -1,6 +1,6 @@
 <script setup>
 // 合約套印：建案的範本清單（新增範本＝上傳空白合約 PDF，建立後自動偵測）
-import { nextTick, onMounted, reactive, ref } from 'vue'
+import { markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { mdiClose, mdiCogOutline, mdiFileDocumentOutline, mdiPencilOutline, mdiPlus, mdiTrashCanOutline } from '@mdi/js'
 import McIcon from './McIcon.js'
 import {
@@ -11,6 +11,8 @@ import {
   saveContractPrintTemplate,
 } from '@/api'
 import { openPdfBytes } from '@/utils/contractPrint/pdfjsLoader.js'
+import { composePdf, pageErrorText, remapObjects } from '@/utils/contractPrint/pages.js'
+import ContractPrintPageGrid from './ContractPrintPageGrid.vue'
 
 const props = defineProps({
   projectId: { type: String, required: true },
@@ -23,7 +25,7 @@ const list = ref([])
 const loaded = ref(false)
 const thumbs = reactive({}) // id → dataURL
 const renaming = ref(null) // { id, name }
-const dlg = ref(null) // { name, file, error, busy }
+const dlg = ref(null) // { name, file, tplFile, bytes, pdf, picked: 要放進範本的頁碼, error, busy }
 const fileEl = ref(null)
 const tplFileEl = ref(null)
 const nameEl = ref(null)
@@ -70,16 +72,34 @@ const fmtDate = (value) => {
 }
 
 function openNew(file = null) {
-  dlg.value = { name: file ? file.name.replace(/\.pdf$/i, '') : '', file, tplFile: null, error: '', busy: false }
+  dlg.value = { name: '', file: null, tplFile: null, bytes: null, pdf: null, picked: [], error: '', busy: false }
+  if (file) setFile(file)
   nextTick(() => nameEl.value?.focus())
+}
+function closeNew() {
+  dlg.value?.pdf?.destroy()
+  dlg.value = null
+}
+/** 選好 PDF：列出頁面，預設全選 */
+async function setFile(file) {
+  const d = dlg.value
+  if (!d || d.busy) return
+  d.pdf?.destroy()
+  Object.assign(d, { file, bytes: null, pdf: null, picked: [], error: '' })
+  if (!d.name.trim()) d.name = file.name.replace(/\.pdf$/i, '')
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    const pdf = markRaw(await openPdfBytes(bytes))
+    if (dlg.value !== d || d.file !== file) return pdf.destroy()
+    Object.assign(d, { bytes, pdf, picked: Array.from({ length: pdf.numPages }, (_, i) => i + 1) })
+  } catch {
+    if (d.file === file) d.error = '無法讀取這個 PDF'
+  }
 }
 function onPick(e) {
   const file = e.target.files?.[0]
   e.target.value = ''
-  if (!file || !dlg.value) return
-  dlg.value.file = file
-  dlg.value.error = ''
-  if (!dlg.value.name.trim()) dlg.value.name = file.name.replace(/\.pdf$/i, '')
+  if (file) setFile(file)
 }
 function onPickTemplate(e) {
   const file = e.target.files?.[0]
@@ -95,7 +115,7 @@ async function readTemplateObjects(file) {
 }
 async function create() {
   const d = dlg.value
-  if (!d || !d.name.trim() || !d.file || d.busy) return
+  if (!d || !d.name.trim() || !d.pdf || !d.picked.length || d.busy) return
   d.busy = true
   d.error = ''
   let imported = null
@@ -109,24 +129,21 @@ async function create() {
     }
   }
   try {
-    const bytes = new Uint8Array(await d.file.arrayBuffer())
-    let pages = 0
-    try {
-      const pdf = await openPdfBytes(bytes)
-      pages = pdf.numPages
-      pdf.destroy()
-    } catch {
-      d.error = '無法讀取這個 PDF'
-      d.busy = false
-      return
+    let bytes = d.bytes
+    // 只留選到的頁：頁碼重新從 1 算，範本檔的物件跟著換頁碼
+    if (d.picked.length < d.pdf.numPages) {
+      const entries = d.picked.map((n) => ({ src: 'pdf', n, origin: n }))
+      bytes = await composePdf(entries, { pdf: bytes })
+      if (imported) imported = remapObjects(entries, imported).objects
     }
-    const t = await createContractPrintTemplate({ projectId: props.projectId, name: d.name.trim(), pdfName: d.file.name, pages, bytes })
+    const t = await createContractPrintTemplate({ projectId: props.projectId, name: d.name.trim(), pdfName: d.file.name, pages: d.picked.length, bytes })
     if (imported) await saveContractPrintTemplate(t.id, { objects: imported })
-    dlg.value = null
+    closeNew()
     // 匯入既有範本就不再自動偵測
     emit('open', t.id, { detect: !imported })
-  } catch {
-    d.error = '建立失敗'
+  } catch (e) {
+    console.error(e)
+    d.error = pageErrorText(e, '建立失敗')
     d.busy = false
   }
 }
@@ -157,13 +174,12 @@ function onDrop(e) {
   if (!props.canEdit) return
   const file = [...(e.dataTransfer?.files || [])].find((f) => /\.pdf$/i.test(f.name))
   if (!file) return
-  if (dlg.value) {
-    dlg.value.file = file
-    if (!dlg.value.name.trim()) dlg.value.name = file.name.replace(/\.pdf$/i, '')
-  } else openNew(file)
+  if (dlg.value) setFile(file)
+  else openNew(file)
 }
 
 onMounted(refresh)
+onBeforeUnmount(closeNew)
 </script>
 
 <template>
@@ -214,10 +230,10 @@ onMounted(refresh)
       </div>
     </main>
 
-    <div v-if="dlg" class="tl-mask" @pointerdown.self="!dlg.busy && (dlg = null)">
-      <div class="tl-dialog mac-sheet">
+    <div v-if="dlg" class="tl-mask" @pointerdown.self="!dlg.busy && closeNew()">
+      <div class="tl-dialog mac-sheet" :class="{ 'has-pages': dlg.pdf }">
         <div class="mac-sheet-head">新增範本</div>
-        <div class="mac-sheet-section">
+        <div class="mac-sheet-section tl-form">
           <div class="mac-sheet-label">建案名稱</div>
           <input ref="nameEl" v-model="dlg.name" class="mac-form-input tl-input" @keydown.enter="create" />
           <div class="mac-sheet-label tl-gap">空白合約 PDF</div>
@@ -234,10 +250,11 @@ onMounted(refresh)
           <input ref="tplFileEl" type="file" accept=".json,application/json" hidden @change="onPickTemplate" />
           <div v-if="dlg.error" class="mac-callout mac-callout--error tl-gap">{{ dlg.error }}</div>
         </div>
+        <ContractPrintPageGrid v-if="dlg.pdf" v-model="dlg.picked" class="tl-pages" :pdf="dlg.pdf" :disabled="dlg.busy" />
         <div class="mac-sheet-foot">
           <span class="mac-spacer" />
-          <button class="mac-btn" :disabled="dlg.busy" @click="dlg = null">取消</button>
-          <button class="mac-btn mac-btn--primary" :disabled="!dlg.name.trim() || !dlg.file || dlg.busy" @click="create">
+          <button class="mac-btn" :disabled="dlg.busy" @click="closeNew">取消</button>
+          <button class="mac-btn mac-btn--primary" :disabled="!dlg.name.trim() || !dlg.picked.length || dlg.busy" @click="create">
             {{ dlg.busy ? '建立中…' : '建立' }}
           </button>
         </div>
@@ -284,7 +301,10 @@ onMounted(refresh)
   .tl-main { padding: 16px; }
 }
 .tl-mask { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.25); z-index: 3000; }
-.tl-dialog { width: min(420px, 100%); background: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3); }
+.tl-dialog { display: flex; flex-direction: column; width: min(420px, 100%); max-height: min(860px, 100%); background: #fff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3); }
+.tl-dialog.has-pages { width: min(760px, 100%); }
+.tl-form { flex: none; }
+.tl-pages { flex: 1; min-height: 0; padding: 0 16px 16px; }
 .tl-input { width: 100%; }
 .tl-gap { margin-top: 14px; }
 .tl-pick { display: flex; align-items: center; gap: 10px; min-width: 0; }

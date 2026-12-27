@@ -332,6 +332,17 @@ export function buildPrintValues({ unitData, priceModel, splitModel, allParkings
   return v;
 }
 
+/** 清單欄位：一戶可以有多筆 */
+export const LIST_FIELDS = {
+  land: { label: '土地', nth: (n) => `第 ${n} 筆土地` },
+  park: { label: '車位', nth: (n) => `第 ${n} 個車位` },
+};
+
+/** 本戶這種清單有幾筆（土地幾筆、車位幾個） */
+export function listCount(values, list) {
+  return Math.max(0, ...PRINT_FIELDS.filter((f) => f.list === list).map((f) => (Array.isArray(values?.[f.key]) ? values[f.key].length : 0)));
+}
+
 /** 取欄位值；清單欄位取第 index 筆（1 起算） */
 export function valueAt(values, field, index = 1) {
   const raw = values?.[field];

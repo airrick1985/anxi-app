@@ -6528,13 +6528,48 @@ export const createContractPrintTemplate = async ({ projectId, name, pdfName, pa
   return { id: docRef.id, ...data };
 };
 
-/** 更新範本（objects／name／removedPages 已刪除頁碼） */
-export const saveContractPrintTemplate = (templateId, patch) => {
+/** 範本頁面被別人重組過（PDF 已換）時不可寫入：物件的頁碼對不上 */
+const updateContractPrintTemplate = (templateId, data, pdfPath) => {
+  const docRef = doc(db, CONTRACT_PRINT_TEMPLATES, templateId);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(docRef);
+    if (!snap.exists()) throw new Error('範本不存在');
+    if (snap.data().pdfPath !== pdfPath) throw Object.assign(new Error('範本頁面已更新'), { code: 'template-changed' });
+    tx.update(docRef, data);
+  });
+};
+
+/** 更新範本（objects／name／removedPages 已刪除頁碼）；帶 pdfPath 時會確認頁面沒有被別人換過 */
+export const saveContractPrintTemplate = (templateId, patch, { pdfPath } = {}) => {
   const data = { updatedAt: serverTimestamp(), updatedBy: contractPrintEditor() };
   if (Array.isArray(patch?.objects)) data.objects = firestoreSafe(patch.objects);
   if (Array.isArray(patch?.removedPages)) data.removedPages = patch.removedPages.map(Number).filter(Number.isInteger);
   if (typeof patch?.name === 'string' && patch.name.trim()) data.name = patch.name.trim().slice(0, 80);
+  if (pdfPath) return updateContractPrintTemplate(templateId, data, pdfPath);
   return updateDoc(doc(db, CONTRACT_PRINT_TEMPLATES, templateId), data);
+};
+
+/** 換掉範本的 PDF（插入、排序頁面）：先上傳新檔，頁碼與物件一起更新成功後才刪舊檔；回傳新的 pdfPath */
+export const replaceContractPrintTemplatePdf = async (template, { bytes, pages, objects, removedPages }) => {
+  const pdfPath = `contractPrint/${template.projectId}/${template.id}-${Date.now().toString(36)}.pdf`;
+  await uploadBytes(ref(storage, pdfPath), new Blob([bytes], { type: 'application/pdf' }), { contentType: 'application/pdf' });
+  const drop = (path) => deleteObject(ref(storage, path)).catch((e) => console.warn('[api.js] 合約套印 PDF 刪除失敗:', e?.message || e));
+  try {
+    await updateContractPrintTemplate(template.id, {
+      pdfPath,
+      pages,
+      objects: firestoreSafe(objects),
+      removedPages,
+      updatedAt: serverTimestamp(),
+      updatedBy: contractPrintEditor(),
+    }, template.pdfPath);
+  } catch (e) {
+    // 只有確定沒寫入時才刪新檔；連線中斷等情況可能其實已寫入，留著比刪錯安全
+    if (e?.code === 'template-changed') await drop(pdfPath);
+    throw e;
+  }
+  await drop(template.pdfPath);
+  return pdfPath;
 };
 
 /** 刪除範本與其 PDF */

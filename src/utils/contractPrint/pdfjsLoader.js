@@ -51,3 +51,15 @@ export async function openPdfBytes(bytes) {
   const pdfjs = await getPdfjs();
   return pdfjs.getDocument({ data: bytes.slice(), ...BUNDLED_CMAP_OPTIONS }).promise;
 }
+
+/** 頁面縮圖：回傳圖片與頁面尺寸（pt） */
+export async function pageThumb(pdf, n, width = 220) {
+  const page = await pdf.getPage(n);
+  const base = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: width / base.width });
+  const canvas = document.createElement('canvas');
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  return { url: canvas.toDataURL('image/png'), w: base.width, h: base.height };
+}

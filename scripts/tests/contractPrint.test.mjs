@@ -17,7 +17,9 @@ async function load(entry) {
 }
 const { WEB_FACES, parseSlices, slicesFor } = await load('src/utils/contractPrint/webFonts.js');
 const { buildPdf } = await load('src/utils/contractPrint/pdfExport.js');
-const { buildPrintValues, PRINT_FIELDS } = await load('src/utils/contractPrint/fields.js');
+const { buildPrintValues, listCount, PRINT_FIELDS } = await load('src/utils/contractPrint/fields.js');
+const { formatValue, toFixedDp } = await load('src/utils/contractPrint/cnNumber.js');
+const { composePdf, remapObjects, structureChanged } = await load('src/utils/contractPrint/pages.js');
 const { withDealParkings } = await load('src/utils/unitDocContext.js');
 const { transactionTotalOf } = await load('src/composables/usePriceFormula.js');
 const fontkit = (await import('@pdf-lib/fontkit')).default;
@@ -109,4 +111,83 @@ test('成交車位以車位資料為準：總價含車位、過時快照與別�
   assert.equal(transactionTotalOf(out), 3797);
   assert.equal(unit.持有車位.length, 1);   // 不改動原始資料
   assert.equal(withDealParkings(null, parkings), null);
+});
+
+test('小數位數：數字、千分位、國字都可選 0～4 位；沒指定時維持原本結果', () => {
+  const f = (v, fmt, dp, field) => formatValue(v, { fmt, ...(dp == null ? {} : { dp }) }, field);
+  assert.equal(f(8, 'cnum', 2), '捌點零零');
+  assert.deepEqual([0, 1, 2, 3, 4].map(d => f('8.00', 'number', d)), ['8', '8.0', '8.00', '8.000', '8.0000']);
+  assert.deepEqual([0, 1, 2, 3, 4].map(d => f(12.3456, 'cnum', d)),
+    ['壹拾貳', '壹拾貳點參', '壹拾貳點參伍', '壹拾貳點參肆陸', '壹拾貳點參肆伍陸']);
+  assert.equal(f(1234.5, 'comma', 3), '1,234.500');
+  assert.equal(f(8, 'cnumLower', 2), '八點〇〇');
+  assert.equal(f(-0.5, 'cnumLower', 1), '負〇點五');
+  assert.equal(f(9.996, 'cnum', 2), '壹拾點零零'); // 進位到整數
+  // 沒指定：國字照原值、國字小寫只取整數、數字沿用欄位預設
+  assert.equal(f(8, 'cnum', null, { dp: 2 }), '捌');
+  assert.equal(f(107.52, 'cnum', null, { dp: 2 }), '壹佰零柒點伍貳');
+  assert.equal(f(12.7, 'cnumLower', null), '十二');
+  assert.equal(f(8, 'number', null, { dp: 2 }), '8.00');
+  assert.equal(f(8.5, 'number', null), '8.5');
+  // 其他格式不受影響
+  assert.equal(f(35370000, 'cmoney', 2), '參仟伍佰參拾柒萬元整');
+  assert.equal(f('', 'cnum', 2), '');
+  assert.deepEqual([toFixedDp(1.005, 2), toFixedDp(8.135, 2), toFixedDp(-0.001, 2), toFixedDp(35370000, 0)], ['1.01', '8.14', '0.00', '35370000']);
+});
+
+// 用頁寬辨識是哪一頁
+async function pagesPdf(widths) {
+  const doc = await PDFDocument.create();
+  for (const w of widths) doc.addPage([w, 100]);
+  return doc.save();
+}
+const widthsOf = async bytes => (await PDFDocument.load(bytes)).getPages().map(p => p.getWidth());
+
+test('頁面重組：插入、複製、空白頁、排序後，頁面順序與欄位頁碼都正確', async () => {
+  const doc = await pagesPdf([101, 102, 103]);
+  const other = await pagesPdf([201, 202]);
+  const objects = [
+    { id: 'a', page: 1, group: 'g', text: '1' }, { id: 'b', page: 1, group: 'g', text: '2' },
+    { id: 'c', page: 2, text: '3' }, { id: 'd', page: 3, text: '4' },
+  ];
+  const entries = [
+    { src: 'doc', n: 3, origin: 3 }, // 移到最前面
+    { src: 'x', n: 2, objects: [{ id: 'z', page: 2, text: 'Z', bind: { field: 'parkNo', index: 2 } }] },
+    { src: 'doc', n: 1, origin: 1 },
+    { src: 'doc', n: 1, objects: objects.filter(o => o.page === 1) }, // 複製第 1 頁
+    { blank: { w: 301, h: 100 } },
+    { src: 'x', n: 1, detect: true },
+    { src: 'doc', n: 2, origin: 2, removed: true },
+  ];
+  assert.deepEqual(await widthsOf(await composePdf(entries, { doc, x: other })), [103, 202, 101, 101, 301, 201, 102]);
+  const r = remapObjects(entries, objects);
+  assert.deepEqual(r.removedPages, [7]);
+  assert.deepEqual(r.detectPages, [6]);
+  const at = n => r.objects.filter(o => o.page === n);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(n => at(n).map(o => o.text).join('')), ['4', 'Z', '12', '12', '', '', '3']);
+  assert.deepEqual(at(3).map(o => o.id), ['a', 'b']); // 原本的物件編號不變
+  assert.equal(new Set(r.objects.map(o => o.id)).size, r.objects.length); // 編號不重複
+  assert.ok(at(4)[0].group && at(4)[0].group === at(4)[1].group && at(4)[0].group !== 'g'); // 複製頁自成一組
+  assert.deepEqual(at(2)[0].bind, { field: 'parkNo', index: 2 });
+  assert.equal(objects[2].page, 2); // 不改動原物件
+});
+
+test('頁面重組：只選部分頁建立範本；沒有換順序時不重組', async () => {
+  const doc = await pagesPdf([101, 102, 103, 104]);
+  const picked = [2, 4].map(n => ({ src: 'pdf', n, origin: n }));
+  assert.deepEqual(await widthsOf(await composePdf(picked, { pdf: doc })), [102, 104]);
+  assert.deepEqual(remapObjects(picked, [{ id: 'a', page: 1 }, { id: 'b', page: 4 }]).objects, [{ id: 'b', page: 2 }]);
+  const same = [1, 2].map(n => ({ src: 'doc', n, origin: n, removed: n === 2 }));
+  assert.equal(structureChanged(same, 2), false);
+  assert.equal(structureChanged([...same].reverse(), 2), true);
+  assert.equal(structureChanged([...same, { blank: {} }], 2), true);
+});
+
+test('車位筆數：依本戶成交車位數，沒有車位為 0', () => {
+  const unitData = { unitId: 'A', salesStatus_backend: '簽約' };
+  const lot = (id, over) => ({ spotId: id, buyerUnitId: 'A', status_backend: '簽約', ...over });
+  const values = buildPrintValues({ unitData, allParkings: [lot('B1-1'), lot('B1-2'), lot('B1-3', { buyerUnitId: 'B' })] });
+  assert.equal(listCount(values, 'park'), 2);
+  assert.deepEqual(values.parkNo, ['1', '2']);
+  assert.equal(listCount(buildPrintValues({ unitData, allParkings: [] }), 'park'), 0);
 });

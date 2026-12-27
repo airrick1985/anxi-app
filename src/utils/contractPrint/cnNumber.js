@@ -42,23 +42,39 @@ function readInt(s) {
   return out
 }
 
-/** 完整國字大寫：35370000 → 參仟伍佰參拾柒萬；10500 → 壹萬零伍佰；1 → 壹 */
-export function cnNumber(value) {
+/** 小數位數上限（格式選單 0～0.0000） */
+export const MAX_DP = 4
+
+/** 固定小數位數，四捨五入以十進位計（1.005 → 1.01，不受二進位誤差影響） */
+export function toFixedDp(n, dp) {
+  const s = String(Math.abs(n))
+  const v = s.includes('e') ? Math.abs(n) : Number(`${Math.round(Number(`${s}e${dp}`))}e-${dp}`)
+  return (n < 0 && v ? '-' : '') + v.toFixed(dp)
+}
+
+/** 完整國字大寫：35370000 → 參仟伍佰參拾柒萬；10500 → 壹萬零伍佰；1 → 壹；指定 dp 時補足小數位：8, 2 → 捌點零零 */
+export function cnNumber(value, dp) {
   const n = toNumber(value)
   if (n == null) return ''
-  if (n < 0) return '負' + cnNumber(-n)
-  const [, frac = ''] = String(n).split('.')
-  const int = readInt(intDigits(n))
+  if (n < 0) return '負' + cnNumber(-n, dp)
+  const s = dp == null ? String(n) : toFixedDp(n, dp)
+  const [, frac = ''] = s.split('.')
+  const int = readInt(intDigits(dp == null ? n : Number(s)))
   return frac ? int + '點' + [...frac].map((d) => CN_DIGITS[Number(d)]).join('') : int
 }
 
 const LOWER_DIGITS = '〇一二三四五六七八九'
 const LOWER_UNITS = ['', '十', '百', '千']
 
-/** 國字小寫（整數，樓層等用）：2 → 二、10 → 十、12 → 十二、105 → 一百〇五 */
-export function cnNumberLower(value) {
+/** 國字小寫（樓層等用，預設只取整數）：2 → 二、10 → 十、105 → 一百〇五；指定 dp 時含小數：8, 2 → 八點〇〇 */
+export function cnNumberLower(value, dp) {
   const n = toNumber(value)
   if (n == null) return ''
+  if (dp != null) {
+    const [int, frac = ''] = toFixedDp(n, dp).split('.')
+    const head = (int.startsWith('-') ? '負' : '') + cnNumberLower(int.replace('-', ''))
+    return frac ? head + '點' + [...frac].map((d) => LOWER_DIGITS[Number(d)]).join('') : head
+  }
   const v = Math.trunc(Math.abs(n))
   if (v === 0) return '〇'
   if (v >= 10000) return String(v)
@@ -104,28 +120,38 @@ export function cnDigitAt(value, place, lead = '零') {
   return CN_DIGITS[Math.floor(v / 10 ** place) % 10]
 }
 
+/** 可以選小數位數的格式 */
+export const DP_FORMATS = ['number', 'comma', 'cnum', 'cnumLower']
+
+/** 實際套用的小數位數；null＝照原值。國字沒指定時照原值，數字沿用欄位預設 */
+export function dpOf(bind, field) {
+  if (!DP_FORMATS.includes(bind?.fmt)) return null
+  if (bind.dp != null) return bind.dp
+  return bind.fmt === 'number' || bind.fmt === 'comma' ? field?.dp ?? null : null
+}
+
 /** 依格式把欄位值轉成要印的文字 */
 export function formatValue(value, bind, field) {
   if (value == null || value === '') return ''
-  const dp = bind.dp ?? field?.dp
+  const dp = dpOf(bind, field)
   switch (bind.fmt) {
     case 'digit':
       return cnDigitAt(value, bind.place ?? 0, bind.lead ?? '零')
     case 'cnum':
-      return cnNumber(value)
+      return cnNumber(value, dp)
     case 'cnumLower':
-      return cnNumberLower(value)
+      return cnNumberLower(value, dp)
     case 'cmoney':
       return cnMoney(value)
     case 'comma': {
       const n = toNumber(value)
       if (n == null) return String(value)
-      return n.toLocaleString('en-US', dp == null ? { maximumFractionDigits: 4 } : { minimumFractionDigits: dp, maximumFractionDigits: dp })
+      return (dp == null ? n : Number(toFixedDp(n, dp))).toLocaleString('en-US', dp == null ? { maximumFractionDigits: 4 } : { minimumFractionDigits: dp, maximumFractionDigits: dp })
     }
     case 'number': {
       const n = toNumber(value)
       if (n == null) return String(value)
-      return dp == null ? String(n) : n.toFixed(dp)
+      return dp == null ? String(n) : toFixedDp(n, dp)
     }
     case 'floorNum':
     case 'floorZh':
