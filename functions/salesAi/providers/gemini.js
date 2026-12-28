@@ -69,7 +69,7 @@ function wrapResponse(result) {
   return { result };
 }
 
-async function chat({ system, messages, tools, profile, apiKey }) {
+async function chat({ system, messages, tools, toolChoice, profile, apiKey }) {
   if (!apiKey) throw new ProviderError('Gemini 金鑰未設定', { code: 'auth' });
   const genAI = new GoogleGenerativeAI(apiKey);
   const generationConfig = {
@@ -89,6 +89,7 @@ async function chat({ system, messages, tools, profile, apiKey }) {
     tools: tools && tools.length
       ? [{ functionDeclarations: tools.map(toDeclaration) }]
       : undefined,
+    toolConfig: toolChoice === 'none' && tools?.length ? { functionCallingConfig: { mode: 'NONE' } } : undefined,
   });
 
   let result;

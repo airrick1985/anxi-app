@@ -55,7 +55,7 @@
             <v-col cols="12" md="6"><v-text-field v-model="editor.id" :disabled="!editor.isNew" variant="outlined" density="compact" label="Profile id（英數／底線／連字號）" hint="例如 gemini-flash、claude-sonnet" persistent-hint></v-text-field></v-col>
             <v-col cols="12" md="6"><v-text-field v-model="editor.form.label" variant="outlined" density="compact" label="顯示名稱"></v-text-field></v-col>
             <v-col cols="12" md="6"><v-select v-model="editor.form.provider" :items="providerItems" variant="outlined" density="compact" label="供應商" @update:model-value="onProviderChange"></v-select></v-col>
-            <v-col cols="12" md="6"><v-combobox v-model="editor.form.model" :items="providers[editor.form.provider]?.suggestedModels || []" variant="outlined" density="compact" label="模型 id" hint="可自行輸入供應商最新模型 id" persistent-hint></v-combobox></v-col>
+            <v-col cols="12" md="6"><v-combobox v-model="editor.form.model" :items="modelItems" :return-object="false" :loading="models.loading" variant="outlined" density="compact" label="模型 id" :hint="modelHint" persistent-hint></v-combobox></v-col>
             <v-col v-if="editor.form.provider === 'openai-compatible'" cols="12"><v-text-field v-model="editor.form.baseUrl" variant="outlined" density="compact" label="Base URL（含 /v1）" placeholder="https://your-host/v1"></v-text-field></v-col>
             <v-col cols="12" md="6"><v-text-field v-model="editor.form.secretName" variant="outlined" density="compact" label="Secret Manager 密鑰名稱" hint="於「API 金鑰」分頁設定內容" persistent-hint></v-text-field></v-col>
             <v-col cols="6" md="3"><v-text-field v-model.number="editor.form.temperature" type="number" step="0.1" min="0" max="2" variant="outlined" density="compact" label="temperature"></v-text-field></v-col>
@@ -78,7 +78,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed } from 'vue';
+import { ref, reactive, computed, watch } from 'vue';
 import { useAiAdmin } from './useAiAdmin';
 
 const props = defineProps({ data: { type: Object, required: true } });
@@ -99,16 +99,49 @@ const testResult = ref(null);
 const saving = ref(false);
 const editor = reactive({ show: false, isNew: true, id: '', form: {} });
 
-function blank() { return { ...props.data.defaults.profile, label: '', model: '' }; }
+function blank() { return { ...props.data.defaults.profile, label: '', model: '', pricePer1MInput: null, pricePer1MOutput: null }; }
 function openEditor(id) {
   editor.isNew = !id; editor.id = id || '';
   editor.form = id ? { ...profiles.value[id] } : blank();
   editor.show = true;
 }
 function onProviderChange(p) {
-  const meta = providers.value[p];
-  if (meta) { editor.form.secretName = meta.defaultSecret; if (!editor.form.model) editor.form.model = meta.suggestedModels[0] || ''; }
+  // 模型與單價都屬於原本的供應商，不可沿用
+  Object.assign(editor.form, { secretName: providers.value[p]?.defaultSecret || '', model: '', pricePer1MInput: null, pricePer1MOutput: null });
 }
+
+// ---- 模型選單：直接向供應商查詢，讀不到才用內建建議 ----
+const models = reactive({ list: [], loading: false, error: '' });
+const modelCache = new Map();
+let modelSeq = 0;
+const suggested = computed(() => providers.value[editor.form.provider]?.suggestedModels || []);
+const modelItems = computed(() => (models.list.length ? models.list : suggested.value.map(id => ({ id, label: id })))
+  .map(m => ({ value: m.id, title: m.id, props: m.label && m.label !== m.id ? { subtitle: m.label } : {} })));
+const modelHint = computed(() => {
+  if (models.loading) return '讀取最新模型…';
+  if (models.list.length) return `最新清單，共 ${models.list.length} 個`;
+  return models.error ? `內建建議（${models.error}）` : '可自行輸入';
+});
+async function loadModels() {
+  const { provider, secretName, baseUrl } = editor.form;
+  const key = `${provider}|${secretName}|${baseUrl || ''}`;
+  const seq = ++modelSeq;
+  Object.assign(models, { list: modelCache.get(key) || [], loading: false, error: '' });
+  if (!models.list.length && provider && secretName) {
+    models.loading = true;
+    try {
+      const r = await run('listModels', { provider, secretName, baseUrl: baseUrl || null }, { silent: true });
+      if (r.ok) modelCache.set(key, r.models || []);
+      if (seq !== modelSeq) return;
+      if (r.ok) models.list = r.models || []; else models.error = r.message || '讀取失敗';
+    } catch { if (seq === modelSeq) models.error = '讀取失敗'; }
+    finally { if (seq === modelSeq) models.loading = false; }
+  }
+  // 換供應商後模型是空的：優先選內建建議裡實際可用的
+  if (seq === modelSeq && !editor.form.model) editor.form.model = suggested.value.find(id => !models.list.length || models.list.some(m => m.id === id)) || models.list[0]?.id || '';
+}
+watch(() => [editor.show, editor.form.provider, editor.form.secretName, editor.form.baseUrl], ([show]) => { if (show) loadModels(); });
+
 async function save() {
   saving.value = true;
   try { await run('saveProfile', { profileId: editor.id, profile: editor.form }, { success: '已儲存 Profile' }); editor.show = false; emit('changed'); }

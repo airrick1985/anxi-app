@@ -4,7 +4,7 @@
 //   { role: 'user', content: string, attachments?: [{ kind: 'image'|'pdf', mimeType, name, data(base64) }] }
 //   { role: 'assistant', content?: string, toolCalls?: [{ id, name, args }] }
 //   { role: 'tool', toolCallId, name, result: object }
-// 工具格式：{ name, description, parameters: JSONSchema }
+// 工具格式：{ name, description, parameters: JSONSchema }；toolChoice: 'none' 帶工具清單但禁止使用
 // 回應：{ text, toolCalls: [{ id, name, args }], usage: { inputTokens, outputTokens, totalTokens }, stop: 'end'|'tool'|'length'|'safety'|'other', raw }
 
 class ProviderError extends Error {

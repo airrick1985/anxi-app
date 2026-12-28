@@ -6,7 +6,7 @@ const { authenticate, requireSuperAdmin, permitsLineAi, lineAiAllowedKeys } = re
 const { LineClient } = require('./line');
 const C = require('./conversations');
 const { syncMemberIds } = require('./processor');
-const { chat, listModels, SUGGESTED_MODELS } = require('./models');
+const { chat, listModels } = require('./models');
 const { getProvider, PROVIDER_META, ProviderError } = require('../salesAi/providers');
 const secrets = require('../salesAi/secrets');
 const sources = require('./sources');
@@ -77,7 +77,7 @@ async function settingsPayload() {
     agents: agents.map(serializeAgent).sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-Hant')),
     styles,
     sharedSources: shared.map(sources.serializeSource),
-    providers: Object.fromEntries(Object.entries(PROVIDER_META).map(([k, v]) => [k, { label: v.label, suggestedModels: SUGGESTED_MODELS[k] || [] }])),
+    providers: Object.fromEntries(Object.entries(PROVIDER_META).map(([k, v]) => [k, { label: v.label, suggestedModels: v.suggestedModels }])),
     webhookUrl: S.WEBHOOK_URL,
     dropboxRedirectUri: S.DROPBOX_REDIRECT_URI,
     dropboxReady: dbxApp.ready,

@@ -229,8 +229,8 @@ async function handleChat(ctx, data, { progress = () => {}, callModel = engine.c
     for (let round = 0; ; round++) {
       if (signal?.aborted) { turn.emit({ type: 'text', text: '（已停止）' }); break; }
       const last = round >= maxRounds || toolCalls >= MAX_TOOL_CALLS || Date.now() - startedAt > TURN_LIMIT_MS;
-      // 用完步數時不再給工具，讓模型以現有資料作答，而不是直接中斷
-      const res = await callModel(billing, { system, messages: last ? [...messages, { role: 'user', content: '〔系統附註〕步驟已達上限，請用目前查到的內容直接回覆，並說明還有哪些沒完成。' }] : messages, tools: last ? [] : specs, cache: true, minOutputTokens: 8192, timeoutMs: 120000 });
+      // 用完步數時禁止再用工具，讓模型以現有資料作答；工具清單要照帶，Claude 的歷史有工具紀錄時少了清單會整個退件
+      const res = await callModel(billing, { system, messages: last ? [...messages, { role: 'user', content: '〔系統附註〕步驟已達上限，請用目前查到的內容直接回覆，並說明還有哪些沒完成。' }] : messages, tools: specs, toolChoice: last ? 'none' : undefined, cache: true, minOutputTokens: 8192, timeoutMs: 120000 });
       profile = res.profile;
       for (const k of Object.keys(usage)) usage[k] += res.usage[k] || 0;
       if (!res.toolCalls.length || last) {

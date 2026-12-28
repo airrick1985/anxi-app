@@ -32,7 +32,7 @@ function toMessages(system, messages) {
   return out;
 }
 
-async function chat({ system, messages, tools, profile, apiKey, timeoutMs }) {
+async function chat({ system, messages, tools, toolChoice, profile, apiKey, timeoutMs }) {
   if (!apiKey && profile.provider !== 'openai-compatible') throw new ProviderError('OpenAI 金鑰未設定', { code: 'auth' });
   const isCompat = profile.provider === 'openai-compatible';
   const body = {
@@ -48,7 +48,7 @@ async function chat({ system, messages, tools, profile, apiKey, timeoutMs }) {
   if (!isReasoning || isCompat) body.temperature = clampNumber(profile.temperature, 0, 2, 0.2);
   if (tools && tools.length) {
     body.tools = tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
-    body.tool_choice = 'auto';
+    body.tool_choice = toolChoice === 'none' ? 'none' : 'auto';
   }
   const label = isCompat ? '相容端點' : 'OpenAI';
   let r;

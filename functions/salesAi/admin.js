@@ -6,6 +6,7 @@ const { FieldValue } = require('firebase-admin/firestore');
 const { authenticate, requireSuperAdmin } = require('./auth');
 const S = require('./settings');
 const { getProvider, PROVIDER_META, ProviderError } = require('./providers');
+const { listModels } = require('./providers/models');
 const secrets = require('./secrets');
 const { TOOLS } = require('./tools');
 const { FIXED_A, FIXED_B, FIXED_C } = require('./prompt');
@@ -134,6 +135,19 @@ async function handleAdmin(request) {
       if (!apiKey) return { status: 'success', ok: false, message: '尚未設定金鑰' };
       const r = await provider.validateKey(apiKey, { provider: providerName, baseUrl: data.baseUrl || null });
       return { status: 'success', ...r };
+    }
+    case 'listModels': {
+      const providerName = String(data.provider || '');
+      if (!PROVIDER_META[providerName]) throw new HttpsError('invalid-argument', '供應商不正確');
+      const compatible = providerName === 'openai-compatible';
+      const apiKey = await secrets.getSecret(String(data.secretName || '').trim());
+      if (!apiKey && !compatible) return { status: 'success', ok: false, message: '尚未設定金鑰' };
+      try {
+        const models = await listModels({ provider: providerName, apiKey, baseUrl: compatible ? data.baseUrl : null });
+        return { status: 'success', ok: true, models: models.slice(0, 300) };
+      } catch (e) {
+        return { status: 'success', ok: false, message: e.message };
+      }
     }
     case 'savePrompt': {
       const p = data.prompt && typeof data.prompt === 'object' ? data.prompt : {};

@@ -48,7 +48,7 @@ function toMessages(messages) {
   return out;
 }
 
-async function chat({ system, messages, tools, profile, apiKey, cache, timeoutMs }) {
+async function chat({ system, messages, tools, toolChoice, profile, apiKey, cache, timeoutMs }) {
   if (!apiKey) throw new ProviderError('Anthropic 金鑰未設定', { code: 'auth' });
   const maxTokens = clampNumber(profile.maxOutputTokens, 256, 65536, 2048);
   const body = {
@@ -81,6 +81,7 @@ async function chat({ system, messages, tools, profile, apiKey, cache, timeoutMs
   }
   if (tools && tools.length) {
     body.tools = tools.map(t => ({ name: t.name, description: t.description, input_schema: t.parameters || { type: 'object', properties: {} } }));
+    if (toolChoice === 'none') body.tool_choice = { type: 'none' };
   }
   let r;
   try {

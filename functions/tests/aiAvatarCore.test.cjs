@@ -163,7 +163,8 @@ test('模型失敗時留下訊息，不會整段消失；步驟過多時收尾�
   assert.deepEqual([r.messages.length, r.messages[0].payload.error], [1, true]);
   const loop = await h.chat('rep', { message: '一直查', projectId: 'p1' }, [...Array.from({ length: 14 }, () => use(['sales_units', {}])), say('先回覆到這裡')]);
   assert.equal(loop.messages.at(-1).text, '先回覆到這裡');
-  assert.equal(loop.requests.at(-1).tools.length, 0);
+  assert.equal(loop.requests.at(-1).toolChoice, 'none');
+  assert.equal(loop.requests.at(-1).tools.length, loop.requests[0].tools.length);
 });
 
 test('統計與批次計算', () => {
