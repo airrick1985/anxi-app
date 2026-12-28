@@ -114,7 +114,7 @@ export async function fitIntroQr(rawUrl, label) {
 }
 
 /**
- * 同步繪製（不驗證）：編輯時即時預覽用
+ * 同步繪製（不驗證）：編輯時即時預覽用；label.color 可換顏色，預設為報價單主色
  * @returns {HTMLCanvasElement}
  */
 export function drawIntroQr(rawUrl, label, size, { hideLabel = false } = {}) {
@@ -123,10 +123,10 @@ export function drawIntroQr(rawUrl, label, size, { hideLabel = false } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  drawModules(canvas, createModules(url, opts.version).modules);
+  drawModules(canvas, createModules(url, opts.version).modules, { color: opts.color });
   if (!hideLabel) {
     const box = measureLabel(opts, size);
-    if (box) drawLabel(canvas, box);
+    if (box) drawLabel(canvas, box, { color: opts.color });
   }
   return canvas;
 }
@@ -163,12 +163,12 @@ function createModules(url, version) {
   }
 }
 
-function drawModules(canvas, modules, { pad = 0 } = {}) {
+function drawModules(canvas, modules, { pad = 0, color = QR_DARK } = {}) {
   const ctx = canvas.getContext('2d');
   const size = canvas.width;
   ctx.fillStyle = QR_LIGHT;
   ctx.fillRect(0, 0, size, size);
-  ctx.fillStyle = QR_DARK;
+  ctx.fillStyle = color;
   const n = modules.size;
   const cell = (size - pad * 2) / (n + QR_MARGIN * 2);
   const at = i => Math.round(pad + (i + QR_MARGIN) * cell);
@@ -216,7 +216,7 @@ function measureLabel(opts, size) {
   };
 }
 
-function drawLabel(canvas, box, { pad = 0 } = {}) {
+function drawLabel(canvas, box, { pad = 0, color = QR_DARK } = {}) {
   const ctx = canvas.getContext('2d');
   const center = canvas.width / 2;
   const size = canvas.width - pad * 2;
@@ -228,13 +228,13 @@ function drawLabel(canvas, box, { pad = 0 } = {}) {
   ctx.fillStyle = QR_LIGHT;
   ctx.fill();
   ctx.lineWidth = Math.max(1, size * 0.006);
-  ctx.strokeStyle = QR_DARK;
+  ctx.strokeStyle = color;
   ctx.stroke();
 
   const fontSize = box.fontRatio * size;
   const lineHeight = fontSize * LINE_HEIGHT;
   ctx.font = `bold ${fontSize}px ${QR_LABEL_FONT}`;
-  ctx.fillStyle = QR_DARK;
+  ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const startY = center - ((box.lines.length - 1) * lineHeight) / 2;
