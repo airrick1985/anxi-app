@@ -5,7 +5,10 @@ import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from '
 export const setFormResponseDeleted = (responseId, isDeleted) =>
   updateDoc(doc(db, 'customFormSubmissions', responseId), { isDeleted });
 
-/** 建立公開填寫連結，回傳網址 */
+/**
+ * 建立公開填寫連結，回傳網址
+ * @param {{ projectId: string, formId: string, unitId?: string|null, expiresAt?: Date|null }} options
+ */
 export async function createFormShareLink({ projectId, formId, unitId = null, expiresAt = null }) {
   const token = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
   await addDoc(collection(db, 'formShareLinks'), {

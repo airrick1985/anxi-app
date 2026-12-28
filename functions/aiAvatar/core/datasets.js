@@ -32,7 +32,7 @@ function createStore() {
     },
     get(id) {
       const ds = map.get(String(id || ''));
-      if (!ds) throw new Error(`找不到資料集 ${id}；可用的有：${[...map.keys()].join('、') || '（尚無）'}`);
+      if (!ds) throw new Error(`找不到資料集 ${id}；可用的有：${[...map.keys()].join('、') || '（尚無）'}。資料集只在同一次回覆內有效：請重新查詢，先前上傳的試算表用 view_attachment 開啟`);
       return ds;
     },
     ids: () => [...map.keys()],

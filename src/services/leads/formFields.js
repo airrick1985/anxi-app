@@ -20,7 +20,9 @@ export const extractAllFieldIds = (fields) => {
 };
 
 // --- 建立 ID 到 Label 的映射（用於從原始數據查找標籤值）---
+/** @returns {Record<string, string>} */
 export const buildIdToLabelMap = (fields) => {
+  /** @type {Record<string, string>} */
   const map = {};
   if (!fields) return map;
 
