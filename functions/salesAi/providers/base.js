@@ -1,7 +1,7 @@
 // 供應商抽象層共用（docs/銷控AI智能助理-spec.md §12.2）
 //
 // 內部訊息格式（與供應商無關）：
-//   { role: 'user', content: string }
+//   { role: 'user', content: string, attachments?: [{ kind: 'image'|'pdf', mimeType, name, data(base64) }] }
 //   { role: 'assistant', content?: string, toolCalls?: [{ id, name, args }] }
 //   { role: 'tool', toolCallId, name, result: object }
 // 工具格式：{ name, description, parameters: JSONSchema }

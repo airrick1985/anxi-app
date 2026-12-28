@@ -44,6 +44,7 @@ const LIGHT_MODULES = {
   './payments': ['paymentRecordsApi'],
   './customerCare': ['customerCareApi', 'customerCarePortal', 'customerCareFile', 'customerCareSchedule'],
   './bookingClosedReminder': ['bookingClosedReminder'],
+  './aiAvatar': ['aiAvatarAgent', 'aiAvatarAdmin'],
 };
 const lightModule = Object.keys(LIGHT_MODULES).find(path => LIGHT_MODULES[path].includes(process.env.FUNCTION_TARGET));
 if (lightModule) {
@@ -32117,6 +32118,11 @@ const salesAi = require("./salesAi");
 salesAi.init({ performCancelPurchase, buildRemarksSummary: buildRemarksSummaryFromNotes, recordSalesStatusChange });
 exports.salesAiAgent = salesAi.salesAiAgent;
 exports.salesAiAdmin = salesAi.salesAiAdmin;
+
+// AI 分身（全站，能力依帳號權限）：aiAvatarAgent 對話／預覽卡／對話串；aiAvatarAdmin 超級管理員設定、對話與操作紀錄、公司知識
+const aiAvatar = require("./aiAvatar");
+exports.aiAvatarAgent = aiAvatar.aiAvatarAgent;
+exports.aiAvatarAdmin = aiAvatar.aiAvatarAdmin;
 
 // =================================================================
 // ✅ LINE AI 助理：官方帳號群組／一對一對話記憶、建議回覆、潤稿、來訊通知

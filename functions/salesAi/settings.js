@@ -75,6 +75,7 @@ function mergeGlobal(raw) {
     prompt: { ...DEFAULT_PROMPT, ...(g.prompt || {}) },
     tools: g.tools && typeof g.tools === 'object' ? g.tools : {},
     limits: { ...DEFAULT_LIMITS, ...(g.limits || {}) },
+    avatar: g.avatar && typeof g.avatar === 'object' ? g.avatar : {}, // AI 分身設定，預設值在 aiAvatar/settings.js
     updatedAt: g.updatedAt || null,
     updatedBy: g.updatedBy || null,
   };

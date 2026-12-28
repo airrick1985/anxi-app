@@ -9,11 +9,16 @@ function baseUrl(profile) {
   return b || DEFAULT_BASE;
 }
 
+function toFilePart(f) {
+  const url = `data:${f.mimeType};base64,${f.data}`;
+  return f.kind === 'pdf' ? { type: 'file', file: { filename: f.name, file_data: url } } : { type: 'image_url', image_url: { url } };
+}
+
 function toMessages(system, messages) {
   const out = [];
   if (system) out.push({ role: 'system', content: system });
   for (const m of messages) {
-    if (m.role === 'user') out.push({ role: 'user', content: m.content || '' });
+    if (m.role === 'user') out.push({ role: 'user', content: m.attachments?.length ? [...m.attachments.map(toFilePart), { type: 'text', text: m.content || '' }] : m.content || '' });
     else if (m.role === 'assistant') {
       const msg = { role: 'assistant', content: m.content || null };
       if (m.toolCalls && m.toolCalls.length) {
@@ -27,7 +32,7 @@ function toMessages(system, messages) {
   return out;
 }
 
-async function chat({ system, messages, tools, profile, apiKey }) {
+async function chat({ system, messages, tools, profile, apiKey, timeoutMs }) {
   if (!apiKey && profile.provider !== 'openai-compatible') throw new ProviderError('OpenAI 金鑰未設定', { code: 'auth' });
   const isCompat = profile.provider === 'openai-compatible';
   const body = {
@@ -50,7 +55,7 @@ async function chat({ system, messages, tools, profile, apiKey }) {
   try {
     r = await axios.post(`${baseUrl(profile)}/chat/completions`, body, {
       headers: { Authorization: `Bearer ${apiKey || 'none'}`, 'Content-Type': 'application/json' },
-      timeout: 55000,
+      timeout: timeoutMs || 55000,
     });
   } catch (e) {
     throw errorFromAxios(e, label);

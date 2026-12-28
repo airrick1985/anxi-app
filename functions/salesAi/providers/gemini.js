@@ -27,7 +27,7 @@ function toContents(messages) {
   const contents = [];
   for (const m of messages) {
     if (m.role === 'user') {
-      contents.push({ role: 'user', parts: [{ text: m.content || '' }] });
+      contents.push({ role: 'user', parts: [...(m.attachments || []).map(f => ({ inlineData: { mimeType: f.mimeType, data: f.data } })), { text: m.content || '' }] });
     } else if (m.role === 'assistant') {
       // Gemini 3：functionCall 需帶回原始 thoughtSignature，直接回放模型原始 parts
       if (Array.isArray(m.rawParts) && m.rawParts.length) { contents.push({ role: 'model', parts: m.rawParts }); continue; }

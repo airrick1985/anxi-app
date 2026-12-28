@@ -24,7 +24,11 @@ function toMessages(messages) {
   const out = [];
   for (const m of messages) {
     if (m.role === 'user') {
-      out.push({ role: 'user', content: [{ type: 'text', text: m.content || '(空白)' }] });
+      const files = (m.attachments || []).map(f => ({ type: f.kind === 'pdf' ? 'document' : 'image', source: { type: 'base64', media_type: f.mimeType, data: f.data } }));
+      const content = [...files, { type: 'text', text: m.content || '(空白)' }];
+      const last = out[out.length - 1];
+      // 工具結果後面緊接的檔案內容要併在同一則 user 訊息
+      if (last && last.role === 'user') last.content.push(...content); else out.push({ role: 'user', content });
     } else if (m.role === 'assistant') {
       // 開啟思考時，帶工具呼叫的回合要把原始內容（含 thinking 區塊）原封不動送回
       if (Array.isArray(m.rawContent) && m.rawContent.length) { out.push({ role: 'assistant', content: m.rawContent }); continue; }
@@ -44,7 +48,7 @@ function toMessages(messages) {
   return out;
 }
 
-async function chat({ system, messages, tools, profile, apiKey }) {
+async function chat({ system, messages, tools, profile, apiKey, cache, timeoutMs }) {
   if (!apiKey) throw new ProviderError('Anthropic 金鑰未設定', { code: 'auth' });
   const maxTokens = clampNumber(profile.maxOutputTokens, 256, 65536, 2048);
   const body = {
@@ -52,7 +56,8 @@ async function chat({ system, messages, tools, profile, apiKey }) {
     max_tokens: maxTokens,
     messages: toMessages(messages),
   };
-  if (system) body.system = system;
+  // cache：多步驟對話每一步都會重送同樣的工具與 system prompt，標記快取可大幅降低費用
+  if (system) body.system = cache ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system;
   const thinking = ['low', 'medium', 'high'].includes(profile.thinking) ? profile.thinking : 'off';
   const gen = generation(profile.model);
   if (gen === 'legacy') {
@@ -81,7 +86,7 @@ async function chat({ system, messages, tools, profile, apiKey }) {
   try {
     r = await axios.post(`${API}/messages`, body, {
       headers: { 'x-api-key': apiKey, 'anthropic-version': VERSION, 'Content-Type': 'application/json' },
-      timeout: 55000,
+      timeout: timeoutMs || 55000,
     });
   } catch (e) {
     throw errorFromAxios(e, 'Anthropic');
@@ -94,6 +99,7 @@ async function chat({ system, messages, tools, profile, apiKey }) {
     if (b.type === 'tool_use') toolCalls.push({ id: b.id, name: b.name, args: b.input || {} });
   }
   const usage = r.data?.usage || {};
+  const inputTokens = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
   const sr = r.data?.stop_reason || '';
   let stop = 'end';
   if (toolCalls.length || sr === 'tool_use') stop = 'tool';
@@ -104,9 +110,9 @@ async function chat({ system, messages, tools, profile, apiKey }) {
     toolCalls,
     rawContent: toolCalls.length ? blocks : undefined,
     usage: {
-      inputTokens: usage.input_tokens || 0,
+      inputTokens,
       outputTokens: usage.output_tokens || 0,
-      totalTokens: (usage.input_tokens || 0) + (usage.output_tokens || 0),
+      totalTokens: inputTokens + (usage.output_tokens || 0),
     },
     stop,
   };
