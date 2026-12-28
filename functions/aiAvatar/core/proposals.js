@@ -26,7 +26,7 @@ function payloadOf(id, p) {
   return {
     proposalId: id, operationId: p.operationId, label: p.label, domain: p.domain,
     projectId: p.projectId, projectName: p.projectName, items: parse(p.items) || [], params: p.paramsSchema ? parse(p.paramsSchema) : null,
-    risk: p.risk, irreversible: p.irreversible, runner: p.runner, status: p.status,
+    risk: p.risk, baseRisk: p.baseRisk, irreversible: p.irreversible, runner: p.runner, status: p.status,
     batchThreshold: p.batchThreshold,
     expiresAt: p.expiresAt.toDate().toISOString(),
   };
@@ -40,7 +40,7 @@ async function create(ctx, { operation, project, items, threadId, sourceMessage 
     threadId, operationId: operation.id, label: operation.label, domain: operation.domain,
     projectId: project?.projectId || null, projectName: project?.projectName || '',
     items: json, itemCount: items.length, paramsSchema: JSON.stringify(operation.params),
-    risk: riskOf(operation, items.length, ctx.settings.batchThreshold), batchThreshold: Number(ctx.settings.batchThreshold) || DEFAULT_BATCH_THRESHOLD,
+    risk: riskOf(operation, items.length, ctx.settings.batchThreshold), baseRisk: operation.risk, batchThreshold: Number(ctx.settings.batchThreshold) || DEFAULT_BATCH_THRESHOLD,
     irreversible: operation.irreversible === true,
     runner: operation.server ? 'server' : 'client', status: 'pending',
     sourceMessage: String(sourceMessage || '').slice(0, 1000),

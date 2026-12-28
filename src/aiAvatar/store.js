@@ -182,8 +182,7 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
   const selectedRows = card => (card.ui?.preview?.rows || []).filter(r => r.selected && !r.blocked);
   /** 需要輸入登入密碼：操作本身高風險、內容判定高風險、或勾選筆數達批次門檻（後端會再判斷一次） */
   function needsPassword(card) {
-    const own = card.risk === 'high' && (card.items || []).length < (card.batchThreshold || batchThreshold.value);
-    return own || card.ui?.preview?.highRisk === true || selectedRows(card).length >= (card.batchThreshold || batchThreshold.value);
+    return card.baseRisk === 'high' || card.ui?.preview?.highRisk === true || selectedRows(card).length >= (card.batchThreshold || batchThreshold.value);
   }
   function missingFields(card) {
     return selectedRows(card).flatMap(r => (r.fields || []).filter(f => f.required && (f.after === null || f.after === undefined || f.after === '' || (Array.isArray(f.after) && !f.after.length))).map(f => `${r.title}：${f.label}`));
