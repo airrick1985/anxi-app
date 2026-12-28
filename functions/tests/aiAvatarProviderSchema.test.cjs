@@ -11,7 +11,7 @@ for (const id of DOMAIN_IDS) {
   for (const x of [...d.tools, ...d.operations, ...(d.pages || [])]) for (const s of x.requires.systems || []) systems.add(s);
 }
 const declared = async () => {
-  const h = createHarness().user('boss', { roles: ['超級管理員'], permissions: { p1: ['AI 分身', ...systems] } });
+  const h = createHarness().user('boss', { roles: ['超級管理員'], permissions: { p1: ['AI 助理', ...systems] } });
   return (await h.chat('boss', { message: '嗨', projectId: 'p1' }, [say('好')])).requests[0].tools;
 };
 const walk = (s, path, visit) => {

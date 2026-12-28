@@ -131,7 +131,7 @@ export const addReservation = {
       if (!r || r.status !== 'active' || formatTime(r.reservationTime) !== x.time) return { ok: false, message: `${x.title} 的預約已被異動，未取消` };
     }
     for (const x of undo.ids) {
-      const res = await store.cancelReservation(x.id, 'AI 分身復原新增', user.name);
+      const res = await store.cancelReservation(x.id, 'AI 助理復原新增', user.name);
       if (!res.success) return { ok: false, message: res.error };
     }
     return { ok: true, message: '預約已取消（會通知取消；名單狀態與自動建立的名單保留）' };

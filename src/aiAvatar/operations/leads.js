@@ -1,4 +1,4 @@
-// AI 分身：客資與賞屋的預覽與儲存（格式見 ../registry.js）
+// AI 助理：客資與賞屋的預覽與儲存（格式見 ../registry.js）
 import * as lead from './leads/lead.js';
 import * as customer from './leads/customer.js';
 import * as viewing from './leads/viewing.js';

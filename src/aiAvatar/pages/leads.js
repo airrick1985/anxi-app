@@ -1,4 +1,4 @@
-// AI 分身：客資與賞屋的頁面路由（代號與後端 domains/leads 的 pages 一致）
+// AI 助理：客資與賞屋的頁面路由（代號與後端 domains/leads 的 pages 一致）
 export default {
   leads_customers: ({ projectId, params }) => ({ name: 'CustomerManagementSystem', params: { projectId }, query: params.customerId ? { openLog: params.customerId } : {} }),
   leads_distribution: ({ projectId }) => ({ name: 'LeadDistribution', params: { projectId } }),

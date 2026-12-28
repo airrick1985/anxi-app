@@ -1,4 +1,4 @@
-// AI 分身：簽約客戶與訊息的查詢工具與權限（假 Firestore）
+// AI 助理：簽約客戶與訊息的查詢工具與權限（假 Firestore）
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -36,9 +36,9 @@ async function setup() {
   } });
   current = h.db;
   channels.invalidate();
-  h.user('care', { permissions: { p1: ['AI 分身', '簽約客戶管理', 'LINE AI 助理', '寄信-客服', '客資系統-銷售', '銷控系統'] } });
-  h.user('none', { permissions: { p1: ['AI 分身'] } });
-  h.user('quote', { permissions: { p1: ['AI 分身', '報價系統'] } });
+  h.user('care', { permissions: { p1: ['AI 助理', '簽約客戶管理', 'LINE AI 助理', '寄信-客服', '客資系統-銷售', '銷控系統'] } });
+  h.user('none', { permissions: { p1: ['AI 助理'] } });
+  h.user('quote', { permissions: { p1: ['AI 助理', '報價系統'] } });
   current.store.set('lineCustomerBindings/p1_A1', { projectId: 'p1', unitId: 'A1', status: 'bound', botUserId: 'Ubot', userHash: 'h', profileEnc: await encrypt(JSON.stringify({ lineUserId: 'Usecretid', name: '小明' })), boundAt: Timestamp.now() });
   return h;
 }

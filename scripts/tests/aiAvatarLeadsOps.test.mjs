@@ -1,4 +1,4 @@
-// AI 分身：客資與賞屋操作的 prepare → execute → undo（假 Firestore＋假 Cloud Functions）
+// AI 助理：客資與賞屋操作的 prepare → execute → undo（假 Firestore＋假 Cloud Functions）
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from './helpers/loadClientModule.mjs';

@@ -1,4 +1,4 @@
-// AI 分身：驗屋與交屋（格式見 ../../registry.js）
+// AI 助理：驗屋與交屋（格式見 ../../registry.js）
 const tools = require('./tools');
 const operations = require('./operations');
 const { REQUIRES } = require('./shared');

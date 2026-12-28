@@ -1,4 +1,4 @@
-// AI 分身：攻擊手法的回歸測試。全部走真正的入口 handleAgent，模擬使用者直接呼叫後端、不經過畫面。
+// AI 助理：攻擊手法的回歸測試。全部走真正的入口 handleAgent，模擬使用者直接呼叫後端、不經過畫面。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHarness, say, dumpAvatar } = require('./helpers/avatarHarness.cjs');
@@ -13,7 +13,7 @@ function setup() {
   const h = createHarness({ seed: {
     'salesHouseholds/p1_A-1': unit('p1', 'A-1'), 'salesHouseholds/p1_A-2': unit('p1', 'A-2'), 'salesHouseholds/p2_B-1': unit('p2', 'B-1'),
     'salesParameters/s1': { projectId: 'p1', type: '銷控狀態', statusName: '簽約' },
-  } }).user('rep', { permissions: { p1: ['AI 分身', '銷控系統', '客資系統-櫃台'] } }).user('other', { permissions: { p1: ['AI 分身', '銷控系統'] } });
+  } }).user('rep', { permissions: { p1: ['AI 助理', '銷控系統', '客資系統-櫃台'] } }).user('other', { permissions: { p1: ['AI 助理', '銷控系統'] } });
   const call = (action, data = {}, userKey = 'rep') => agent.handleAgent({ data: { userKey, sessionId: 's', projectId: 'p1', ...data, action } }, null, { db: h.db, registry: h.registry, callModel: async () => say('好') });
   const card = async (items, operationId = 'sales.update_unit') => (await h.propose('rep', operationId, items, { projectId: 'p1' })).proposal;
   return { h, call, card, get: p => h.store.get(p) };
@@ -130,7 +130,7 @@ test('資料庫裡沒有明文：對話、預覽卡內容、紀錄都加密；�
 
 test('只有「請佣獎金」的人不能拉回既有請佣單，獎金可以；有銷控權限的可以', async () => {
   const { h } = setup();
-  h.user('comm', { permissions: { p1: ['AI 分身', '請佣獎金'] } }).user('mgr', { permissions: { p1: ['AI 分身', '請佣獎金', '銷控系統'] } });
+  h.user('comm', { permissions: { p1: ['AI 助理', '請佣獎金'] } }).user('mgr', { permissions: { p1: ['AI 助理', '請佣獎金', '銷控系統'] } });
   const propose = (user, op, item) => h.propose(user, op, [{ unitId: 'A-1', recordId: 'r1', ...item }], { projectId: 'p1' });
   for (const op of ['finance.submit_commission', 'finance.submit_commission_refund']) {
     const r = await propose('comm', op, { type: 'claim' });

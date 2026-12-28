@@ -1,11 +1,11 @@
-// AI 分身：身份與權限
+// AI 助理：身份與權限
 // 能力完全由後端依帳號的角色與「建案 × 系統功能」勾選算出；前端傳來的角色、權限、建案一律不信任。
-// 有勾「AI 分身」的建案才在 AI 的範圍內；其他建案對 AI 而言不存在。
+// 有勾「AI 助理」的建案才在 AI 的範圍內；其他建案對 AI 而言不存在。
 
 const { HttpsError } = require('firebase-functions/v2/https');
 const { authenticate } = require('../salesAi/auth');
 
-const AVATAR_SYSTEM = 'AI 分身';
+const AVATAR_SYSTEM = 'AI 助理';
 const SUPER_ADMIN = '超級管理員';
 const SYSTEM_ADMIN = '系統管理員';
 
@@ -72,7 +72,7 @@ async function loadAccess(db, { userKey, sessionId }) {
 }
 
 function requireEnabled(access) {
-  if (!access.enabled) throw new HttpsError('permission-denied', '您沒有使用 AI 分身的權限，請洽管理員。');
+  if (!access.enabled) throw new HttpsError('permission-denied', '您沒有使用 AI 助理的權限，請洽管理員。');
 }
 
 module.exports = { AVATAR_SYSTEM, SUPER_ADMIN, SYSTEM_ADMIN, buildAccess, loadAccess, requireEnabled };

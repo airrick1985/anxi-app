@@ -1,11 +1,11 @@
-// AI 分身：銷控與報價的查詢權限、修改戶別的預覽／寫入／復原
+// AI 助理：銷控與報價的查詢權限、修改戶別的預覽／寫入／復原
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHarness } = require('./helpers/avatarHarness.cjs');
 const agent = require('../aiAvatar/agent');
 const sales = require('../aiAvatar/domains/sales');
 
-const AVATAR = 'AI 分身';
+const AVATAR = 'AI 助理';
 const unit = (unitId, extra = {}) => ({
   projectId: 'p1', unitId, building: unitId[0], floor: unitId.split('-')[1], layout: '三房', area_house_ping: 30,
   salesStatus_backend: '', price_list_house_only: 1000, price_list_house_total: 1000, price_floor_house_only: 900, price_floor_house_total: 900, ...extra,

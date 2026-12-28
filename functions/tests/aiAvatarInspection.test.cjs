@@ -36,10 +36,10 @@ function setup() {
       'users/limited2': { name: '限制者' },
     },
   });
-  const all = ['AI 分身', '驗屋預約管理-修改', '驗屋系統', '驗屋報告管理', '交屋結算', '戶別資料總表管理'];
+  const all = ['AI 助理', '驗屋預約管理-修改', '驗屋系統', '驗屋報告管理', '交屋結算', '戶別資料總表管理'];
   h.user('boss', { permissions: { p1: all } });
-  h.user('limited', { permissions: { p1: ['AI 分身', '驗屋預約管理-修改'] } });
-  h.user('none', { permissions: { p1: ['AI 分身'] } });
+  h.user('limited', { permissions: { p1: ['AI 助理', '驗屋預約管理-修改'] } });
+  h.user('none', { permissions: { p1: ['AI 助理'] } });
   return h;
 }
 const run = (h, name, args, user = 'boss') => h.tool(user, name, args, { projectId: 'p1' });

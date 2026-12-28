@@ -303,7 +303,7 @@ const createProspects = {
       try {
         const result = await runProspectImport(sheets, await fetchProspects(), { overwrite, batchId, operator });
         applied = applied.concat(Object.entries(result.summary).map(([c, x]) => `${CATEGORY[c]}：新增 ${x.created} 筆、更新 ${x.updated} 筆`));
-        await saveProspectImport({ id: batchId, fileName: 'AI 分身匯入', sheetSummary: result.summary, createdBy: user.key, createdByName: user.name });
+        await saveProspectImport({ id: batchId, fileName: 'AI 助理匯入', sheetSummary: result.summary, createdBy: user.key, createdByName: user.name });
       } catch (e) {
         failed.push(`匯入失敗：${e.message}`);
       }

@@ -1,4 +1,4 @@
-// 名單移至回收站／還原（LeadDistribution 與 AI 分身共用）
+// 名單移至回收站／還原（LeadDistribution 與 AI 助理共用）
 import { db } from '@/firebase';
 import { deleteDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 

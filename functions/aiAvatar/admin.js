@@ -1,4 +1,4 @@
-// AI 分身管理後台（aiAvatarAdmin，僅超級管理員）：設定、所有人的對話紀錄、操作紀錄、公司知識
+// AI 助理管理後台（aiAvatarAdmin，僅超級管理員）：設定、所有人的對話紀錄、操作紀錄、公司知識
 
 const { HttpsError } = require('firebase-functions/v2/https');
 const { FieldValue, Timestamp } = require('firebase-admin/firestore');

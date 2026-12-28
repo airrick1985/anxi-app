@@ -88,7 +88,7 @@ export default {
         rows.forEach((row, i) => { if (claimRows[i].status === 'error' || check(claimRows[i]) !== row.data.check) throw conflict(); });
         result = await importCommissionHistoryAPI({
           projectId, planId, createdBy: user?.name || '', operatorKey: user?.key || user?.phone || '',
-          replaceExisting, importFileName: 'AI 分身匯入', ...payload,
+          replaceExisting, importFileName: 'AI 助理匯入', ...payload,
         });
         if (!result?.ok) throw new Error('匯入失敗，請重試');
       } catch (e) { failure = e; }

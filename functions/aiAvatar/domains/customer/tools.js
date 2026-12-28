@@ -1,4 +1,4 @@
-// AI 分身：簽約客戶與訊息的查詢工具（只讀）
+// AI 助理：簽約客戶與訊息的查詢工具（只讀）
 const R = require('./requires');
 const units = require('../../../customerCare/units');
 const tasks = require('../../../customerCare/tasks');

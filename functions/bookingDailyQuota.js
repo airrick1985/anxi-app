@@ -1,4 +1,4 @@
-// 指定日期區間內每一天的批次名額摘要（驗屋預約時間表、AI 分身共用）
+// 指定日期區間內每一天的批次名額摘要（驗屋預約時間表、AI 助理共用）
 // 回傳 { 日期: [ { label, types, capacity, booked, remaining, methods[], slots[] } ] }
 //  - 依「預約項目」分組；projects.bookingCapacityGroups 合併計算的項目併成一列
 //  - 同一天多個批次可能共用同一份 dateRules，名額以 ruleId 去重後加總

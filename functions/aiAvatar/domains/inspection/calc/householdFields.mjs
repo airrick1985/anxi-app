@@ -1,5 +1,5 @@
 /**
- * 戶別資料（households）欄位清單：AI 分身的查詢與修改共用
+ * 戶別資料（households）欄位清單：AI 助理的查詢與修改共用
  * 欄名與 key 對應 HouseholdGrid.vue 的欄位定義；key 即欄位權限使用的 colId／field。
  * 後端複本在 functions/aiAvatar/domains/inspection/calc/（測試會檢查兩邊一致）。
  */

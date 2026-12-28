@@ -1,4 +1,4 @@
-// AI 分身：建案文件搜尋與讀取（假 Storage／Drive，不連線）
+// AI 助理：建案文件搜尋與讀取（假 Storage／Drive，不連線）
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const PDFKit = require('pdfkit');
@@ -83,10 +83,10 @@ async function setup() {
       'careProjects/p1/assets/c1': { nameEnc: '匯款單.png', mime: 'image/png', source: 'customer', createdAt: new Date() },
     },
   })
-    .user('sales', { permissions: { p1: ['AI 分身', '銷控系統'] } })
-    .user('quote', { permissions: { p1: ['AI 分身', '報價系統'] } })
-    .user('report', { permissions: { p1: ['AI 分身', '驗屋報告管理'] } })
-    .user('both', { permissions: { p1: ['AI 分身', '銷控系統'], p2: ['AI 分身'] } });
+    .user('sales', { permissions: { p1: ['AI 助理', '銷控系統'] } })
+    .user('quote', { permissions: { p1: ['AI 助理', '報價系統'] } })
+    .user('report', { permissions: { p1: ['AI 助理', '驗屋報告管理'] } })
+    .user('both', { permissions: { p1: ['AI 助理', '銷控系統'], p2: ['AI 助理'] } });
   return h;
 }
 

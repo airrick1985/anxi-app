@@ -1,4 +1,4 @@
-// 賞屋預約的客戶歸屬判斷（ViewingReservationDialog 與 AI 分身共用）
+// 賞屋預約的客戶歸屬判斷（ViewingReservationDialog 與 AI 助理共用）
 export const normalizePhoneDigits = (p) => String(p || '').replace(/\D/g, '');
 
 /** 客資歸屬人（需仍在本案銷售名單）。有電話用電話比對（也容忍以 users 文件 ID 儲存）；舊資料只有姓名時退回姓名比對 */

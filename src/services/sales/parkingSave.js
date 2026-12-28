@@ -1,4 +1,4 @@
-// 車位資料儲存規則：編輯車位對話框與 AI 分身共用
+// 車位資料儲存規則：編輯車位對話框與 AI 助理共用
 import { normalizeSalespersons } from '@/utils/salespersonUtils';
 import { classifyCommitment } from '@/utils/salesStatusGroups';
 import { toDateKey } from '@/composables/useParkingRatio';

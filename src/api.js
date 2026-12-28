@@ -400,7 +400,7 @@ export async function loginUser(key, password, sessionId) {
   }
 }
 
-/** 寫入個人資料；呼叫前須已驗證本人密碼（個人資料頁比對原密碼，AI 分身由後端驗證） */
+/** 寫入個人資料；呼叫前須已驗證本人密碼（個人資料頁比對原密碼，AI 助理由後端驗證） */
 export async function writeUserProfile(key, { name, email, newPassword }) {
   const dataToUpdate = { name, email };
   // 如果有提供新密碼，才將其加入待更新的資料中

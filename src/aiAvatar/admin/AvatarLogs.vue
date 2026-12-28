@@ -109,7 +109,7 @@ async function exportExcel() {
     const XLSX = await import('xlsx');
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows), '操作紀錄');
-    XLSX.writeFile(book, `AI分身操作紀錄_${new Date().toLocaleDateString('sv-SE')}.xlsx`);
+    XLSX.writeFile(book, `AI助理操作紀錄_${new Date().toLocaleDateString('sv-SE')}.xlsx`);
     if (r.truncated) toast.warning('紀錄太多，只匯出較新的部分，請縮小日期範圍');
   } finally {
     exporting.value = false;

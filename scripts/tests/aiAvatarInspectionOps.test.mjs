@@ -1,4 +1,4 @@
-// AI 分身：驗屋與交屋的前端操作（預覽 → 寫入 → 復原），Firebase 為假資料
+// AI 助理：驗屋與交屋的前端操作（預覽 → 寫入 → 復原），Firebase 為假資料
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from './helpers/loadClientModule.mjs';
@@ -6,7 +6,7 @@ import { createClient } from './helpers/loadClientModule.mjs';
 const projectId = 'p1';
 const base = { projectId, projectName: '測試一', loadFile: id => loadFile(id), user: { key: 'u1', name: '小明', roles: [] } };
 const limited = { ...base, user: { key: 'u2', name: '限制者', roles: [] } };
-const systems = ['AI 分身', '驗屋預約管理-修改', '驗屋系統', '交屋結算', '驗屋報告管理'];
+const systems = ['AI 助理', '驗屋預約管理-修改', '驗屋系統', '交屋結算', '驗屋報告管理'];
 let store;
 let columnAccessStore = {};
 let seq = 0;

@@ -1,9 +1,9 @@
-// AI 分身：後台管理的前端操作（預覽 → 執行 → 復原）
+// AI 助理：後台管理的前端操作（預覽 → 執行 → 復原）
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from './helpers/loadClientModule.mjs';
 
-const AI = 'AI 分身';
+const AI = 'AI 助理';
 const BOSS = { key: 'boss', name: '超管', roles: ['超級管理員'] };
 const MGR = { key: 'mgr', name: '管理員', roles: [] };
 const SYS = { key: 'sys', name: '系統', roles: ['系統管理員'] };

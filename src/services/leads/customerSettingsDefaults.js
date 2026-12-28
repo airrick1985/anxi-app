@@ -1,4 +1,4 @@
-// 客資系統設定預設值（CustomerManagement 與 AI 分身共用）
+// 客資系統設定預設值（CustomerManagement 與 AI 助理共用）
 export const DEFAULT_SETTINGS = {
   fields: {
     gender: {

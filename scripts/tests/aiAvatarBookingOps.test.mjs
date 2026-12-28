@@ -1,4 +1,4 @@
-// AI 分身：驗屋預約操作的 預覽→儲存→復原（假資料、假 Cloud Function）
+// AI 助理：驗屋預約操作的 預覽→儲存→復原（假資料、假 Cloud Function）
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

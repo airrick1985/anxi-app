@@ -1,4 +1,4 @@
-// 訂閱／專案服務報價單的儲存規則：訂閱管理抽屜與 AI 分身共用
+// 訂閱／專案服務報價單的儲存規則：訂閱管理抽屜與 AI 助理共用
 import { allocateQuoteSeq, reserveQuoteSeq } from '@/api.js';
 import {
   quoteTotals, buildInstallments, hasInstallmentProgress, taiwanToday, quoteNoMonth, formatQuoteNo, parseQuoteNo,

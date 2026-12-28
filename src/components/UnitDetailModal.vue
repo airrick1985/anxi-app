@@ -2061,7 +2061,7 @@ const currentImage = computed(() => {
 
 
 const tab = ref('info');
-// 有「AI 分身」權限的建案：AI助理分頁改為開啟分身並帶入本戶，畫面留在原分頁
+// 有「AI 助理」權限的建案：AI助理分頁改為開啟全站助理並帶入本戶，畫面留在原分頁
 const avatarStore = useAvatarStore();
 watch(tab, (value, previous) => {
   if (value !== 'aiAssistant' || !avatarStore.covers(props.projectId)) return;

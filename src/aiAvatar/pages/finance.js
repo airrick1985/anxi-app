@@ -1,4 +1,4 @@
-// AI 分身：請佣與繳款的頁面路由（代號與後端 domains/finance 的 pages 一致）
+// AI 助理：請佣與繳款的頁面路由（代號與後端 domains/finance 的 pages 一致）
 const withTab = (to, params) => (params?.tab ? { ...to, query: { tab: params.tab } } : to);
 
 export default {

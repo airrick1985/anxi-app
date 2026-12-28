@@ -15,7 +15,7 @@ const { buildSystemPrompt } = require('./prompt');
 const D = require('./data');
 
 const DB_ID = 'anxi-app';
-// AI 分身中與建案無關的對話（人員管理等）：用量記在 aiUsage/_system，不扣任何建案額度
+// 全站 AI 助理中與建案無關的對話（人員管理等）：用量記在 aiUsage/_system，不扣任何建案額度
 const SYSTEM_USAGE_ID = '_system';
 let deps = {};
 function init(d) { deps = { ...deps, ...(d || {}) }; }
@@ -104,7 +104,7 @@ async function callModel(ctx, req) {
   const attempt = async (profile) => {
     const provider = getProvider(profile.provider);
     const apiKey = await getSecret(profile.secretName);
-    // minOutputTokens：AI 分身的批次提案內容較長，避免被模型設定的輸出上限截斷
+    // minOutputTokens：全站 AI 助理的批次提案內容較長，避免被模型設定的輸出上限截斷
     const effective = req.minOutputTokens ? { ...profile, maxOutputTokens: Math.max(Number(profile.maxOutputTokens) || 0, req.minOutputTokens) } : profile;
     const res = await provider.chat({ ...req, profile: effective, apiKey });
     return { ...res, profile };

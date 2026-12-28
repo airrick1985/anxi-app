@@ -2960,7 +2960,7 @@ exports.handleSalesSvgBatchDelete = onCall(async (request) => {
  * 【新增】更新銷控資料
  * 處理單一戶別的銷控資料更新，包含所有欄位的資料驗證和型別轉換
  */
-// 銷控狀態異動紀錄：與 AI 分身共用
+// 銷控狀態異動紀錄：與全站 AI 助理共用
 const { recordSalesStatusChange } = require('./utils/salesStatusLog');
 
 exports.updateSalesData = onCall({ region: "asia-east1", memory: "512MiB", secrets: gmailSecrets }, async (request) => {
@@ -31906,7 +31906,7 @@ salesAi.init({ performCancelPurchase, buildRemarksSummary: buildRemarksSummaryFr
 exports.salesAiAgent = salesAi.salesAiAgent;
 exports.salesAiAdmin = salesAi.salesAiAdmin;
 
-// AI 分身（全站，能力依帳號權限）：aiAvatarAgent 對話／預覽卡／對話串；aiAvatarAdmin 超級管理員設定、對話與操作紀錄、公司知識
+// 全站 AI 助理（能力依帳號權限）：aiAvatarAgent 對話／預覽卡／對話串；aiAvatarAdmin 超級管理員設定、對話與操作紀錄、公司知識
 const aiAvatar = require("./aiAvatar");
 exports.aiAvatarAgent = aiAvatar.aiAvatarAgent;
 exports.aiAvatarAdmin = aiAvatar.aiAvatarAdmin;

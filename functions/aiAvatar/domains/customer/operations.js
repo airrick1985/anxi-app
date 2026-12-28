@@ -1,4 +1,4 @@
-// AI 分身：簽約客戶與訊息的修改操作（儲存在前端 src/aiAvatar/operations/customer.js）
+// AI 助理：簽約客戶與訊息的修改操作（儲存在前端 src/aiAvatar/operations/customer.js）
 const R = require('./requires');
 
 const s = (title, extra = {}) => ({ type: 'string', title, ...extra });

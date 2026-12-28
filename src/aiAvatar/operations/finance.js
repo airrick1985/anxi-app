@@ -1,4 +1,4 @@
-// AI 分身：請佣與繳款的預覽與儲存（格式見 ../registry.js）
+// AI 助理：請佣與繳款的預覽與儲存（格式見 ../registry.js）
 import payments from './finance/payments';
 import terms from './finance/terms';
 import settings from './finance/settings';

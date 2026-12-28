@@ -129,7 +129,7 @@ export const addLeads = {
         row, prior, overwriteAssigned,
         lead: {
           name: v.name || '', phone: v.phone, source: v.source || '', budget: v.budget || '', date: v.date || '', note: v.note || '',
-          statusText: '', rawText: 'AI 分身匯入', assignedTo: sales?.id || null, assignedName: sales?.name || '',
+          statusText: '', rawText: 'AI 助理匯入', assignedTo: sales?.id || null, assignedName: sales?.name || '',
           ...row.data.history,
           duplicateAction: overwrite ? 'overwrite' : 'create',
           ...(overwrite ? { overwriteLeadId: prior.id, overwriteAssigned } : {}),

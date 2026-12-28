@@ -1,4 +1,4 @@
-// AI 分身：驗屋預約查詢工具與權限
+// AI 助理：驗屋預約查詢工具與權限
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Timestamp } = require('@google-cloud/firestore');
@@ -32,9 +32,9 @@ function setup() {
       'calendarNotes/n': { projectId: 'p1', date: '2099-03-02', note: '公休', groupId: 'g1' },
     },
   });
-  h.user('edit', { permissions: { p1: ['AI 分身', '驗屋預約管理-修改'] } });
-  h.user('view', { permissions: { p1: ['AI 分身', '驗屋預約管理-檢視'] } });
-  h.user('none', { permissions: { p1: ['AI 分身'] } });
+  h.user('edit', { permissions: { p1: ['AI 助理', '驗屋預約管理-修改'] } });
+  h.user('view', { permissions: { p1: ['AI 助理', '驗屋預約管理-檢視'] } });
+  h.user('none', { permissions: { p1: ['AI 助理'] } });
   return h;
 }
 
@@ -94,8 +94,8 @@ test('系統管理員限定的欄位與同步', async () => {
     assert.equal(res.proposal, undefined);
   }
   assert.equal((await h.propose('edit', 'booking.sync_sheet', [{ target: '預約資料' }], opts)).proposal, undefined);
-  h.user('role-only', { roles: ['系統管理員'], permissions: { p1: ['AI 分身'] } }); // 有角色但沒有本建案的預約修改權限：頁面進不去
+  h.user('role-only', { roles: ['系統管理員'], permissions: { p1: ['AI 助理'] } }); // 有角色但沒有本建案的預約修改權限：頁面進不去
   assert.equal((await h.propose('role-only', 'booking.sync_sheet', [{ target: '預約資料' }], opts)).proposal, undefined);
-  h.user('admin', { roles: ['系統管理員'], permissions: { p1: ['AI 分身', '驗屋預約管理-修改'] } });
+  h.user('admin', { roles: ['系統管理員'], permissions: { p1: ['AI 助理', '驗屋預約管理-修改'] } });
   assert.ok((await h.propose('admin', 'booking.sync_sheet', [{ target: '預約資料' }], opts)).proposal);
 });

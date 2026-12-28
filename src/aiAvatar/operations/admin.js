@@ -1,4 +1,4 @@
-// AI 分身：後台管理的預覽與儲存（格式見 ../registry.js）
+// AI 助理：後台管理的預覽與儲存（格式見 ../registry.js）
 import users from './admin/users.js';
 import system from './admin/system.js';
 import subscriptions from './admin/subscriptions.js';

@@ -1233,7 +1233,7 @@ import {
   // fetchUserManagementInitialData, // 由 adminStore 處理
 } from '@/api.js';
 import { useToast } from 'vue-toastification';
-// 郵件範本與 AI 分身共用
+// 郵件範本與 AI 助理共用
 import { emailTemplates } from '@/services/admin/userEmailTemplates.js';
 
 // --- Tiptap 相關引入 ---
@@ -1623,20 +1623,20 @@ const permissionCategories = [
     keywords: ['客資系統', '貴賓', '客戶管理']
   },
   {
-    id: 'admin',
-    label: '後台管理',
-    icon: 'mdi-cog',
-    color: 'blue-grey',
-    tone: '#5b6472',
-    keywords: ['人員', '訂閱', '資料庫', 'AI 分身']
-  },
-  {
-    id: 'message',
+    id: 'message', // 要排在「後台管理」前面：「LINE AI 助理」也含有「AI 助理」
     label: '訊息通知',
     icon: 'mdi-email',
     color: 'amber-darken-4',
     tone: '#b86a00',
     keywords: ['訊息', '寄信', '收信', 'LINE AI']
+  },
+  {
+    id: 'admin',
+    label: '後台管理',
+    icon: 'mdi-cog',
+    color: 'blue-grey',
+    tone: '#5b6472',
+    keywords: ['人員', '訂閱', '資料庫', 'AI 助理']
   }
 ];
 

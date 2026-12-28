@@ -1,4 +1,4 @@
-// AI 分身：簽約客戶與訊息（格式見 ../../registry.js）
+// AI 助理：簽約客戶與訊息（格式見 ../../registry.js）
 const R = require('./requires');
 
 const page = (id, label, requires, extra = {}) => ({ id, label, requires, ...extra });

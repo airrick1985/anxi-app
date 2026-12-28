@@ -4,7 +4,7 @@
 // 讀取時重新檢查權限，並由來源的 list 重新取得位置：documentId 只用來比對，不會被當成路徑或網址使用。
 // 雲端硬碟用公司帳號讀取，範圍比使用者大，所以只讀「知道連結就能檢視」的檔案（與頁面用連結開啟相同），
 // 或系統上傳時標記為本建案的檔案（utils/driveOwner.js）。資料庫裡的檔案編號與資料夾位置是使用者可以改的，不可信。
-// 標記功能上線前的舊檔案由超級管理員在 AI 分身設定按一次「登記舊文件」（tagFiles）。
+// 標記功能上線前的舊檔案由超級管理員在 AI 助理設定按一次「登記舊文件」（tagFiles）。
 
 const { getStorage } = require('firebase-admin/storage');
 const { terms } = require('./knowledge');

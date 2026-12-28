@@ -1,4 +1,4 @@
-// 聯絡名單系統設定（LeadSettingsDialog 與 AI 分身共用）
+// 聯絡名單系統設定（LeadSettingsDialog 與 AI 助理共用）
 import { db } from '@/firebase';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import { pruneLeadStatusColors } from '@/utils/leadStatusColors';

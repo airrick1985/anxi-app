@@ -4,7 +4,7 @@
 </template>
 
 <script setup>
-// AI 分身外殼：浮動圖示與面板。面板程式碼在第一次開啟時才下載
+// AI 助理外殼：浮動圖示與面板。面板程式碼在第一次開啟時才下載
 import { computed, defineAsyncComponent, onBeforeUnmount } from 'vue';
 import { useRoute } from 'vue-router';
 import { useUiStore } from '@/store/uiStore';

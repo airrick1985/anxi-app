@@ -1,4 +1,4 @@
-// AI 分身管理後台共用：呼叫、設定快取、游標分頁
+// AI 助理管理後台共用：呼叫、設定快取、游標分頁
 import { ref, reactive } from 'vue';
 import { useToast } from 'vue-toastification';
 import { callAvatarAdmin } from '@/aiAvatar/api';

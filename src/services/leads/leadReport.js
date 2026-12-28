@@ -1,4 +1,4 @@
-// 名單回報（LeadReportDialog 與 AI 分身共用）
+// 名單回報（LeadReportDialog 與 AI 助理共用）
 import { db } from '@/firebase';
 import { collection, doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 

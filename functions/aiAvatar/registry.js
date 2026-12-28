@@ -1,4 +1,4 @@
-// AI 分身：功能登記中心
+// AI 助理：功能登記中心
 //
 // 每個領域一個資料夾 domains/<領域>/index.js，匯出：
 //   module.exports = { id, label, tools: [...], operations: [...], pages: [...], help: 'sales.md' }

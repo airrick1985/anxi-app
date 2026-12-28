@@ -1,4 +1,4 @@
-/* AI 分身停靠時，把原畫面縮到左側。position: fixed 的元素不受 #app 寬度影響，要逐一讓開。
+/* AI 助理停靠時，把原畫面縮到左側。position: fixed 的元素不受 #app 寬度影響，要逐一讓開。
    z-index：面板 1600（低於 Vuetify overlay 2000，面板自己的下拉選單才能蓋在上面） */
 html.ai-docked #app { width: calc(100% - var(--ai-dock-w)); }
 

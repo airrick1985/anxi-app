@@ -278,7 +278,7 @@ async function undo(ctx, list) {
     if (status) {
       await recordSalesStatusChange(env.db, {
         projectId: ctx.projectId, unitId: entry.unitId, oldStatus: JSON.parse(status.to), newStatus: status.missing ? null : decode(status.from),
-        source: 'aiAvatarUndo', operatorName: `${ctx.access.name}（AI 分身復原）`,
+        source: 'aiAvatarUndo', operatorName: `${ctx.access.name}（AI 助理復原）`,
       });
     }
   }

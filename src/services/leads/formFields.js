@@ -1,4 +1,4 @@
-// 自訂表單欄位與回覆內容的轉換（CustomFormResponses 與 AI 分身共用）
+// 自訂表單欄位與回覆內容的轉換（CustomFormResponses 與 AI 助理共用）
 
 export const extractAllFieldIds = (fields) => {
   const ids = [];

@@ -2,7 +2,7 @@
   <Teleport to="body">
     <button
       ref="fabEl" type="button" class="ai-avatar-fab" :class="{ 'is-dragging': dragging }" :style="style"
-      :aria-label="store.pendingCount ? `AI 分身，${store.pendingCount} 項待確認` : 'AI 分身'" title="AI 分身"
+      :aria-label="store.pendingCount ? `AI 助理，${store.pendingCount} 項待確認` : 'AI 助理'" title="AI 助理"
       @keydown.enter.prevent="store.open()" @keydown.space.prevent="store.open()"
     >
       <AiOrbIcon :size="smAndDown ? 48 : 56" :state="store.busy ? 'thinking' : store.pendingCount ? 'needsInput' : 'idle'" :badge="store.pendingCount" />

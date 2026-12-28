@@ -1,4 +1,4 @@
-// 人員通知信範本（人員管理與 AI 分身共用）
+// 人員通知信範本（人員管理與 AI 助理共用）
 export const emailTemplates = {
   activation: {
     name: '帳號開通通知',

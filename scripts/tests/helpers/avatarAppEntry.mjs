@@ -1,4 +1,4 @@
-// 測試用進入點：登入後取得真正的 AI 分身 store
+// 測試用進入點：登入後取得真正的 AI 助理 store
 import { createPinia, setActivePinia } from 'pinia';
 import { useUserStore } from '@/store/user';
 import { useAvatarStore } from '@/aiAvatar/store';

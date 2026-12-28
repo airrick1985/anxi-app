@@ -1,4 +1,4 @@
-// AI 分身設定：systemSettings/aiAssistant 的 avatar 區塊（模型與金鑰沿用同一份設定）
+// AI 助理設定：systemSettings/aiAssistant 的 avatar 區塊（模型與金鑰沿用同一份設定）
 const { getGlobalSettings } = require('../salesAi/settings');
 
 const DEFAULTS = {
@@ -9,7 +9,7 @@ const DEFAULTS = {
   maxRounds: 14,
   disabledTools: [],
   disabledOperations: [],
-  legacySalesAi: true,      // 沒有「AI 分身」權限的人是否仍可使用舊的銷控 AI 助理
+  legacySalesAi: true,      // 沒有「AI 助理」權限的人是否仍可使用舊的銷控 AI 助理
   quickPrompts: [
     { label: '今日重點', text: '整理今天各建案的重點：銷控異動、今天的預約、到期未收的款項' },
     { label: '本月成交', text: '各建案本月成交幾戶、金額多少？用圖表比較' },

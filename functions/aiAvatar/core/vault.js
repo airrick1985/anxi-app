@@ -1,4 +1,4 @@
-// AI 分身存放在 Firestore／Storage 的內容一律加密：正式資料庫的規則允許前端直接讀寫，對話、操作內容與公司知識不能是明文。
+// AI 助理存放在 Firestore／Storage 的內容一律加密：正式資料庫的規則允許前端直接讀寫，對話、操作內容與公司知識不能是明文。
 // 內容連同存放位置一起加密（AES-GCM），所以從別的文件搬過來、或直接改資料庫偽造的內容都解不開。
 // 金鑰沿用 LINEAI_ENC_KEY（Secret Manager）。
 const zlib = require('node:zlib');

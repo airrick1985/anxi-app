@@ -1,4 +1,4 @@
-// AI 分身：請佣與繳款的查詢工具（假 Firestore）
+// AI 助理：請佣與繳款的查詢工具（假 Firestore）
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHarness } = require('./helpers/avatarHarness.cjs');
@@ -21,8 +21,8 @@ function setup() {
       'projects/p1': { name: '測試一' },
     },
   });
-  h.user('admin', { roles: ['系統管理員'], permissions: { p1: ['AI 分身', '銷控系統', '請佣獎金', '報價系統'] } });
-  h.user('quote', { permissions: { p1: ['AI 分身', '報價系統'] } });
+  h.user('admin', { roles: ['系統管理員'], permissions: { p1: ['AI 助理', '銷控系統', '請佣獎金', '報價系統'] } });
+  h.user('quote', { permissions: { p1: ['AI 助理', '報價系統'] } });
   return h;
 }
 
@@ -51,7 +51,7 @@ for (const [name, args] of CASES) {
     assert.equal(result.error, undefined);
     if (!['finance_payment_logs'].includes(name)) assert.ok(result.all?.length, `${name} 應有資料`);
     // 只有報價權限（非管理員）：銷控、請佣都看不到；到期清單本來就開放給報價權限（只看自己的戶別）
-    h.user('none', { permissions: { p1: ['AI 分身'] } });
+    h.user('none', { permissions: { p1: ['AI 助理'] } });
     const denied = await h.tool(name === 'finance_payment_due' ? 'none' : 'quote', name, args, { projectId: 'p1' });
     assert.ok(denied.error, `${name} 不應可查`);
   });
@@ -59,7 +59,7 @@ for (const [name, args] of CASES) {
 
 test('請佣權限與銷控權限分開', async () => {
   const h = setup();
-  h.user('commission', { permissions: { p1: ['AI 分身', '請佣獎金'] } });
+  h.user('commission', { permissions: { p1: ['AI 助理', '請佣獎金'] } });
   assert.equal((await h.tool('commission', 'finance_commission_records', { kind: 'claim' }, { projectId: 'p1' })).error, undefined);
   assert.ok((await h.tool('commission', 'finance_payment_status', {}, { projectId: 'p1' })).error);
 });

@@ -1,4 +1,4 @@
-// AI 分身：前端操作登記中心
+// AI 助理：前端操作登記中心
 // 後端 functions/aiAvatar/domains/<領域> 定義「有哪些操作、要什麼權限」；這裡負責「怎麼預覽、怎麼儲存」，兩邊用同一個操作代號。
 //
 // src/aiAvatar/operations/<領域>.js：

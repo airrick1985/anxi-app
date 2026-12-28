@@ -1,4 +1,4 @@
-// 請佣／獎金工作台的草稿邏輯（自 CommissionWorkbench.vue 抽出，工作台與 AI 分身共用）
+// 請佣／獎金工作台的草稿邏輯（自 CommissionWorkbench.vue 抽出，工作台與 AI 助理共用）
 // ctx 的 entries／refunds／plan 等皆為 ref 形式（{ value }），元件傳 ref，其他呼叫端傳一般物件即可
 import { computePlanFinance, defaultPriceSource, defaultManualFloor, isNonGeneralContract } from '@/utils/commissionPlans';
 import { refundableRecordsByUnit, buildRefundEntryPlan } from '@/components/commission/refundEntry';

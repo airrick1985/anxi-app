@@ -1,4 +1,4 @@
-// AI 分身：後台管理查詢工具與提案限制
+// AI 助理：後台管理查詢工具與提案限制
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHarness, readLog, dumpAvatar } = require('./helpers/avatarHarness.cjs');
@@ -10,7 +10,7 @@ const quiet = { error: console.error, warn: console.warn };
 console.error = () => {}; console.warn = () => {};
 test.after(() => Object.assign(console, quiet));
 
-const AI = 'AI 分身';
+const AI = 'AI 助理';
 const MANAGE = '人員管理';
 const seed = {
   'users/staff': { name: '小陳', roles: ['業務'], email: 'a@x.tw', companyName: '甲', password: 'secret', lineId: 'U1' },

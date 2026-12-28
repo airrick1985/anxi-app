@@ -1,4 +1,4 @@
-// 備註留言摘要（index.js 與 AI 分身共用）：與前端 src/utils/remarkNotes.js 對應
+// 備註留言摘要（index.js 與 AI 助理共用）：與前端 src/utils/remarkNotes.js 對應
 
 /** 各種來源（admin/client Timestamp、callable 序列化物件、字串）轉毫秒，失敗回 0 */
 function remarkNoteTimeMs(v) {

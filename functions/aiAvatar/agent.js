@@ -1,4 +1,4 @@
-// AI 分身：主流程（aiAvatarAgent）
+// AI 助理：主流程（aiAvatarAgent）
 // 對話：chat；預覽卡：prepare（後端執行的操作）、authorize、run、complete、cancel、renew、undo、undoDone；
 // 對話串：threads、thread、attachment、renameThread、deleteThread；其他：bootstrap、answered
 

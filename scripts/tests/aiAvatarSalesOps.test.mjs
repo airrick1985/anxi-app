@@ -1,4 +1,4 @@
-// AI 分身：銷控與報價的前端操作（預覽 → 寫入 → 復原），Firebase 為假資料
+// AI 助理：銷控與報價的前端操作（預覽 → 寫入 → 復原），Firebase 為假資料
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from './helpers/loadClientModule.mjs';

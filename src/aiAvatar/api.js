@@ -1,4 +1,4 @@
-// AI 分身：後端呼叫。身份由這裡統一帶入；後端會重新驗證，不信任其他欄位。
+// AI 助理：後端呼叫。身份由這裡統一帶入；後端會重新驗證，不信任其他欄位。
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '@/firebase';
 import { useUserStore } from '@/store/user';

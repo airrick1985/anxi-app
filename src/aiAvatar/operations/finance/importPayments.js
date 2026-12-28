@@ -34,7 +34,7 @@ export default {
       let failure = null;
       try {
         result = await callPayments(target(projectId), 'importApply', {
-          clientId: `ai-${crypto.randomUUID()}`, fileName: 'AI 分身匯入',
+          clientId: `ai-${crypto.randomUUID()}`, fileName: 'AI 助理匯入',
           reason: rows.map(r => r.fields.find(f => f.key === 'reason')?.after).find(Boolean) || '',
           rows: rows.map(r => r.data.row), accept: rows.map(r => ({ row: r.data.row.row, ver: r.data.ver })),
         });

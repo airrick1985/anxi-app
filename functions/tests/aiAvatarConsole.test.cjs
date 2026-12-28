@@ -1,4 +1,4 @@
-// AI 分身管理後台：僅超級管理員；設定、對話、操作紀錄、公司知識
+// AI 助理管理後台：僅超級管理員；設定、對話、操作紀錄、公司知識
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHarness } = require('./helpers/avatarHarness.cjs');

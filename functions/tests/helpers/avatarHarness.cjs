@@ -1,6 +1,6 @@
-// AI 分身測試工具：假 Firestore＋可指定模型回覆，不連線。
+// AI 助理測試工具：假 Firestore＋可指定模型回覆，不連線。
 // const h = createHarness({ domains: [require('../../aiAvatar/domains/sales')], seed: { 'salesHouseholds/p1_A1': {...} } });
-// h.user('u1', { roles: [], permissions: { p1: ['AI 分身', '銷控系統'] } });
+// h.user('u1', { roles: [], permissions: { p1: ['AI 助理', '銷控系統'] } });
 // await h.tool('u1', 'sales_find_units', { ... }, { projectId: 'p1' });      // 直接執行查詢工具（含權限檢查）
 // await h.propose('u1', 'sales.update_unit', [{...}], { projectId: 'p1' });  // 走完整提案流程，回傳工具結果
 // await h.chat('u1', { message, projectId }, [reply1, reply2]);              // 指定模型每一步的回覆
@@ -24,7 +24,7 @@ const readLog = async (store, id) => {
   const d = store.get(`aiAvatarLogs/${id}`);
   return d && { ...d, ...await openLog(id, d, { withRows: true }), undo: await vault.open(logAt(id, 'undo'), d.undoEnc) };
 };
-/** 掃描 AI 分身存放的所有內容（解密後），檢查機密有沒有留下 */
+/** 掃描 AI 助理存放的所有內容（解密後），檢查機密有沒有留下 */
 async function dumpAvatar(store) {
   const out = [];
   for (const [path, d] of store) {

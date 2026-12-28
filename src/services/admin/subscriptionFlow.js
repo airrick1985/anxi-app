@@ -1,4 +1,4 @@
-// 訂閱管理的儲存規則：訂閱管理頁（PipelineDrawer、SubscriptionManagement）與 AI 分身共用
+// 訂閱管理的儲存規則：訂閱管理頁（PipelineDrawer、SubscriptionManagement）與 AI 助理共用
 import {
   INSTALLMENT_STEP_KEYS, STEP_LABELS, isClosed, computeDueDate, subscriptionPeriodFromCycles,
 } from '@/utils/subscriptionPipeline';

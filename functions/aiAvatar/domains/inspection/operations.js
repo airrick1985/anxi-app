@@ -1,4 +1,4 @@
-// AI 分身／驗屋與交屋：修改操作（預覽與儲存在 src/aiAvatar/operations/inspection.js）
+// AI 助理／驗屋與交屋：修改操作（預覽與儲存在 src/aiAvatar/operations/inspection.js）
 const { REQUIRES } = require('./shared');
 
 const text = (title, extra = {}) => ({ type: 'string', title, ...extra });

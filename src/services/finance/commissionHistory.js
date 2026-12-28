@@ -1,4 +1,4 @@
-// 請佣歷史匯入的列檢查與送出內容（自 CommissionHistoryImport.vue 抽出，匯入畫面與 AI 分身共用）
+// 請佣歷史匯入的列檢查與送出內容（自 CommissionHistoryImport.vue 抽出，匯入畫面與 AI 助理共用）
 import { parseImportFinance } from '@/utils/commissionImportFinance';
 import { toNum, money, calcClaim, formatDateTW, round2 } from '@/utils/commissionCalculation';
 

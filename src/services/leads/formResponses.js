@@ -1,4 +1,4 @@
-// 自訂表單回覆與填寫連結（CustomForm 元件與 AI 分身共用）
+// 自訂表單回覆與填寫連結（CustomForm 元件與 AI 助理共用）
 import { db } from '@/firebase';
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 

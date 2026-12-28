@@ -1,4 +1,4 @@
-// AI 分身：簽約客戶與訊息操作的 prepare → execute → undo
+// AI 助理：簽約客戶與訊息操作的 prepare → execute → undo
 // 前端打到真正的 customerCareApi／lineAiApi／customerLineBinding 處理函式（假 Firestore，LINE 與簡訊改為記錄）
 import test from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,4 +1,4 @@
-// 客戶資料 Excel 匯入的欄位解析（CustomerManagement 批次匯入與 AI 分身共用）
+// 客戶資料 Excel 匯入的欄位解析（CustomerManagement 批次匯入與 AI 助理共用）
 
 // ✅ [打勾] 欄位與匯出報表完全一致
 export const EXCEL_COLUMN_MAP = [

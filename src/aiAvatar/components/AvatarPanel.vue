@@ -3,7 +3,7 @@
     <!-- 事件不往外傳：v-dialog 在 document 監聽 focusin／keydown，會把焦點搶回去或被 Esc 關掉 -->
     <section
       ref="panelEl" class="aap v-theme--light" :class="{ 'aap--full': full, 'aap--narrow': narrow, 'is-dropping': dropping }"
-      :style="full ? null : { width: `${width}px` }" aria-label="AI 分身"
+      :style="full ? null : { width: `${width}px` }" aria-label="AI 助理"
       @focusin.stop @keydown.stop="onKeydown" @paste.stop="onPaste" @keyup.stop
       @dragenter.prevent.stop="onDragOver" @dragover.prevent.stop="onDragOver" @dragleave.stop="onDragLeave" @drop.prevent.stop="onDrop"
     >
@@ -63,7 +63,7 @@ const narrow = computed(() => viewport.value < 960);
 const full = computed(() => narrow.value || store.mode === 'full');
 const drawer = computed(() => !full.value || narrow.value);
 const showList = computed(() => !drawer.value || listOpen.value);
-const title = computed(() => store.threads.find(t => t.id === store.threadId)?.title || 'AI 分身');
+const title = computed(() => store.threads.find(t => t.id === store.threadId)?.title || 'AI 助理');
 
 // ---- 寬度 ----
 const maxWidth = () => Math.max(MIN_W, Math.floor(window.innerWidth / 2));

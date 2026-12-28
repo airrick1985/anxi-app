@@ -1,11 +1,11 @@
 // 人員管理的可管理範圍（執行端）。規則與 functions/aiAvatar/domains/admin/scope.js 相同：
-// 對齊人員管理頁，且一般管理員只能管理自己有「人員管理」（並在 AI 分身範圍內）的建案。
+// 對齊人員管理頁，且一般管理員只能管理自己有「人員管理」（並在 AI 助理範圍內）的建案。
 import { fetchUserManagementInitialData, fetchUserDetailsForAdmin } from '@/api';
 
 export const SUPER_ADMIN = '超級管理員';
 export const SYSTEM_ADMIN = '系統管理員';
 const MANAGE = '人員管理';
-const AVATAR = 'AI 分身';
+const AVATAR = 'AI 助理';
 
 export const isAdminRoles = roles => (roles || []).some(r => r === SUPER_ADMIN || r === SYSTEM_ADMIN);
 export const sameList = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());

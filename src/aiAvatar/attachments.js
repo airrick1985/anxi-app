@@ -1,4 +1,4 @@
-// AI 分身：附件在前端先處理好再送出（格式見 functions/aiAvatar/core/attachments.js）
+// AI 助理：附件在前端先處理好再送出（格式見 functions/aiAvatar/core/attachments.js）
 // 圖片縮到長邊 2000px 的 JPEG；試算表解析成列；PDF 原檔
 export const MAX_FILES = 5;
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;

@@ -1,4 +1,4 @@
-// AI 分身：簽約客戶與訊息的頁面路由（代號與後端 domains/customer 的 pages 一致）
+// AI 助理：簽約客戶與訊息的頁面路由（代號與後端 domains/customer 的 pages 一致）
 const pick = object => Object.fromEntries(Object.entries(object).filter(([, v]) => v));
 
 export default {

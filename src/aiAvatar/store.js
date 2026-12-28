@@ -1,4 +1,4 @@
-// AI 分身 store：面板、對話串、訊息、預覽卡生命週期。畫面元件只呼叫這裡，不直接打後端。
+// AI 助理 store：面板、對話串、訊息、預覽卡生命週期。畫面元件只呼叫這裡，不直接打後端。
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useUserStore } from '@/store/user';
@@ -8,13 +8,13 @@ import { screenContext, refreshScreen } from './context';
 import { loadOperation } from './registry';
 import { resolvePage } from './pages';
 
-export const AVATAR_SYSTEM = 'AI 分身';
+export const AVATAR_SYSTEM = 'AI 助理';
 const clone = v => JSON.parse(JSON.stringify(v ?? null));
 
 export const useAvatarStore = defineStore('aiAvatar', () => {
   const userStore = useUserStore();
 
-  // ---- 開放條件：任一建案有勾「AI 分身」，且是一般登入（LINE 內開啟的頁面沒有登入工作階段）----
+  // ---- 開放條件：任一建案有勾「AI 助理」，且是一般登入（LINE 內開啟的頁面沒有登入工作階段）----
   const avatarProjects = computed(() => Object.entries(userStore.user?.permissions || {})
     .filter(([, p]) => p?.systems?.includes(AVATAR_SYSTEM)).map(([id, p]) => ({ id, name: p.projectName || id })));
   const enabled = computed(() => !!userStore.sessionId && !userStore.isTrialUser && avatarProjects.value.length > 0);
@@ -35,7 +35,7 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
   /** 手動選的建案和畫面上的不同，面板要醒目提示，避免改錯建案 */
   const projectMismatch = computed(() => manualProjectId.value !== null && !!rawScreenId.value && manualProjectId.value !== rawScreenId.value);
   const projectName = computed(() => avatarProjects.value.find(p => p.id === projectId.value)?.name || '');
-  /** 該建案是否由 AI 分身接手（舊的銷控 AI 入口改開分身） */
+  /** 該建案是否由 AI 助理接手（舊的銷控 AI 入口改開全站助理） */
   const covers = id => enabled.value && avatarProjects.value.some(p => p.id === id);
 
   // ---- 指定對象：從戶別選單開啟時帶入，沒有開著戶別視窗也說得出「這戶」 ----

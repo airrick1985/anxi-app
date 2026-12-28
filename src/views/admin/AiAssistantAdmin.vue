@@ -21,7 +21,7 @@
         </v-tabs>
       </nav>
       <v-card class="ai-admin__content pa-4" elevation="1">
-        <!-- AI 分身的分頁自行載入資料，不等銷控助理設定 -->
+        <!-- 全站 AI 助理的分頁自行載入資料，不等銷控助理設定 -->
         <AvatarSettings v-if="tab === 'avatarSettings'" />
         <AvatarThreads v-else-if="tab === 'avatarThreads'" />
         <AvatarLogs v-else-if="tab === 'avatarLogs'" />
@@ -98,7 +98,7 @@ const tabs = [
   { key: 'usage', label: '用量與成本', icon: 'mdi-chart-bar' },
   { key: 'logs', label: '稽核與告警', icon: 'mdi-clipboard-text-clock-outline' },
   { key: 'playground', label: 'Playground', icon: 'mdi-flask-outline' },
-  { key: 'avatarSettings', label: 'AI 分身設定', icon: 'mdi-account-cog-outline' },
+  { key: 'avatarSettings', label: 'AI 助理設定', icon: 'mdi-account-cog-outline' },
   { key: 'avatarThreads', label: '對話紀錄', icon: 'mdi-forum-outline' },
   { key: 'avatarLogs', label: '操作紀錄', icon: 'mdi-history' },
   { key: 'avatarKnowledge', label: '公司知識', icon: 'mdi-book-open-variant-outline' },

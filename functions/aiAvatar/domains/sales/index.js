@@ -1,4 +1,4 @@
-// AI 分身：銷控與報價（格式見 ../../registry.js）
+// AI 助理：銷控與報價（格式見 ../../registry.js）
 const { tools } = require('./queries');
 const { operations } = require('./operations');
 const { CONTROL, SUPER } = require('./common');

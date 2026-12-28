@@ -1,4 +1,4 @@
-// AI 分身：後台管理（格式見 ../../registry.js）
+// AI 助理：後台管理（格式見 ../../registry.js）
 const { tools } = require('./tools');
 const operations = require('./operations');
 const { MANAGE } = require('./scope');

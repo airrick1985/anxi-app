@@ -1,4 +1,4 @@
-// AI 分身：請佣與繳款（格式見 ../../registry.js）
+// AI 助理：請佣與繳款（格式見 ../../registry.js）
 const { SALES, DUE, COMMISSION } = require('./common');
 
 const ADMINS = { roles: ['超級管理員', '系統管理員'] };

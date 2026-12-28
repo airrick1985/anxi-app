@@ -1,4 +1,4 @@
-// AI 分身核心：權限、資料過濾、提案流程、第二道確認、復原
+// AI 助理核心：權限、資料過濾、提案流程、第二道確認、復原
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHarness, say, use, readLog } = require('./helpers/avatarHarness.cjs');
@@ -35,16 +35,16 @@ const domain = {
   pages: [{ id: 'sales_control', label: '銷控系統', requires: { systems: ['銷控系統'] } }],
 };
 const harness = () => createHarness({ domains: [domain] })
-  .user('boss', { roles: ['超級管理員'], permissions: { p1: ['AI 分身', '銷控系統'], p2: ['AI 分身', '銷控系統'] } })
-  .user('rep', { permissions: { p1: ['AI 分身', '銷控系統'], p2: ['銷控系統'] } })
+  .user('boss', { roles: ['超級管理員'], permissions: { p1: ['AI 助理', '銷控系統'], p2: ['AI 助理', '銷控系統'] } })
+  .user('rep', { permissions: { p1: ['AI 助理', '銷控系統'], p2: ['銷控系統'] } })
   .user('noAvatar', { permissions: { p1: ['銷控系統'] } })
-  .user('other', { permissions: { p1: ['AI 分身', '驗屋系統'] } });
+  .user('other', { permissions: { p1: ['AI 助理', '驗屋系統'] } });
 const reason = r => e => { assert.equal(e.details?.reason, r); return true; };
 
-test('沒有「AI 分身」權限、試用帳號、停用帳號、過期登入都不能用', async () => {
-  const h = harness().user('trial', { isTrial: true, permissions: { p1: ['AI 分身'] } }).user('off', { disabled: true, permissions: { p1: ['AI 分身'] } });
-  await assert.rejects(h.context('noAvatar'), /沒有使用 AI 分身的權限/);
-  await assert.rejects(h.context('trial'), /沒有使用 AI 分身的權限/);
+test('沒有「AI 助理」權限、試用帳號、停用帳號、過期登入都不能用', async () => {
+  const h = harness().user('trial', { isTrial: true, permissions: { p1: ['AI 助理'] } }).user('off', { disabled: true, permissions: { p1: ['AI 助理'] } });
+  await assert.rejects(h.context('noAvatar'), /沒有使用 AI 助理的權限/);
+  await assert.rejects(h.context('trial'), /沒有使用 AI 助理的權限/);
   await assert.rejects(h.context('off'), /停用/);
   await assert.rejects(h.context('rep', { sessionId: 'old' }), /重新登入/);
 });
@@ -55,7 +55,7 @@ test('只看得到有勾選的建案與有權限的工具；偽造建案編號�
   assert.deepEqual(await names('rep'), ['sales_units']);
   assert.deepEqual(await names('boss'), ['sales_units', 'admin_users']);
   assert.deepEqual(await names('other'), []);
-  assert.equal((await h.context('rep', { projectId: 'p2' })).projectId, null, 'p2 沒勾 AI 分身');
+  assert.equal((await h.context('rep', { projectId: 'p2' })).projectId, null, 'p2 沒勾 AI 助理');
   assert.match((await h.tool('rep', 'sales_units', { projects: ['p2'] })).error, /沒有這項權限/);
   const mixed = await h.tool('rep', 'sales_units', { projects: ['p1', 'p2'] });
   assert.deepEqual(mixed.all.map(r => r['戶別']), ['p1-A1', 'p1-A2']);
@@ -91,9 +91,9 @@ test('確認執行：重新檢查權限、只能執行一次、別人的卡不�
   const { proposal } = await h.propose('rep', 'sales.update', [{ unitId: 'A1', price: 1 }], { projectId: 'p1' });
   const rows = [{ key: 'A1', title: 'A1', fields: [{ key: 'price', label: '表價', before: 0, after: 1 }] }];
   await assert.rejects(proposals.authorize(await h.context('boss'), { proposalId: proposal.proposalId, rows }), /找不到/);
-  h.user('rep', { permissions: { p1: ['AI 分身'] } });
+  h.user('rep', { permissions: { p1: ['AI 助理'] } });
   await assert.rejects(proposals.authorize(await h.context('rep'), { proposalId: proposal.proposalId, rows }), /沒有這項操作的權限|權限/);
-  h.user('rep', { permissions: { p1: ['AI 分身', '銷控系統'] } });
+  h.user('rep', { permissions: { p1: ['AI 助理', '銷控系統'] } });
   await proposals.authorize(await h.context('rep'), { proposalId: proposal.proposalId, rows });
   await assert.rejects(proposals.authorize(await h.context('rep'), { proposalId: proposal.proposalId, rows }), /執行過/);
   const log = await readLog(h.store, proposal.proposalId);
@@ -149,7 +149,7 @@ test('對話：工具結果回給模型、預覽卡存進對話、未授權的�
   assert.equal(r.messages[1].id, r.messages[1].payload.proposalId);
   assert.ok(!r.requests[0].tools.some(t => t.name === 'admin_users'));
   assert.ok(!r.requests[0].system.includes('admin.grant') && r.requests[0].system.includes('sales.update'));
-  assert.ok(!r.requests[0].system.includes('p2'), '沒勾 AI 分身的建案不可出現');
+  assert.ok(!r.requests[0].system.includes('p2'), '沒勾 AI 助理的建案不可出現');
 
   const again = await h.chat('rep', { message: '好了嗎', threadId: r.threadId, projectId: 'p1' }, [say('還沒')]);
   assert.match(JSON.stringify(again.requests[0].messages), /等待使用者確認/);
@@ -193,7 +193,7 @@ test('附件：只能引用這個對話上傳的圖片／PDF；頁面不可匯�
   const d = { id: 'sales', label: '銷售',
     tools: [{ name: 'sales_locked', label: '查詢', description: 'd', requires: { systems: ['銷控系統'] }, handler: async () => ({ rows: [{ a: 1 }], noExport: true }) }],
     operations: [{ id: 'sales.upload', label: '上傳', description: 'd', requires: { systems: ['銷控系統'] }, params: { type: 'object', properties: { file: { type: 'string', format: 'attachment', title: '檔案' } }, required: ['file'] } }] };
-  const h = createHarness({ domains: [d] }).user('rep', { permissions: { p1: ['AI 分身', '銷控系統'], p2: ['AI 分身', '銷控系統'] } });
+  const h = createHarness({ domains: [d] }).user('rep', { permissions: { p1: ['AI 助理', '銷控系統'], p2: ['AI 助理', '銷控系統'] } });
   assert.match((await h.propose('rep', 'sales.upload', [{ file: 'abcd' }], { projectId: 'p1' })).details[0].message, /請使用者先上傳/);
   for (const projects of [['p1'], ['*']]) {
     const r = await h.chat('rep', { message: '查', projectId: 'p1' }, [use(['sales_locked', { projects }]), use(['analyze_data', { datasetId: 'ds1', columns: ['a'] }]), use(['show_table', { datasetId: 'ds2', title: 't' }]), say('好')]);

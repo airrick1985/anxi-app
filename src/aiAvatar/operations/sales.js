@@ -1,4 +1,4 @@
-// AI 分身：銷控與報價的預覽與儲存（格式見 ../registry.js）
+// AI 助理：銷控與報價的預覽與儲存（格式見 ../registry.js）
 // 「修改戶別」在後端執行（functions/aiAvatar/domains/sales/unitOp.js）
 import records from './sales/records.js';
 import data from './sales/data.js';

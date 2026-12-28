@@ -1,4 +1,4 @@
-// 活動訊息檔案的上傳與清除（活動訊息管理畫面與 AI 分身共用）
+// 活動訊息檔案的上傳與清除（活動訊息管理畫面與 AI 助理共用）
 import { uploadActivityMessage, deleteActivityMessageAssets } from '@/api';
 import { prepareActivityFile, fileToBase64 } from '@/utils/activityMessage';
 import { buildActivityCover } from '@/utils/activityCover';

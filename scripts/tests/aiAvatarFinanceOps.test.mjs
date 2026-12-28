@@ -1,4 +1,4 @@
-// AI 分身：請佣與繳款操作的 prepare → execute → undo。
+// AI 助理：請佣與繳款操作的 prepare → execute → undo。
 // 繳款走真正的 paymentRecordsApi（離線 functions），其餘用假 Firestore。
 import test from 'node:test';
 import assert from 'node:assert/strict';

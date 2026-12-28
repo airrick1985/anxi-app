@@ -7,7 +7,7 @@ const SUPER = { roles: ['超級管理員'] };
 // 報價單設定頁：路由要「報價系統」，功能選單只給有「銷控系統」的人
 const QUOTE_SETTINGS = { systems: ['銷控系統'], check: (access, projectId) => (projectId ? access.hasSystem(projectId, '報價系統') : access.hasAnySystem('報價系統')) };
 
-// salesAi 的 handler／驗證器用能力集合判斷；AI 分身以本人權限為準，能進到這裡就是有銷控系統權限
+// salesAi 的 handler／驗證器用能力集合判斷；AI 助理以本人權限為準，能進到這裡就是有銷控系統權限
 const salesCaps = () => new Set(['sales.read', 'sales.write', 'sales.cancel']);
 
 const wan = v => (v === null ? null : Math.round(v * 100) / 100);

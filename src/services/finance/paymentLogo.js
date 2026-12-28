@@ -1,4 +1,4 @@
-// 建案付款表 logo：轉 PNG 後上傳（銷控設定頁與 AI 分身共用）
+// 建案付款表 logo：轉 PNG 後上傳（銷控設定頁與 AI 助理共用）
 import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 
 /**

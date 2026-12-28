@@ -1,4 +1,4 @@
-// AI 分身端到端：真正的前端 store ＋ 真正的後端 agent，共用同一個假資料庫；只有模型回覆是指定的。
+// AI 助理端到端：真正的前端 store ＋ 真正的後端 agent，共用同一個假資料庫；只有模型回覆是指定的。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -19,7 +19,7 @@ let client;
 const queue = [];
 const asked = [];
 const get = p => client.store.get(p);
-const grant = systems => client.store.set('userPermissions/u1', { permissions: { [P]: { projectName: '測試一', systems: ['AI 分身', ...systems] } } });
+const grant = systems => client.store.set('userPermissions/u1', { permissions: { [P]: { projectName: '測試一', systems: ['AI 助理', ...systems] } } });
 
 async function setup() {
   invalidateGlobalCache();
@@ -38,7 +38,7 @@ async function setup() {
   app ||= await client.load('scripts/tests/helpers/avatarAppEntry.mjs');
   client.activate();
   queue.length = 0; asked.length = 0;
-  return app.login({ key: 'u1', name: '小明', roles: [], permissions: { [P]: { projectName: '測試一', systems: ['AI 分身', '銷控系統', '客資系統-櫃台'] } } }, 's');
+  return app.login({ key: 'u1', name: '小明', roles: [], permissions: { [P]: { projectName: '測試一', systems: ['AI 助理', '銷控系統', '客資系統-櫃台'] } } }, 's');
 }
 const propose = (operationId, items) => use(['propose_operation', { operationId, project: P, itemsJson: JSON.stringify(items) }]);
 async function ask(store, text, ...replies) {

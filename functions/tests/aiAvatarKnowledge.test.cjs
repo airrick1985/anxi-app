@@ -1,4 +1,4 @@
-// AI 分身：說明與公司知識的搜尋排序
+// AI 助理：說明與公司知識的搜尋排序
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const k = require('../aiAvatar/core/knowledge');
@@ -37,7 +37,7 @@ test('公司知識依建案、角色、啟用狀態限制', async () => {
     entry('c', '接待話術丙', { enabled: true, projectIds: [], roles: ['系統管理員'] }),
     entry('d', '接待話術丁', { enabled: false, projectIds: [], roles: [] }),
   ])) });
-  h.user('u1', { permissions: { p1: ['AI 分身'] } });
+  h.user('u1', { permissions: { p1: ['AI 助理'] } });
   const ctx = await h.context('u1', { projectId: 'p1' });
   const found = await k.searchCustom(ctx, '接待話術');
   assert.deepEqual(found.entries.map(e => e.標題), ['接待話術甲']);

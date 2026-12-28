@@ -261,7 +261,7 @@ import { canCopyImage, copyPngToClipboard, handoverImageFileName, renderHandover
 import HandoverColorPalette from './HandoverColorPalette.vue';
 import HandoverBoardSettingsDialog from './HandoverBoardSettingsDialog.vue';
 
-// AI 分身停靠在右側時，彈出層不可超過左半部
+// AI 助理停靠在右側時，彈出層不可超過左半部
 const viewWidth = () => window.innerWidth - (parseFloat(document.documentElement.style.getPropertyValue('--ai-dock-w')) || 0);
 
 const props = defineProps({

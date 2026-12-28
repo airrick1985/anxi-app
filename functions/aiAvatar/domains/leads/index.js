@@ -1,4 +1,4 @@
-// AI 分身：客資與賞屋（格式見 ../../registry.js）
+// AI 助理：客資與賞屋（格式見 ../../registry.js）
 const customers = require('./customers');
 const lists = require('./lists');
 const operations = require('./operations');

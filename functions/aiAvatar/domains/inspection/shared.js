@@ -1,4 +1,4 @@
-// AI 分身／驗屋與交屋：權限需求與資料讀取
+// AI 助理／驗屋與交屋：權限需求與資料讀取
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 

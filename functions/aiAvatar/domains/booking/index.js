@@ -1,4 +1,4 @@
-// AI 分身：驗屋預約（格式見 ../../registry.js）
+// AI 助理：驗屋預約（格式見 ../../registry.js）
 // 權限同頁面：時間表「修改」「檢視」可看；批次及系統管理與所有修改只限「修改」
 const { VIEW, EDIT } = require('./common');
 const tools = require('./tools');

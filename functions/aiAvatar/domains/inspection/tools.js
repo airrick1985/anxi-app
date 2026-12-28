@@ -1,4 +1,4 @@
-// AI 分身／驗屋與交屋：查詢工具
+// AI 助理／驗屋與交屋：查詢工具
 const { REQUIRES, toDay, plain, docs, byProject, loadMeta, loadHouseholds, byUnitOrder } = require('./shared');
 
 const UNIT_PARAMS = {

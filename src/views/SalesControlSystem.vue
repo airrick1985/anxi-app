@@ -2139,7 +2139,7 @@
     </v-dialog>
 
     <!-- ✅ 銷控 AI 智能助理：常駐浮動 ICON ＋ 浮動面板（docs/銷控AI智能助理-spec.md §3） -->
-    <!-- 有「AI 分身」權限的建案改由全站 AI 分身接手 -->
+    <!-- 有「AI 助理」權限的建案改由全站 AI 助理接手 -->
     <template v-if="projectId && canUseSalesAi && !usesAvatar">
       <SalesAiFab />
       <SalesAiPanel :project-id="projectId" :project-name="projectName || ''" @open-unit="openUnitFromAi" />
@@ -2442,7 +2442,7 @@ const moreToolGroups = computed(() => {
       tools: [
         { icon: 'mdi-account-cancel', label: '退戶記錄', action: () => { isCancelledPurchaseDialogVisible.value = true; } },
         ...(canScheduleUpdates.value ? [{ icon: 'mdi-calendar-clock', label: '排程更新', action: openScheduledUpdate }] : []),
-        ...(canUseSalesAi.value ? [{ icon: 'mdi-robot-outline', label: 'AI 智能助理', action: () => openAiAssistant() }] : []),
+        ...(canUseSalesAi.value ? [{ icon: 'mdi-robot-outline', label: 'AI 助理', action: () => openAiAssistant() }] : []),
         { icon: 'mdi-cog-outline', label: '更多設定', action: navigateToSalesSettings },
       ],
     },
@@ -2507,7 +2507,7 @@ const desktopToolGroups = computed(() => {
   ];
   if (canScheduleUpdates.value) manageTools.push({ icon: 'mdi-calendar-clock', label: '排程更新', action: openScheduledUpdate });
   if (canManageAnnouncements.value) manageTools.push({ icon: 'mdi-bullhorn-variant-outline', label: '公告管理', action: openAnnouncementManager });
-  if (canUseSalesAi.value) manageTools.push({ icon: 'mdi-robot-outline', label: 'AI 智能助理', action: () => openAiAssistant() });
+  if (canUseSalesAi.value) manageTools.push({ icon: 'mdi-robot-outline', label: 'AI 助理', action: () => openAiAssistant() });
   if (canAccessCommission.value) {
     manageTools.push({ icon: 'mdi-cash-multiple', label: '請佣獎金', action: goToCommissionBonus });
   }
@@ -6124,7 +6124,7 @@ function handleOpenActivityMessage() {
   isActivityDialogVisible.value = true;
 }
 
-// AI 分身「開啟活動訊息」：?activity=1
+// 全站 AI 助理「開啟活動訊息」：?activity=1
 watch(
   () => [projectId.value, route.query.activity],
   ([id, wanted]) => {
@@ -6182,7 +6182,7 @@ watch(
   { immediate: true }
 );
 
-// AI 分身「開啟戶別」：?unit=戶號，資料載入後打開該戶視窗再拿掉參數
+// 全站 AI 助理「開啟戶別」：?unit=戶號，資料載入後打開該戶視窗再拿掉參數
 watch(
   () => [route.query.unit, salesHouseholds.value],
   ([wanted, list]) => {

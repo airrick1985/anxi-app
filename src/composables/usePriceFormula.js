@@ -220,7 +220,7 @@ export function validateFormula(formula) {
   }
 }
 
-// ============ 文字公式解析（AI 分身以文字輸入，存檔仍是 token） ============
+// ============ 文字公式解析（AI 助理以文字輸入，存檔仍是 token） ============
 const TEXT_REFS = REF_DEFINITIONS
   .flatMap(r => [r.label, r.label.replace(/\s*\(結果\)/, '')].map(label => ({ label: label.replace(/\s/g, ''), key: r.key })))
   .sort((a, b) => b.label.length - a.label.length);

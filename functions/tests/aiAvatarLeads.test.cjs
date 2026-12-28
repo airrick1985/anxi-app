@@ -1,4 +1,4 @@
-// AI 分身：客資與賞屋的查詢工具與權限
+// AI 助理：客資與賞屋的查詢工具與權限
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Timestamp } = require('@google-cloud/firestore');
@@ -6,7 +6,7 @@ const { createHarness } = require('./helpers/avatarHarness.cjs');
 const leads = require('../aiAvatar/domains/leads');
 
 const at = s => Timestamp.fromDate(new Date(`${s}+08:00`));
-const AVATAR = 'AI 分身';
+const AVATAR = 'AI 助理';
 const sub = (name, phone, extra = {}) => ({ 銷售人員: name, 銷售人員電話: phone, submittedAt: at('2026-12-01T10:00:00'), ...extra });
 
 const harness = () => createHarness({

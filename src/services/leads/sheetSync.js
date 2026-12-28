@@ -1,4 +1,4 @@
-// 客資 Google Sheet 同步綁定（GoogleSheetSyncCard 與 AI 分身共用）；存在 projects/{projectId}
+// 客資 Google Sheet 同步綁定（GoogleSheetSyncCard 與 AI 助理共用）；存在 projects/{projectId}
 import { db } from '@/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
 
