@@ -26,7 +26,7 @@ export function useAiAdmin() {
   async function run(action, payload, { success = null, silent = false } = {}) {
     try {
       const r = await call(action, payload);
-      if (success) toast.success(success);
+      if (success) toast.success(typeof success === 'function' ? success(r) : success);
       return r;
     } catch (e) {
       if (!silent) toast.error(e.message.replace(/^FirebaseError:\s*/, ''));

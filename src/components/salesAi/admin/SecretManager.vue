@@ -73,7 +73,7 @@ async function checkDraft() {
 }
 async function save() {
   dlg.saving = true;
-  try { const r = await run('setSecret', { secretName: dlg.name, value: dlg.value }, { success: `已寫入（版本 ${r?.version || ''}），${r?.note || ''}` }); dlg.show = false; dlg.value = ''; emit('changed'); }
+  try { await run('setSecret', { secretName: dlg.name, value: dlg.value }, { success: r => `已寫入（版本 ${r?.version || ''}），${r?.note || ''}` }); dlg.show = false; dlg.value = ''; emit('changed'); }
   catch { /* ignore */ } finally { dlg.saving = false; }
 }
 </script>
