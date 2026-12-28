@@ -28,7 +28,7 @@
 //
 // 【頁面 page】{ id, label, requires, projectScoped, params?: { 名稱: 說明 } }；前端 src/aiAvatar/pages.js 用同一個 id 對應路由
 
-const DOMAIN_IDS = ['sales', 'finance', 'inspection', 'customer', 'admin'];
+const DOMAIN_IDS = ['sales', 'finance', 'booking', 'inspection', 'leads', 'customer', 'admin'];
 
 const NAME = /^[a-z][a-z0-9_]{2,59}$/;
 const OP_ID = /^[a-z]+\.[a-z0-9_]+$/;

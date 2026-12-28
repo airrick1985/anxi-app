@@ -39,7 +39,9 @@
 const LOADERS = {
   sales: () => import('./operations/sales.js'),
   finance: () => import('./operations/finance.js'),
+  booking: () => import('./operations/booking.js'),
   inspection: () => import('./operations/inspection.js'),
+  leads: () => import('./operations/leads.js'),
   customer: () => import('./operations/customer.js'),
   admin: () => import('./operations/admin.js'),
 };
