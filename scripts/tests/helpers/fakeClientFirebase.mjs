@@ -30,6 +30,7 @@ const snap = s => ({ id: s.id, ref: wrapDoc(s.ref.path), exists: () => s.exists,
 export const getDoc = async ref => snap(await env().db.doc(ref.path).get());
 export const getDocFromServer = getDoc;
 export const getDocs = async ref => {
+  if (ref.type === 'group') return groupDocs(ref);
   let q = env().db.collection(ref.path);
   for (const c of ref.constraints || []) q = q[c.kind](...c.args);
   const r = await q.get();
@@ -38,6 +39,14 @@ export const getDocs = async ref => {
 };
 export const getDocsFromServer = getDocs;
 export const getCountFromServer = async ref => { const r = await getDocs(ref); return { data: () => ({ count: r.size }) }; };
+// collectionGroup 只支援 where／limit（足以測試目前用法）
+export const collectionGroup = (_, id) => ({ type: 'group', path: id, constraints: [] });
+const groupDocs = async ref => {
+  const parents = [...new Set([...env().db.store.keys()].map(k => k.split('/').slice(0, -1).join('/')).filter(p => p.split('/').pop() === ref.path))];
+  const all = await Promise.all(parents.map(path => getDocs({ ...ref, type: 'collection', path })));
+  const docs = all.flatMap(r => r.docs);
+  return { docs, empty: !docs.length, size: docs.length, forEach: fn => docs.forEach(fn), metadata: { fromCache: false } };
+};
 export const setDoc = (ref, data, options) => env().db.doc(ref.path).set(data, options);
 const pairs = (data, rest) => (rest.length ? Object.fromEntries([[data, rest[0]], ...Array.from({ length: (rest.length - 1) / 2 }, (_, i) => [rest[1 + i * 2], rest[2 + i * 2]])]) : data);
 const nest = (current, data) => {
@@ -87,6 +96,7 @@ export const httpsCallable = (_, name) => async data => {
   return { data: await fn(data) };
 };
 export const getFunctions = () => functions;
+export const getAnalytics = () => ({});
 
 // 其餘 SDK（storage、database、auth、app）只要能匯入；真的用到就要在測試裡另外處理
 const unsupported = name => () => { throw new Error(`假 SDK 未支援 ${name}`); };

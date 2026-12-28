@@ -33,18 +33,7 @@ const DOMAIN_IDS = ['sales', 'finance', 'inspection', 'customer', 'admin'];
 const NAME = /^[a-z][a-z0-9_]{2,59}$/;
 const OP_ID = /^[a-z]+\.[a-z0-9_]+$/;
 
-function load(ids = DOMAIN_IDS) {
-  const domains = [];
-  for (const id of ids) {
-    let mod;
-    try { mod = require(`./domains/${id}`); } catch (e) {
-      if (e.code === 'MODULE_NOT_FOUND' && e.message.includes(`/domains/${id}'`)) continue;
-      throw e;
-    }
-    domains.push(mod);
-  }
-  return build(domains);
-}
+const load = (ids = DOMAIN_IDS) => build(ids.map(id => require(`./domains/${id}`)));
 
 function build(domains) {
   const tools = new Map();
