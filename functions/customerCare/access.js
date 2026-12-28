@@ -64,14 +64,14 @@ async function notifyTargets(db, projectId, assigneeKeys = []) {
   return owners.length ? owners : available.filter(s => !s.isAdmin);
 }
 
-/** 客戶自助查詢：LIFF access token → LINE userId */
-async function verifyCustomer(accessToken) {
+/** LIFF access token → LINE 個人資料（userId、displayName） */
+async function verifyLineProfile(accessToken) {
   if (typeof accessToken !== 'string' || !accessToken || accessToken.length > 4096) throw new HttpsError('unauthenticated', 'LINE 登入已失效，請重新開啟');
   try {
     const { data } = await axios.get('https://api.line.me/oauth2/v2.1/verify', { params: { access_token: accessToken }, timeout: 8000 });
     if (String(data.client_id) !== DEFAULT_GLOBAL_LIFF_CHANNEL || !(data.expires_in > 0)) throw new HttpsError('unauthenticated', 'LINE 登入已失效，請重新開啟');
     const profile = await axios.get('https://api.line.me/v2/profile', { headers: { Authorization: `Bearer ${accessToken}` }, timeout: 8000 });
-    return profile.data.userId;
+    return profile.data;
   } catch (e) {
     if (e instanceof HttpsError) throw e;
     // 不記錄 axios error：config 內含 access token
@@ -80,4 +80,7 @@ async function verifyCustomer(accessToken) {
   }
 }
 
-module.exports = { CARE_SYSTEM, requireCare, requireSalesSide, requireProject, listStaff, mutedKeys, notifyTargets, verifyCustomer };
+/** 客戶自助查詢：LIFF access token → LINE userId */
+const verifyCustomer = async accessToken => (await verifyLineProfile(accessToken)).userId;
+
+module.exports = { CARE_SYSTEM, requireCare, requireSalesSide, requireProject, listStaff, mutedKeys, notifyTargets, verifyLineProfile, verifyCustomer };

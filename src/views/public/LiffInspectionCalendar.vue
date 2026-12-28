@@ -14,6 +14,7 @@
       <v-btn color="primary" class="mt-6" href="/?liff_path=line-binding" variant="elevated">
         前往綁定頁面
       </v-btn>
+      <div class="mt-3"><v-btn color="primary" :href="applyUrl" variant="text">沒有帳號？申請帳號</v-btn></div>
     </v-card>
 
     <!-- 已綁定：LIFF 專用工具列（建案切換／驗屋報告入口），時間表本體與主版本共用同一元件 -->
@@ -47,7 +48,10 @@
         type="info"
         variant="tonal"
         class="ma-4"
-      >您目前沒有任何建案的查詢權限，請聯絡管理人員。</v-alert>
+      >
+        您目前沒有任何建案的查詢權限。
+        <div class="mt-2"><v-btn color="primary" size="small" :href="applyUrl" variant="tonal">申請權限</v-btn></div>
+      </v-alert>
 
       <!-- 與主版本「驗屋預約／預約時間表」完全共用的元件：
            樣式、介面、功能一律相同，之後修改主版本即自動同步到 LIFF -->
@@ -75,7 +79,7 @@ import { useRouter } from 'vue-router';
 import { useStorage } from '@vueuse/core';
 import liff from '@line/liff';
 import { initializeLiff } from '@/utils/liffAuth';
-import { LIFF_IDS } from '@/utils/liffApps';
+import { accountApplyUrl, LIFF_IDS } from '@/utils/liffApps';
 import { useUserStore } from '@/store/user';
 import InspectionCalendar from '@/views/public/InspectionCalendar.vue';
 
@@ -87,6 +91,8 @@ const loadingText = ref('正在初始化...');
 const isBound = ref(false);
 const selectedProject = ref(null);
 
+// 沒帶建案：由後端以加了哪些建案帳號的好友判斷
+const applyUrl = accountApplyUrl({ kind: 'inspection' });
 const userName = computed(() => userStore.user?.name || '');
 
 // 可查詢的建案：授權條件與後端 getLiffUserData 一致（驗屋預約管理 或 客資系統 任一權限）

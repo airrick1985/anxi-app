@@ -36,6 +36,8 @@
         <p class="text-h6">無法使用此功能</p>
         <p class="mt-2 text-grey-darken-1">您的 LINE 帳號尚未綁定系統手機，請先完成綁定。</p> <v-btn color="primary" class="mt-6"
           href="/?liff_path=line-binding" variant="elevated"> 前往綁定頁面 </v-btn>
+        <div class="mt-3"><v-btn color="primary" variant="text"
+            :href="accountApplyUrl({ projectId, kind: 'inspection' })">沒有帳號？申請帳號</v-btn></div>
       </div>
 
       <div v-else-if="isBound && projectId">
@@ -991,7 +993,7 @@ import { useAiContext } from '@/aiAvatar/context';
 import { useRoute, useRouter } from 'vue-router';
 import liff from '@line/liff';
 import { initializeLiff } from '@/utils/liffAuth';
-import { LIFF_IDS } from '@/utils/liffApps';
+import { accountApplyUrl, LIFF_IDS } from '@/utils/liffApps';
 // PDF 檢視器（含 pdf.js 約 2.6MB）改為開啟預覽時才載入
 const VuePdfEmbed = defineAsyncComponent(() => import('vue-pdf-embed'));
 import { useUserStore } from '@/store/user';

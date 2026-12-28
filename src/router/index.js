@@ -508,6 +508,21 @@ const routes = [
     }
   },
 
+  // 帳號申請：由建案 LINE 帳號開啟；審核頁由 LINE 通知開啟（電腦版在「人員管理 → 申請」）
+  {
+    path: '/account-apply',
+    name: 'AccountApply',
+    component: () => import('@/views/public/AccountApply.vue'),
+    meta: { layout: PublicLayout, title: '帳號申請' }
+  },
+  {
+    path: '/account-review/:requestId?',
+    name: 'AccountReview',
+    component: () => import('@/views/public/AccountReview.vue'),
+    props: true,
+    meta: { layout: PublicLayout, title: '帳號申請審核' }
+  },
+
   {
     path: '/verify-line-binding',
     name: 'VerifyLineBindingPage',

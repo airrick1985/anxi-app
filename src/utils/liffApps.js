@@ -27,7 +27,7 @@ const LIFF_ROUTES = [
   [/^\/customer-query-entry$/, 'customerQuery'],
   [/^\/vip-login$/, 'vipLogin'],
   [/^\/customer-data-sheet$/, 'customerDataSheet'],
-  [/^\/line-binding$/, 'lineBinding'],
+  [/^\/(?:line-binding|account-apply|account-review(?:\/[^/]+)?)$/, 'lineBinding'],
   [/^\/report-folder-manager(?:\/[^/]+)?$/, 'reportFolder'],
   [/^\/inspection-console(?:\/[^/]+)?$/, 'inspectionConsole'],
   [/^\/liffinspection-calendar$/, 'inspectionCalendar'],
@@ -42,6 +42,11 @@ const PAYMENT_DUE_PARAM = 'paymentDueProjectId';
 const CARE_PARAM = 'careProjectId';
 // 客戶自助查詢：liff.line.me/{form}?myHome=…&tab=…&unit=…；此 LIFF 的 Endpoint 沒有 liff_path，回跳後只剩這些參數
 const MY_HOME_PARAM = 'myHome';
+// 帳號申請：liff.line.me/{lineBinding}?applyProject=…&applyKind=…（各建案 LINE 帳號的選單）；
+// 審核通知：?accountReview={申請編號}（functions/accountRequests/constants.js 產生）
+const APPLY_KIND_PARAM = 'applyKind';
+const APPLY_PROJECT_PARAM = 'applyProject';
+const REVIEW_PARAM = 'accountReview';
 
 const withQuery = (path, query) => {
   const search = new URLSearchParams(Object.entries(query).filter(([, v]) => v)).toString();
@@ -68,6 +73,10 @@ export function findLiffLaunch(href) {
       route: withQuery(`/customer-care-entry/${encodeURIComponent(care.get(CARE_PARAM))}`, { tab: care.get('careTab'), thread: care.get('careThread'), unit: care.get('careUnit') }),
     };
   }
+  const review = layerWith(layers, REVIEW_PARAM);
+  if (review) return { liffId: LIFF_IDS.lineBinding, route: `/account-review/${encodeURIComponent(review.get(REVIEW_PARAM))}` };
+  const apply = layerWith(layers, APPLY_KIND_PARAM);
+  if (apply) return { liffId: LIFF_IDS.lineBinding, route: withQuery('/account-apply', { project: apply.get(APPLY_PROJECT_PARAM), kind: apply.get(APPLY_KIND_PARAM) }) };
   const home = layerWith(layers, MY_HOME_PARAM);
   if (home) return { liffId: LIFF_IDS.form, route: withQuery(`/my-home/${encodeURIComponent(home.get(MY_HOME_PARAM))}`, { tab: home.get('tab'), unit: home.get('unit') }) };
   for (const url of layers) {
@@ -101,6 +110,15 @@ export function myHomeLoginRedirectUri(origin, projectId, { tab, unit } = {}) {
   for (const [key, value] of [['tab', tab], ['unit', unit]]) if (value) url.searchParams.set(key, value);
   return url.toString();
 }
+
+// 帳號申請：開啟連結（不帶建案時由後端以好友關係判斷），以及申請、審核頁的登入回跳網址
+const withParams = (url, params) => {
+  for (const [key, value] of Object.entries(params)) if (value) url.searchParams.set(key, value);
+  return url.toString();
+};
+export const accountApplyUrl = ({ projectId, kind }) => withParams(new URL(`https://liff.line.me/${LIFF_IDS.lineBinding}`), { [APPLY_PROJECT_PARAM]: projectId, [APPLY_KIND_PARAM]: kind });
+export const accountApplyLoginRedirectUri = (origin, { projectId, kind }) => withParams(new URL('/?liff_path=line-binding', origin), { [APPLY_PROJECT_PARAM]: projectId, [APPLY_KIND_PARAM]: kind });
+export const accountReviewLoginRedirectUri = (origin, requestId) => withParams(new URL('/?liff_path=line-binding', origin), { [REVIEW_PARAM]: requestId });
 
 // App.vue 掛載時會依 liff_path 導頁；與目標不同（如共用 LIFF 的 Endpoint）時要改成目標路由，否則會被導回 Endpoint 頁
 const normalizeLiffPath = value => String(value || '').split('?')[0].replace(/^\/+|\/+$/g, '');

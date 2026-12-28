@@ -138,8 +138,8 @@ const acknowledgeAccountDisabled = () => {
 window.addEventListener(ACCOUNT_DISABLED_EVENT, handleAccountDisabled);
 onBeforeUnmount(() => window.removeEventListener(ACCOUNT_DISABLED_EVENT, handleAccountDisabled));
 
-// 系統問題回報浮動按鈕：不顯示於對外頁面（首頁、產品介紹、客戶填表、客戶綁定官方 LINE）
-const PAGES_WITHOUT_BUG_REPORT = ['LandingPage', 'ProductDeck', 'ProductPage', 'PublicFormLink', 'LineBindPage', 'MyHome'];
+// 系統問題回報浮動按鈕：不顯示於對外頁面（首頁、產品介紹、客戶填表、客戶綁定官方 LINE）與帳號申請頁
+const PAGES_WITHOUT_BUG_REPORT = ['LandingPage', 'ProductDeck', 'ProductPage', 'PublicFormLink', 'LineBindPage', 'MyHome', 'AccountApply', 'AccountReview'];
 const showBugReport = computed(() => !!route.name && !PAGES_WITHOUT_BUG_REPORT.includes(route.name));
 
 const layoutComponent = computed(() => route.meta.layout || DefaultLayout);
