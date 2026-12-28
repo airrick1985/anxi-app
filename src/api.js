@@ -43,6 +43,7 @@ import { ref as dbRef, set, onDisconnect, serverTimestamp as rtdbServerTimestamp
 
 import { getFunctions, httpsCallable as firebaseHttpsCallable } from 'firebase/functions';
 import { isAccountDisabledError, notifyAccountDisabled } from '@/utils/accountDisabled';
+import { readFloorPlans, readSpotLayouts } from '@/utils/parkingFloorPlanRead';
 import { getAuth } from 'firebase/auth';
 import { useUserStore } from '@/store/user';
 
@@ -8639,6 +8640,12 @@ export const fetchStandbyScreenshotsAPI = async (projectId) => { // 新增函數
  * @returns {Promise<object>} - 後端回傳的原始 result.data
  */
 export async function getFloorPlansAPI(projectId) { // 稍微改名避免衝突
+  // ✅ [效能] 優先直讀 Firestore，失敗退回 Cloud Function（同 getProjectTextStyle）
+  try {
+    return { status: 'success', data: await readFloorPlans(db, projectId) };
+  } catch (e) {
+    console.warn('[api.js] getFloorPlansAPI 直讀 Firestore 失敗，改走 Cloud Function:', e?.message || e);
+  }
   try {
     const getterFunction = httpsCallable(functions, 'getFloorPlans');
     const result = await getterFunction({ projectId });
@@ -8750,6 +8757,12 @@ export async function saveSpotLayoutsAPI(floorPlanId, layouts, projectId, delete
  * @returns {Promise<object>} - 後端回傳的原始 result.data
  */
 export async function getSpotLayoutsAPI(floorPlanId, projectId) { // 稍微改名避免衝突
+  // ✅ [效能] 優先直讀 Firestore，失敗退回 Cloud Function（同 getProjectTextStyle）
+  try {
+    return { status: 'success', layouts: await readSpotLayouts(db, floorPlanId, projectId) };
+  } catch (e) {
+    console.warn('[api.js] getSpotLayoutsAPI 直讀 Firestore 失敗，改走 Cloud Function:', e?.message || e);
+  }
   try {
     const getterFunction = httpsCallable(functions, 'getSpotLayouts');
     const result = await getterFunction({ floorPlanId, projectId });

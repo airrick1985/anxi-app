@@ -45,6 +45,7 @@ const LIGHT_MODULES = {
   './customerCare': ['customerCareApi', 'customerCarePortal', 'customerCareFile', 'customerCareSchedule'],
   './bookingClosedReminder': ['bookingClosedReminder'],
   './aiAvatar': ['aiAvatarAgent', 'aiAvatarAdmin'],
+  './keepWarm': ['keepWarm'],
 };
 const lightModule = Object.keys(LIGHT_MODULES).find(path => LIGHT_MODULES[path].includes(process.env.FUNCTION_TARGET));
 if (lightModule) {
@@ -31969,6 +31970,9 @@ exports.openScheduledBookingItems = bookingVisibility.openScheduledBookingItems;
 
 // 批次開放前一天與開放當下，預約總開關仍關閉時發 LINE 提醒。
 exports.bookingClosedReminder = require('./bookingClosedReminder').bookingClosedReminder;
+
+// 常用函式暖機：減少登入、車位圖、驗屋預約的冷啟動等待
+exports.keepWarm = require('./keepWarm').keepWarm;
 
 // 排程更新（指定時間更新資料）：調價／Excel 排程、每分鐘執行到期排程
 const scheduledUpdates = require('./scheduledUpdates');
