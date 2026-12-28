@@ -90,57 +90,34 @@
       <div class="lp-container lp-center">
         <h2 class="lp-h2" v-reveal>一站式建案管理平台</h2>
         <p class="lp-lead" v-reveal="{ delay: 120 }">
-          從銷售、客資、預約到驗屋交屋，資料一次到位。<br class="lp-br-md" />
+          從銷售、客資、預約到驗屋交屋，資料一次到位。<br />
           專為建設公司與代銷團隊打造，桌機、平板、手機皆可操作。
         </p>
       </div>
 
-      <!-- D 藍色主打卡 -->
+      <!-- D 主打卡：黃昏建築實景＋可點選的示意銷控表 -->
       <div class="lp-container">
-        <article class="lp-feature-hero" v-reveal="{ delay: 160 }" @click="scrollTo('sales')">
-          <div class="lp-feature-hero__text">
-            <span class="lp-eyebrow lp-eyebrow--light">雲端銷控／報價系統</span>
+        <article class="lp-main" v-reveal="{ delay: 160 }">
+          <img :src="overviewSales" alt="" class="lp-main__bg" width="1536" height="1024" loading="lazy" decoding="async" />
+          <div class="lp-main__text">
             <h3>銷控、報價、車位、期款<br />全部在同一張表上完成</h3>
-            <p>即時同步的雲端銷控表，客戶報價、櫃台銷控自由切換；付款比例自動計算，告別紙本價目表與人為錯誤。</p>
-            <span class="lp-link-arrow">了解更多 <v-icon size="18">mdi-arrow-right</v-icon></span>
+            <p>雲端銷控／報價系統即時同步，客戶報價、櫃台銷控自由切換，付款比例自動計算。</p>
+            <a class="lp-btn lp-main__link" href="#sales" @click.prevent="scrollTo('sales')">了解更多 <v-icon size="18">mdi-arrow-right</v-icon></a>
           </div>
-          <div class="lp-feature-hero__visual">
-            <ScreenFrame
-              v-if="heroShowcase.desktop"
-              :src="heroShowcase.desktop.src"
-              :label="heroShowcase.desktop.alt"
-              frame="desktop"
-              class="lp-showcase__desktop"
-            />
-            <ScreenFrame
-              v-if="heroShowcase.mobile"
-              :src="heroShowcase.mobile.src"
-              :label="heroShowcase.mobile.alt"
-              frame="mobile"
-              class="lp-showcase__mobile"
-            />
-          </div>
+          <SalesBoard />
         </article>
       </div>
 
-      <!-- E 功能總覽卡 -->
+      <!-- E 功能總覽：情境照＋一則示意 -->
       <div class="lp-container">
-        <div class="lp-grid-4" v-reveal="{ group: true, delay: 80 }">
-          <article
-            v-for="product in overviewProducts"
-            :key="product.id"
-            class="lp-card"
-            data-reveal-item
-            @click="scrollTo(product.id)"
-          >
-            <div class="lp-card__head">
-              <v-icon class="lp-card__icon" size="26">{{ product.mdi }}</v-icon>
-              <h3>{{ product.name }}</h3>
-              <p>{{ product.tagline }}</p>
+        <div class="lp-tiles" v-reveal="{ group: true, delay: 80 }">
+          <article v-for="product in overviewProducts" :key="product.id" class="lp-tile" data-reveal-item>
+            <div class="lp-tile__photo">
+              <img :src="product.photo" :style="{ objectPosition: product.focus }" alt="" width="800" height="800" loading="lazy" decoding="async" />
+              <div class="lp-tile__note" aria-hidden="true"><b>{{ product.note[0] }}</b><span :class="`is-${product.note[2]}`">{{ product.note[1] }}</span></div>
             </div>
-            <div class="lp-card__shot">
-              <ScreenFrame :src="product.cover.src" :label="product.cover.alt" :frame="product.cover.frame" compact />
-            </div>
+            <h3><a :href="`#${product.id}`" @click.prevent="scrollTo(product.id)">{{ product.name }}</a></h3>
+            <p>{{ product.tagline }}</p>
           </article>
         </div>
         <section id="model" class="lp-model" aria-labelledby="lp-model-title">
@@ -302,6 +279,12 @@ import heroImage from '@/assets/landing/hero-poster.webp'; // 影片首幀，作
 import { PRODUCT_PLANS } from '@/constants/productPlans';
 import { LINE_URL, PRODUCT_MODULES } from '@/constants/productModules';
 import ModelDemos from '@/components/product/ModelDemos.vue';
+import SalesBoard from '@/components/product/SalesBoard.vue';
+import overviewSales from '@/assets/landing/overview/overview-sales.webp';
+import overviewCustomer from '@/assets/landing/overview/overview-customer.webp';
+import overviewBooking from '@/assets/landing/overview/overview-booking.webp';
+import overviewInspection from '@/assets/landing/overview/overview-inspection.webp';
+import overviewWebsite from '@/assets/landing/overview/overview-website.webp';
 
 const router = useRouter();
 const model = PRODUCT_MODULES.model;
@@ -325,10 +308,9 @@ const ScreenFrame = defineComponent({
     src: { type: String, default: null },
     label: { type: String, default: '' },
     frame: { type: String, default: 'desktop' },
-    compact: { type: Boolean, default: false },
   },
   setup(props) {
-    return () => h('div', { class: ['lp-frame', `lp-frame--${props.frame}`, { 'lp-frame--compact': props.compact }] }, [
+    return () => h('div', { class: ['lp-frame', `lp-frame--${props.frame}`] }, [
       props.frame === 'desktop'
         ? h('div', { class: 'lp-frame__bar' }, [h('i'), h('i'), h('i')])
         : h('div', { class: 'lp-frame__notch' }),
@@ -497,12 +479,15 @@ const products = ref([
   },
 ]);
 
-const heroShowcase = computed(() => ({
-  desktop: products.value[0].screens.find((s) => s.frame === 'desktop') || null,
-  mobile: products.value[0].screens.find((s) => s.frame === 'mobile') || null,
-}));
+// 功能總覽卡：情境照（AI 生成）、裁成橫幅時的對焦位置，與疊在照片上的一則示意 [內容, 狀態, 色調]
+const OVERVIEW = {
+  customer: { photo: overviewCustomer, focus: '50% 60%', note: ['客戶重疊提醒', '已由周小倫接待', 'orange'] },
+  booking: { photo: overviewBooking, focus: '50% 90%', note: ['初驗 週六 10:00', '剩 2 組', 'green'] },
+  inspection: { photo: overviewInspection, focus: '50% 0%', note: ['A-3 客廳 牆面裂縫', '修繕中', 'orange'] },
+  website: { photo: overviewWebsite, focus: '50% 40%', note: ['新留資 1 筆', 'LINE 已通知', 'green'] },
+};
 const overviewProducts = computed(() =>
-  products.value.slice(1).map((p) => ({ ...p, cover: p.screens[0] }))
+  products.value.slice(1).map((p) => ({ ...p, ...OVERVIEW[p.id] }))
 );
 
 // ---------------------------------------------------------------
@@ -600,7 +585,6 @@ onBeforeUnmount(() => {
   background: rgba(47,107,255,.08); color: var(--lp-primary);
   font-size: .85rem; font-weight: 600; letter-spacing: .02em;
 }
-.lp-eyebrow--light { background: rgba(255,255,255,.16); color: #fff; }
 
 /* 按鈕 */
 .lp-btn {
@@ -718,34 +702,42 @@ onBeforeUnmount(() => {
    ============================================================= */
 .lp-section--intro { padding-top: 112px; }
 .lp-section--intro .lp-center { margin-bottom: 56px; }
+.lp-section--intro .lp-lead { word-break: keep-all; overflow-wrap: anywhere; }
 
-.lp-feature-hero {
-  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px; align-items: end;
-  min-height: 440px; padding: 48px; border-radius: 28px;
-  background: linear-gradient(135deg, #2F6BFF 0%, #2457E0 100%); color: #fff;
-  overflow: hidden; cursor: pointer; position: relative;
-  box-shadow: 0 30px 80px rgba(47,107,255,.25);
-  transition: transform .3s ease;
+/* 主打卡：上半露出建築與天空，下半是銷控表 */
+.lp-main {
+  position: relative; isolation: isolate; overflow: hidden;
+  padding: 24px; border-radius: 28px; background: #0E1A33; color: #fff;
 }
-.lp-feature-hero:hover { transform: translateY(-4px); }
-.lp-feature-hero__text h3 { font-size: clamp(1.6rem, 2.6vw, 2.2rem); font-weight: 700; line-height: 1.3; margin: 18px 0 14px; letter-spacing: -0.01em; }
-.lp-feature-hero__text p { line-height: 1.8; opacity: .9; max-width: 420px; margin: 0 0 20px; }
+.lp-main__bg { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; object-position: right top; }
+.lp-main__text { padding: 40px 24px 64px; max-width: 560px; }
+.lp-main__text h3 { margin: 0 0 16px; font-size: clamp(1.7rem, 3.2vw, 2.7rem); font-weight: 700; line-height: 1.28; letter-spacing: -0.015em; }
+.lp-main__text p { margin: 0 0 24px; max-width: 26em; font-size: 1.05rem; line-height: 1.8; color: rgba(255,255,255,.88); word-break: keep-all; overflow-wrap: anywhere; }
+.lp-main__link { background: #fff; color: var(--lp-text); }
+.lp-main__link:hover { background: #E8EEFF; }
 .lp-link-arrow { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
-.lp-feature-hero__visual { position: relative; min-width: 0; padding: 8px 56px 40px 0; }
 
-.lp-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin-top: 24px; }
-.lp-grid-4 > * { min-width: 0; }
-.lp-card {
-  display: flex; flex-direction: column; gap: 20px;
-  padding: 26px 26px 0; border-radius: var(--lp-radius);
-  background: #fff; border: 1px solid var(--lp-border); overflow: hidden; cursor: pointer;
-  transition: transform .3s ease, box-shadow .3s ease, border-color .3s ease;
+.lp-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 24px; margin: 40px 0 72px; }
+.lp-tile { position: relative; min-width: 0; }
+.lp-tile__photo { position: relative; aspect-ratio: 1; border-radius: 20px; overflow: hidden; background: var(--lp-bg-soft); }
+.lp-tile__photo img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .6s cubic-bezier(.2,.7,.2,1); }
+.lp-tile:hover .lp-tile__photo img { transform: scale(1.04); }
+.lp-tile__note {
+  position: absolute; left: 12px; right: 12px; bottom: 12px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px;
+  padding: 10px 10px 10px 14px; border-radius: 12px; background: #fff; font-size: .875rem; line-height: 1.5;
 }
-.lp-card:hover { transform: translateY(-4px); box-shadow: 0 20px 50px rgba(17,24,39,.08); border-color: #D1D5DB; }
-.lp-card__icon { color: var(--lp-primary); margin-bottom: 10px; }
-.lp-card__head h3 { font-size: 1.15rem; font-weight: 700; margin: 0 0 8px; line-height: 1.4; }
-.lp-card__head p { margin: 0; color: var(--lp-muted); font-size: .92rem; line-height: 1.7; }
-.lp-card__shot { margin: auto -26px 0; padding: 18px 18px 0; background: var(--lp-bg-soft); border-top: 1px solid var(--lp-border); }
+.lp-tile__note b { font-weight: 600; }
+.lp-tile__note span { padding: 2px 8px; border-radius: 7px; font-size: .8125rem; font-weight: 600; white-space: nowrap; }
+.lp-tile__note .is-green { color: #15803D; background: #E9F9EF; }
+.lp-tile__note .is-orange { color: #92400E; background: #FEF3D7; }
+.lp-tile h3 { margin: 18px 0 6px; font-size: 1.15rem; font-weight: 700; line-height: 1.4; }
+.lp-tile h3 a { color: inherit; text-decoration: none; }
+.lp-tile h3 a::after { content: ''; position: absolute; inset: 0; border-radius: 20px; }
+.lp-tile h3 a:focus-visible { outline: none; }
+.lp-tile h3 a:focus-visible::after { outline: 2px solid var(--lp-primary); outline-offset: 4px; }
+.lp-tile:hover h3 { color: var(--lp-primary); }
+.lp-tile p { margin: 0; color: #4B5563; font-size: .95rem; line-height: 1.7; word-break: keep-all; overflow-wrap: anywhere; }
 .lp-more { display: flex; justify-content: center; margin-top: 32px; }
 .lp-more__link { min-height: 44px; padding: 0 8px; color: var(--lp-primary); text-decoration: none; }
 .lp-more__link:hover { color: var(--lp-primary-dark); text-decoration: underline; }
@@ -848,6 +840,7 @@ onBeforeUnmount(() => {
 .lp :deep(.reveal.is-visible) { opacity: 1; filter: blur(0); transform: none; }
 @media (prefers-reduced-motion: reduce) {
   .lp :deep(.reveal) { filter: none; transform: none; transition: opacity .3s ease; }
+  .lp-tile__photo img { transition: none; }
   .lp-hero__line { animation-duration: .3s; }
   .lp-hero__scroll { animation: none; }
 }
@@ -859,8 +852,19 @@ onBeforeUnmount(() => {
   .lp-br-md { display: inline; }
 }
 @media (max-width: 1100px) {
-  .lp-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .lp-feature-hero { grid-template-columns: minmax(0, 1fr); }
+  .lp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lp-tile__photo { aspect-ratio: 4 / 3; }
+}
+/* 平板：建築縮到右半邊，不壓到文字；底緣淡出到卡片底色 */
+@media (max-width: 959px) {
+  .lp-main__bg { left: auto; bottom: auto; right: 0; height: auto; -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); }
+  .lp-main__text p { max-width: 330px; }
+}
+/* 手機：文字在上方天空，建築落在文字與銷控表之間 */
+@media (max-width: 767.98px) {
+  .lp-main { background: #142B66; }
+  .lp-main__bg { top: 214px; width: max(440px, 100%); max-width: none; -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 30%, #000 78%, transparent); }
+  .lp-main__text p { max-width: none; }
 }
 @media (max-width: 959px) {
   .lp-section { padding: 72px 0; }
@@ -869,8 +873,6 @@ onBeforeUnmount(() => {
   .lp-nav__mobile { display: flex; }
   .lp-hero__inner { padding-top: calc(var(--lp-nav-h) + 32px); padding-bottom: 64px; gap: 28px; }
   .lp-hero__foot { flex-direction: column; align-items: flex-start; }
-  .lp-feature-hero { padding: 32px 24px; min-height: 0; }
-  .lp-feature-hero__visual { padding: 0 0 24px; }
   .lp-detail__inner { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .lp-detail__inner.is-reverse .lp-detail__text { order: 1; }
   .lp-detail__inner.is-reverse .lp-detail__visual { order: 2; }
@@ -879,7 +881,10 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 600px) {
   .lp-container { width: min(1200px, 100% - 32px); }
-  .lp-grid-4 { grid-template-columns: minmax(0, 1fr); }
+  .lp-main { padding: 12px; border-radius: 24px; }
+  .lp-main__text { padding: 28px 12px 116px; }
+  .lp-main__text h3 { font-size: clamp(1.35rem, 6.9vw, 1.7rem); }
+  .lp-tiles { grid-template-columns: minmax(0, 1fr); gap: 36px; margin: 32px 0 56px; }
   .lp-hero__title { font-size: 2.3rem; }
   .lp-cta { height: 52px; }
   .lp-plan__actions { flex-direction: column; align-items: stretch; }
@@ -889,13 +894,6 @@ onBeforeUnmount(() => {
 <style>
 /* 以下規則套用於以 render function 建立的內嵌元件（ScreenFrame / ShotCarousel）：
    scoped 屬性不會加到這些元素上，因此改為非 scoped、以 .lp 前綴限制範圍 */
-.lp .lp-showcase__desktop { width: 100%; transform: rotate(-3deg); transition: transform .4s ease; }
-.lp .lp-showcase__mobile { position: absolute; right: 0; bottom: 0; width: 132px !important; border-width: 6px !important; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
-.lp .lp-feature-hero:hover .lp-showcase__desktop { transform: rotate(-2deg) translateY(-6px); }
-.lp .lp-card__shot .lp-frame { box-shadow: 0 12px 30px rgba(0,0,0,.12); border-radius: 12px 12px 0 0; }
-.lp .lp-card__shot .lp-frame--mobile { width: 150px; border-radius: 22px 22px 0 0; border-bottom: 0; }
-.lp .lp-card__shot .lp-frame--mobile .lp-frame__img,
-.lp .lp-card__shot .lp-frame--mobile .lp-frame__placeholder { border-radius: 18px 18px 0 0; max-height: 200px; object-fit: cover; object-position: top; }
 .lp .lp-frame { position: relative; width: 100%; max-width: 100%; min-width: 0; border-radius: 14px; overflow: hidden; background: #0F172A; box-shadow: 0 24px 60px rgba(0,0,0,.25); box-sizing: border-box; }
 .lp .lp-frame--desktop .lp-frame__bar { height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 12px; background: #1E293B; }
 .lp .lp-frame--desktop .lp-frame__bar i { width: 9px; height: 9px; border-radius: 50%; background: #475569; }
@@ -923,8 +921,4 @@ onBeforeUnmount(() => {
 .lp .lp-shots__dots { display: flex; justify-content: center; gap: 8px; margin-top: 14px; }
 .lp .lp-shots__dot { width: 8px; height: 8px; border-radius: 999px; border: 0; background: #D1D5DB; cursor: pointer; padding: 0; transition: width .25s ease, background .25s ease; }
 .lp .lp-shots__dot.is-active { width: 24px; background: var(--lp-primary); }
-@media (max-width: 959px) {
-  .lp .lp-showcase__desktop { transform: none; }
-  .lp .lp-showcase__mobile { display: none; }
-}
 </style>

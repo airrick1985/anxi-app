@@ -450,7 +450,7 @@
                 </ul>
               </article>
             </div>
-            <p class="dk-plans__foot dk-in" style="--d: 8">以上金額未含稅｜公司多人訂閱、大量戶別另有優惠</p>
+            <p class="dk-plans__foot dk-in" style="--d: 8">以上金額未含稅｜大量戶別另有優惠</p>
           </template>
 
           <!-- ============ 開始試用 ============ -->

@@ -7,10 +7,10 @@
 export const PRODUCT_PLANS = {
   sales: {
     pricing: [
-      { name: '彈性月繳方案', subName: '單一帳號費用', price: 'NT$ 2,500', unit: '月', desc: '適合短期專案或小型團隊，資金運用更靈活。', isRecommended: false },
-      { name: '超值年繳優惠', subName: '單一帳號費用', price: 'NT$ 25,000', unit: '年', priceNote: '平均每月僅 NT$ 2,083', desc: '一次訂閱享整年優惠，現省 NT$ 5,000！', badge: '年度首選', isRecommended: true },
+      { name: '企業專案', subName: '公司團隊', price: 'NT$ 20,000', unit: '月', priceNote: '單一建案費用', desc: '適合中大型建案與銷售團隊使用。', isRecommended: true },
+      { name: '個人專案', subName: '小型團隊或建案', price: '請洽詢報價', unit: '', desc: '依實際需求報價，歡迎洽詢。', isRecommended: false },
     ],
-    notes: ['訂閱費為一個帳號費用，帳號無法共用。', '公司多人訂閱另有優惠，請聯繫我們。', '以上金額未含稅。'],
+    notes: ['以上金額未含稅。'],
   },
   customer: {
     pricing: [

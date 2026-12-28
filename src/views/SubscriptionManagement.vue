@@ -311,7 +311,10 @@
             <v-col cols="12" sm="6">
               <div class="text-caption text-medium-emphasis mb-1">建案圖示</div>
               <div class="d-flex align-center flex-wrap ga-2">
-                <v-avatar v-if="iconPreviewUrl" size="56" rounded><v-img :src="iconPreviewUrl" cover></v-img></v-avatar>
+                <button v-if="iconPreviewUrl" type="button" class="icon-thumb" title="放大檢視" @click="iconViewerOpen = true">
+                  <v-avatar size="56" rounded><v-img :src="iconPreviewUrl" cover></v-img></v-avatar>
+                  <span class="icon-thumb-zoom"><v-icon size="14">mdi-magnify-plus-outline</v-icon></span>
+                </button>
                 <UploadDropZone accept="image/png,image/jpeg,image/gif" :multiple="false" @files="onIconFiles" />
                 <v-btn v-if="fileToUpload" icon="mdi-close" size="small" variant="text" @click="fileToUpload = null"></v-btn>
               </div>
@@ -387,6 +390,8 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <AttachmentViewer v-model="iconViewerOpen" :items="iconViewerItems" />
 
     <v-dialog v-model="deleteDialog" persistent max-width="400">
       <v-card>
@@ -487,10 +492,12 @@ import ServiceCaseDialog from '@/components/subscription/ServiceCaseDialog.vue';
 import QuoteRecordList from '@/components/subscription/QuoteRecordList.vue';
 import QuoteSettingsDialog from '@/components/subscription/QuoteSettingsDialog.vue';
 import AttachmentField from '@/components/subscription/AttachmentField.vue';
+import AttachmentViewer from '@/components/subscription/AttachmentViewer.vue';
 import UploadDropZone from '@/components/subscription/UploadDropZone.vue';
 import BillToSuggest from '@/components/subscription/BillToSuggest.vue';
 import { mergeQuoteSettings } from '@/components/subscription/quoteDefaults';
 import { prepareImageForUpload } from '@/utils/canvasCompress';
+import { fileExtension } from '@/utils/attachmentFile';
 
 const userStore = useUserStore();
 const adminKey = computed(() => userStore.user?.key);
@@ -959,6 +966,15 @@ const fileToUpload = ref(null);
 const newIconPreview = ref(null);
 const iconPreviewUrl = computed(() => newIconPreview.value || editedItem.value.iconUrl);
 
+// 建案圖示放大檢視：剛選的圖是 blob 網址、沒有副檔名，要指定 contentType 才會當圖片開
+const iconViewerOpen = ref(false);
+const iconViewerItems = computed(() => {
+  const url = iconPreviewUrl.value;
+  if (!url) return [];
+  const ext = fileExtension(newIconPreview.value ? fileToUpload.value : { url }) || 'png';
+  return [{ name: `${editedItem.value.projectName || ''}建案圖示.${ext}`, url, contentType: 'image/*' }];
+});
+
 watch(fileToUpload, (newFile) => {
   if (newIconPreview.value) {
     URL.revokeObjectURL(newIconPreview.value);
@@ -1298,6 +1314,34 @@ async function confirmDelete() {
   font-weight: 700;
   color: #004383;
   margin-top: 8px;
+}
+
+/* 建案圖示縮圖：點擊放大 */
+.icon-thumb {
+  position: relative;
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: zoom-in;
+}
+.icon-thumb:focus-visible {
+  outline: 2px solid #004383;
+  outline-offset: 2px;
+}
+.icon-thumb-zoom {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
 }
 
 @media (max-width: 959.98px) {
