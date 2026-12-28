@@ -63,13 +63,17 @@ const seed = (overrides = {}) => createFakeDb({
   'userPermissions/noLine': { permissions: { p1: { systems: ['驗屋預約管理-修改'] } } },
   ...overrides,
 });
-const run = async (db, nowMs, fail = () => false, isBlocked = async () => false) => {
+const run = async (db, nowMs, fail = () => false, isBlocked = async () => false, friends = [], strangers = []) => {
   const sent = [];
   await runReminders({
     db, nowMs, token: 'token', adminLineId: ' Urick ', isBlocked,
+    getProjectToken: async name => (name ? `token:${name}` : null),
+    // friends：已加建案帳號；strangers：沒加系統通知帳號
+    checkFriend: async (token, to) => (token === 'token' ? !strangers.includes(to) : friends.includes(to)),
     push: async (token, to, message, options) => {
-      if (fail(to)) throw new Error('line down');
-      sent.push({ to, message, options });
+      const error = fail(to, token);
+      if (error) throw error instanceof Error ? error : new Error('line down');
+      sent.push({ to, token, message, options });
     },
   });
   return sent;
@@ -113,4 +117,48 @@ test('訊息：按鈕用手機瀏覽器開啟批次管理，批次過多時收�
   assert.equal(message.contents.footer.contents[0].action.uri, 'https://anxismart.com/?openExternalBrowser=1#/inspection-management/p1/rules');
   assert.ok(JSON.stringify(message).includes('另有 2 個批次'));
   assert.ok(message.altText.length <= 400);
+});
+
+const withChannel = () => seed({ 'projects/p1': { name: '甲案', isPublished: false, lineChannelAccessTokenSecretName: 'P1' } });
+const route = sent => Object.fromEntries(sent.map(item => [item.to, item.token]));
+
+test('已加建案驗屋帳號的人由該帳號發，其他人由系統通知帳號發，每人一則', async () => {
+  const db = withChannel();
+  const sent = await run(db, at('2026-12-28T10:02:00'), undefined, undefined, ['Ustaff']);
+  assert.equal(sent.length, 3);
+  assert.deepEqual(route(sent), { Ustaff: 'token:P1', Uadmin: 'token', Urick: 'token' });
+  assert.equal(db.store.get(logIds(db)[0]).projectChannelCount, 1);
+});
+
+test('建案沒設定驗屋帳號時全部由系統通知帳號發', async () => {
+  const sent = await run(seed(), at('2026-12-28T10:02:00'), undefined, undefined, ['Ustaff']);
+  assert.deepEqual([...new Set(sent.map(item => item.token))], ['token']);
+});
+
+test('建案帳號被 LINE 拒絕時改用系統通知帳號；沒有回應時不換帳號，避免重複', async () => {
+  const now = at('2026-12-28T10:02:00');
+  const rejected = Object.assign(new Error('quota'), { response: { status: 429 } });
+  const viaProject = error => (to, token) => (token === 'token:P1' ? error : false);
+  const retried = await run(withChannel(), now, viaProject(rejected), undefined, ['Ustaff']);
+  assert.deepEqual(route(retried), { Ustaff: 'token', Uadmin: 'token', Urick: 'token' });
+  const db = withChannel();
+  const timedOut = await run(db, now, viaProject(new Error('timeout')), undefined, ['Ustaff']);
+  assert.deepEqual(timedOut.map(item => item.to).sort(), ['Uadmin', 'Urick']);
+  assert.equal(db.store.get(logIds(db)[0]).failedCount, 1);
+});
+
+test('兩邊都沒加好友的人不發送，紀錄標示人數且不重試；查不出好友狀態時仍由系統通知帳號發', async () => {
+  const db = withChannel();
+  const now = at('2026-12-28T10:02:00');
+  const sent = await run(db, now, undefined, undefined, ['Ustaff'], ['Uadmin']);
+  assert.deepEqual(route(sent), { Ustaff: 'token:P1', Urick: 'token' });
+  const log = db.store.get(logIds(db)[0]);
+  assert.deepEqual([log.recipientCount, log.projectChannelCount, log.systemChannelCount, log.notFriendCount, log.failedCount], [3, 1, 1, 1, 0]);
+  assert.deepEqual(await run(db, now + 5 * MIN), []);
+  const unknown = [];
+  await runReminders({
+    db: withChannel(), nowMs: now, token: 'token', isBlocked: async () => false,
+    getProjectToken: async () => 'token:P1', checkFriend: async () => null, push: async (token, to) => { unknown.push([to, token]); },
+  });
+  assert.deepEqual(unknown.sort(), [['Uadmin', 'token'], ['Ustaff', 'token']]);
 });

@@ -3,8 +3,11 @@
  *
  * 批次開放前一天、開放當下，若建案的預約總開關（projects.isPublished）仍關閉，
  * 通知系統管理員與該建案有「驗屋預約管理-修改」權限的人。每個批次的每個時間點只發一次。
+ * 優先由建案的驗屋官方帳號（projects.lineChannelAccessTokenSecretName）發送；沒設定，或收件人沒加它好友時，
+ * 改由系統通知帳號（ANXISMART_LINE_CRM_TOKEN）發送。每人只收一則。
  * 只看總開關；定時開關（enableScheduledPublish）關閉的時段可能是刻意安排，不發提醒。
  */
+const axios = require('axios');
 const { Firestore, FieldPath } = require('@google-cloud/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { parseBatchDate } = require('./bookingVisibility');
@@ -116,7 +119,53 @@ async function claim(ref, data) {
   }
 }
 
-async function remindProject(db, projectDoc, { nowMs, token, adminLineId, push, isBlocked }) {
+/** 建案驗屋官方帳號的憑證；沒設定或讀不到時回傳 null */
+async function loadProjectToken(secretName) {
+  if (!secretName) return null;
+  try {
+    const { SecretManagerServiceClient } = require('@google-cloud/secret-manager');
+    const [version] = await new SecretManagerServiceClient().accessSecretVersion({
+      name: `projects/${process.env.GCLOUD_PROJECT}/secrets/${secretName}/versions/latest`,
+    });
+    return version.payload.data.toString('utf8').trim() || null;
+  } catch (error) {
+    console.warn(`[bookingClosedReminder] 讀不到建案 LINE 憑證 ${secretName}:`, error.message);
+    return null;
+  }
+}
+
+/** 收件人是否加了該帳號好友，查不出來回傳 null。推播給非好友時 LINE 不會回報錯誤，要先用個人資料查詢判斷（404 為非好友） */
+async function isFriend(token, lineId) {
+  try {
+    await axios.get(`https://api.line.me/v2/bot/profile/${encodeURIComponent(lineId)}`, {
+      headers: { Authorization: `Bearer ${token}` }, timeout: 10000,
+    });
+    return true;
+  } catch (error) {
+    if (error.response?.status === 404) return false;
+    console.warn('[bookingClosedReminder] 查詢好友狀態失敗:', error.response?.status || error.message);
+    return null;
+  }
+}
+
+/** 發給一位收件人，回傳使用的帳號：'project' 建案驗屋帳號、'system' 系統通知帳號、'none' 兩邊都沒加好友，沒有發送 */
+async function sendTo(lineId, message, { projectToken, token, seed, push, checkFriend }) {
+  if (projectToken && await checkFriend(projectToken, lineId)) {
+    try {
+      await push(projectToken, lineId, message, { retryKey: lineRetryKey(`${seed}|project|${lineId}`) });
+      return 'project';
+    } catch (error) {
+      // 沒有回應時可能其實已送達，不換帳號重發；LINE 明確拒絕（例如當月則數用完）才改用系統通知帳號
+      if (!error.response) throw error;
+      console.warn('[bookingClosedReminder] 建案帳號發送失敗，改用系統通知帳號:', error.response.status);
+    }
+  }
+  if (await checkFriend(token, lineId) === false) return 'none';
+  await push(token, lineId, message, { retryKey: lineRetryKey(`${seed}|${lineId}`) });
+  return 'system';
+}
+
+async function remindProject(db, projectDoc, { nowMs, token, adminLineId, push, isBlocked, getProjectToken, checkFriend }) {
   const projectId = projectDoc.id;
   const project = projectDoc.data();
   const deletedItems = new Set((project.bookingMenu || []).filter(item => item.deleted).map(item => item.title));
@@ -144,23 +193,29 @@ async function remindProject(db, projectDoc, { nowMs, token, adminLineId, push, 
     const lineIds = await loadLineIds(db, projectId, adminLineId);
     const message = buildMessage({ projectId, projectName: project.name || projectId, stage, items: claimed });
     const seed = claimed.map(item => item.ref.id).join('|');
-    const results = await Promise.allSettled(lineIds.map(id => push(token, id, message, { retryKey: lineRetryKey(`${seed}|${id}`) })));
+    const projectToken = await getProjectToken(project.lineChannelAccessTokenSecretName);
+    const results = await Promise.allSettled(lineIds.map(id => sendTo(id, message, { projectToken, token, seed, push, checkFriend })));
     const failed = results.filter(result => result.status === 'rejected');
+    const countOf = channel => results.filter(result => result.value === channel).length;
+    const counts = { recipientCount: lineIds.length, projectChannelCount: countOf('project'), systemChannelCount: countOf('system'), notFriendCount: countOf('none'), failedCount: failed.length };
     failed.forEach(({ reason }) => console.error(`[bookingClosedReminder] ${projectId} 發送失敗:`, reason?.response?.data || reason?.message));
-    console.log(`[bookingClosedReminder] ${projectId} ${stage}：批次 ${claimed.length} 個，發送 ${lineIds.length - failed.length}／${lineIds.length} 人`);
+    console.log(`[bookingClosedReminder] ${projectId} ${stage}：批次 ${claimed.length} 個`, JSON.stringify(counts));
     // 全部失敗時移除紀錄，下次排程在補發時間內重試
     const allFailed = lineIds.length > 0 && failed.length === lineIds.length;
     await Promise.all(claimed.map(({ ref }) => (allFailed
       ? ref.delete()
-      : ref.update({ recipientCount: lineIds.length, failedCount: failed.length }))));
+      : ref.update(counts))));
   }
 }
 
-async function runReminders({ db, nowMs = Date.now(), token, adminLineId = '', push = pushLine, isBlocked = shouldBlockOutbound }) {
+async function runReminders({
+  db, nowMs = Date.now(), token, adminLineId = '',
+  push = pushLine, isBlocked = shouldBlockOutbound, getProjectToken = loadProjectToken, checkFriend = isFriend,
+}) {
   const projects = await db.collection('projects').where('isPublished', '==', false).get();
   for (const projectDoc of projects.docs) {
     try {
-      await remindProject(db, projectDoc, { nowMs, token, adminLineId, push, isBlocked });
+      await remindProject(db, projectDoc, { nowMs, token, adminLineId, push, isBlocked, getProjectToken, checkFriend });
     } catch (error) {
       console.error(`[bookingClosedReminder] ${projectDoc.id} 處理失敗:`, error.message);
     }
