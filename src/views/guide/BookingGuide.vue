@@ -158,7 +158,7 @@
           <div class="g-table-wrap">
             <table class="g-table">
               <tbody>
-                <tr><td class="g-nowrap"><span class="g-tag ok">自動儲存</span></td><td>新增、改名、刪除項目或方式；額外欄位「暫存設定」</td></tr>
+                <tr><td class="g-nowrap"><span class="g-tag ok">自動儲存</span></td><td>新增、改名、刪除項目或方式；額外欄位「暫存設定」；系統開放狀態、客戶可見、批次開放</td></tr>
                 <tr><td class="g-nowrap"><span class="g-tag warn">按儲存設定</span></td><td>拖曳排序、編輯人員、名額群組</td></tr>
               </tbody>
             </table>
@@ -647,10 +647,10 @@
           <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>一般與狀態設定</span></div>
 
           <ol class="g-steps">
-            <li>「系統開放狀態」切到「<b>預約系統啟用中</b>」。</li>
+            <li>「系統開放狀態」切到「<b>預約系統啟用中</b>」，切換後立即生效，不用按儲存。</li>
             <li>（選用）勾「啟用定時開關預約系統」，設定自動開啟、關閉時間。總開關要先打開，排程才有效。</li>
             <li>建議打開「<b>啟用驗證碼機制</b>」，避免客戶選錯戶。</li>
-            <li>按「<b>儲存設定</b>」。</li>
+            <li>改了定時或驗證碼，按「<b>儲存設定</b>」。</li>
             <li>複製「預約系統網址」，或按「<b>產生網址 QR Code</b>」下載圖片。</li>
           </ol>
 
@@ -680,6 +680,7 @@
             <li><i class="mdi mdi-check-circle"></i>批次：開放中（在預約開放時間內，或手動開放）</li>
             <li><i class="mdi mdi-check-circle"></i>戶別：預約系統開關打開，且已填批次代號</li>
           </ul>
+          <div class="g-warn"><b>忘記打開系統時：</b>批次管理上方會出現紅色提示，按「<b>立即開啟</b>」即可；批次狀態會顯示「系統關閉中」。批次開放前一天和開放當下仍未開啟，會發 LINE 給系統管理員和有「驗屋預約管理-修改」權限的人（晚上 10 點到早上 8 點之間的提醒，延到早上 8 點發）。</div>
 
           <h3>驗證碼怎麼比對</h3>
           <ul class="g-list">

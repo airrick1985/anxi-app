@@ -3230,10 +3230,10 @@ export async function updateBookingItemVisibility(projectId, itemTitle, visible)
   }
 }
 
-// 後台只同步可見性，避免覆蓋編輯中的其他頁面設定。
-export function subscribeBookingItemVisibility(projectId, onChange, onError) {
+// 後台即時同步切換就生效的設定（項目客戶可見、預約系統總開關）；其他欄位由呼叫端略過，避免覆蓋編輯中的內容。
+export function subscribeBookingProject(projectId, onChange, onError) {
   return onSnapshot(doc(db, 'projects', projectId), snapshot => {
-    if (snapshot.exists()) onChange(snapshot.data().pageSettingsByItem || {});
+    if (snapshot.exists()) onChange(snapshot.data());
   }, onError);
 }
 

@@ -37,12 +37,13 @@
 
 
 
-// 客戶官方 LINE 的函式：LINE 平台與客戶都在等回應，冷啟動時只載入需要的模組，不載入整份 index.js（約 5 秒）
+// 客戶官方 LINE 的函式：LINE 平台與客戶都在等回應，冷啟動時只載入需要的模組，不載入整份 index.js（約 5 秒）；排程類小函式也比照
 // FUNCTION_TARGET 只有在雲端執行時才有值，部署分析與本機載入時仍會匯出全部函式
 const LIGHT_MODULES = {
   './customerLine': ['customerLineBinding', 'customerLineWebhook', 'customerLineProcessEvent', 'applyCustomerCardToSales'],
   './payments': ['paymentRecordsApi'],
   './customerCare': ['customerCareApi', 'customerCarePortal', 'customerCareFile', 'customerCareSchedule'],
+  './bookingClosedReminder': ['bookingClosedReminder'],
 };
 const lightModule = Object.keys(LIGHT_MODULES).find(path => LIGHT_MODULES[path].includes(process.env.FUNCTION_TARGET));
 if (lightModule) {
@@ -32173,6 +32174,9 @@ exports.onSalesParkingRebound = parkingMoveOut.onSalesParkingRebound;
 const bookingVisibility = require('./bookingVisibility');
 exports.openBookingItemOnBatchWrite = bookingVisibility.openBookingItemOnBatchWrite;
 exports.openScheduledBookingItems = bookingVisibility.openScheduledBookingItems;
+
+// 批次開放前一天與開放當下，預約總開關仍關閉時發 LINE 提醒。
+exports.bookingClosedReminder = require('./bookingClosedReminder').bookingClosedReminder;
 
 // 排程更新（指定時間更新資料）：調價／Excel 排程、每分鐘執行到期排程
 const scheduledUpdates = require('./scheduledUpdates');

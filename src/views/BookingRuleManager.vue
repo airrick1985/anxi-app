@@ -33,6 +33,17 @@
 
         <v-window v-model="activeTab" :touch="false">
           <v-window-item value="batches" class="pa-4">
+            <v-alert v-if="systemClosedAlert" :color="systemClosedAlert === 'off' ? 'error' : 'warning'"
+              variant="flat" density="compact" icon="mdi-power" class="mb-3">
+              <div class="d-flex flex-wrap align-center ga-2">
+                <span class="font-weight-bold">
+                  {{ systemClosedAlert === 'off' ? '預約系統已關閉，客戶無法預約' : '不在定時開關的開放時間內，客戶無法預約' }}
+                </span>
+                <v-btn v-if="systemClosedAlert === 'off'" size="small" variant="flat" color="white"
+                  :loading="bookingSystemSaving" @click="setBookingSystemOpen(true)">立即開啟</v-btn>
+                <v-btn v-else size="small" variant="flat" color="white" @click="goSystemSettings">查看設定</v-btn>
+              </div>
+            </v-alert>
             <v-alert v-if="batchQuotaAlerts.length" type="warning" variant="tonal" density="compact"
               icon="mdi-calendar-alert" class="mb-3">
               <div class="d-flex flex-wrap align-center ga-2">
@@ -324,9 +335,10 @@
                             <div class="text-h6 font-weight-bold">系統開放狀態</div>
                             <div class="text-caption text-grey-darken-1">總開關必須開啟，排程設定才會生效</div>
                           </div>
-                          <v-switch v-model="projectSettings.isPublished"
+                          <v-switch :model-value="projectSettings.isPublished"
                             :label="projectSettings.isPublished ? '預約系統啟用中' : '預約系統已關閉'" color="success" hide-details
-                            inset></v-switch>
+                            inset :loading="bookingSystemSaving ? 'success' : false" :disabled="bookingSystemSaving"
+                            @update:model-value="toggleBookingSystem"></v-switch>
                         </div>
 
                         <v-divider class="my-4"></v-divider>
@@ -3148,6 +3160,10 @@
     <BatchQuotaAlertDialog v-model="quotaAlert.show" :mode="quotaAlert.mode" :batch-label="quotaAlert.label"
       :issues="quotaAlert.issues" @confirm="resolveQuotaAlert(true)" @edit="editFromQuotaAlert" />
 
+    <!-- 預約系統總開關：關閉前確認、開放批次後詢問 -->
+    <BookingSystemDialog v-model="systemDialog.show" :mode="systemDialog.mode" :batch-label="systemDialog.batchLabel"
+      @confirm="resolveSystemDialog(true)" />
+
     <!-- 名額測試（超級管理員） -->
     <BookingQuotaTestDialog v-if="isSuperAdmin" v-model="isQuotaTestOpen" :batch="quotaTestBatch"
       :batches="bookingBatches" :project-id="projectId" :project-name="projectName" />
@@ -3172,6 +3188,8 @@ import BookingQuotaTestDialog from '@/components/BookingQuotaTestDialog.vue';
 import BatchQuotaAlertDialog from '@/components/BatchQuotaAlertDialog.vue';
 import BatchQuotaTable from '@/components/booking/BatchQuotaTable.vue';
 import { planSave } from '@/utils/batchQuotaTable';
+import BookingSystemDialog from '@/components/booking/BookingSystemDialog.vue';
+import { batchOpenAt, blockedBatchesReason, systemClosedReason } from '@/utils/bookingSystemStatus';
 import { batchIssues, checkBatchQuota, countAssignedUnits } from '@/utils/batchQuotaHealth';
 import InspProjectSettings from '@/views/admin/InspProjectSettings.vue';
 import inspCategoriesItems from '@/views/admin/inspCategoriesItems.vue';
@@ -3192,7 +3210,7 @@ import { BOOKING_FIELD_LABEL_GROUPS, ensureFieldLabelsShape, getDefaultLabel } f
 import {
   updateProjectSettings,
   updateBookingItemVisibility,
-  subscribeBookingItemVisibility,
+  subscribeBookingProject,
   fetchProjectConfig,
   checkDateConflicts,
   saveBatchWithRules,
@@ -3948,12 +3966,77 @@ async function setBatchOpenMode(item, mode) {
   }
   const actionText = { auto: '改為依時間開放', open: '已手動開放', closed: '已手動截止' }[mode];
   showSnackbar(`${label}${actionText}${visibilityNote}，立即生效`);
+  if (mode === 'open') askOpenBookingSystem(label);
 }
 
-// 只同步可見欄位，保留尚未儲存的頁面文字、附件與其他設定。
+// --- 預約系統總開關（projects.isPublished）：切換後立即儲存，不隨「儲存設定」寫入 ---
+const bookingSystem = ref(null); // 資料庫目前的總開關與定時開關，不含畫面上未儲存的修改；null 為尚未讀到
+const bookingSystemSaving = ref(false);
+const systemDialog = reactive({ show: false, mode: 'open', batchLabel: '' });
+let systemDialogResolve = null;
+const systemClosedAlert = computed(() => blockedBatchesReason(bookingBatches.value, bookingSystem.value));
+watch(projectId, () => { bookingSystem.value = null; });
+
+function resolveSystemDialog(result) {
+  const resolve = systemDialogResolve;
+  systemDialogResolve = null;
+  systemDialog.show = false;
+  if (resolve) resolve(result);
+}
+watch(() => systemDialog.show, (show) => { if (!show) resolveSystemDialog(false); });
+
+function confirmSystemDialog(mode, batchLabel = '') {
+  resolveSystemDialog(false);
+  Object.assign(systemDialog, { mode, batchLabel, show: true });
+  return new Promise(resolve => { systemDialogResolve = resolve; });
+}
+
+async function setBookingSystemOpen(open) {
+  if (bookingSystemSaving.value) return false;
+  bookingSystemSaving.value = true;
+  try {
+    const res = await updateProjectSettings(projectId.value, { isPublished: open });
+    if (res.status !== 'success') throw new Error(res.message);
+    projectSettings.value.isPublished = open;
+    if (bookingSystem.value) bookingSystem.value = { ...bookingSystem.value, isPublished: open };
+    showSnackbar(open ? '預約系統已開啟，立即生效' : '預約系統已關閉，立即生效');
+    return true;
+  } catch (err) {
+    showSnackbar(`儲存失敗: ${err.message || '未知錯誤'}`, 'error');
+    return false;
+  } finally {
+    bookingSystemSaving.value = false;
+  }
+}
+
+async function toggleBookingSystem(value) {
+  const open = value === true;
+  projectSettings.value.isPublished = open; // 先更新畫面，取消或儲存失敗時還原
+  const saved = (open || await confirmSystemDialog('close')) && await setBookingSystemOpen(open);
+  if (!saved) projectSettings.value.isPublished = bookingSystem.value ? bookingSystem.value.isPublished === true : !open;
+}
+
+// 開放或儲存批次後，總開關還關著就詢問是否一併開啟
+async function askOpenBookingSystem(batchLabel) {
+  if (systemClosedReason(bookingSystem.value) !== 'off') return;
+  if (await confirmSystemDialog('open', batchLabel)) await setBookingSystemOpen(true);
+}
+
+function goSystemSettings() {
+  activeTab.value = 'settings';
+  settingsSubTab.value = 'general';
+}
+
+// 只同步切換就生效的欄位，保留尚未儲存的頁面文字、附件與其他設定。
 watch([projectId, isLoading], ([id, loading], _previous, onCleanup) => {
   if (!id || loading) return;
-  const unsubscribe = subscribeBookingItemVisibility(id, settingsByItem => {
+  const unsubscribe = subscribeBookingProject(id, project => {
+    // 總開關以資料庫為準：讀取設定的 API 在定時開關時間外會回傳關閉
+    const { isPublished, enableScheduledPublish, publishStartTime, publishEndTime } = project;
+    bookingSystem.value = { isPublished, enableScheduledPublish, publishStartTime, publishEndTime };
+    projectSettings.value.isPublished = isPublished === true;
+
+    const settingsByItem = project.pageSettingsByItem || {};
     const titles = new Set([
       ...Object.keys(projectSettings.value.pageSettingsByItem || {}),
       ...Object.keys(settingsByItem),
@@ -3964,8 +4047,8 @@ watch([projectId, isLoading], ([id, loading], _previous, onCleanup) => {
         settingsByItem[title]?.visibleToCustomer !== false;
     }
   }, error => {
-    console.error('預約項目可見性同步失敗:', error);
-    showSnackbar('對外顯示狀態同步失敗，請重新整理頁面確認最新狀態。', 'error');
+    console.error('預約系統開放狀態同步失敗:', error);
+    showSnackbar('開放狀態同步失敗，請重新整理頁面確認最新狀態。', 'error');
   });
   onCleanup(unsubscribe);
 });
@@ -6796,10 +6879,13 @@ async function executeSave() {
     }
     isBatchDialogVisible.value = false;
     const savedBookingType = currentBatchTypeRaw.value;
+    const savedLabel = `${savedBookingType}（${editedBatch.value.batchCode ?? ''}）`;
+    const willOpen = batchOpenAt(editedBatch.value) !== null; // 已截止的批次不必詢問
 
     await loadDataForProject();
     // 批次儲存成功後，若所屬項目沒有預約方式則提醒（重新載入時若已跳出列表提醒則不覆蓋）
     if (!noMethodDialog.show) showNoMethodDialog([savedBookingType]);
+    if (willOpen && !noMethodDialog.show) askOpenBookingSystem(savedLabel);
   } catch (error) {
     showSnackbar(`儲存失敗: ${error.message || '未知錯誤'}`, 'error');
   } finally {
@@ -6842,8 +6928,12 @@ function saveApplicationEnd() {
 }
 
 function getBatchStatus(item) {
+  // 預約系統關閉時客戶約不到，不可顯示「開放中」
+  const opened = text => (systemClosedReason(bookingSystem.value)
+    ? { text: '系統關閉中', color: 'red-darken-1' }
+    : { text, color: 'green' });
   // 手動開放／截止優先於預約開放區間
-  if (item.openOverride === 'open') return { text: '開放中（手動）', color: 'green' };
+  if (item.openOverride === 'open') return opened('開放中（手動）');
   if (item.openOverride === 'closed') return { text: '已截止（手動）', color: 'red-darken-1' };
   if (!item.applicationStart || !item.applicationEnd) return { text: '時間未設定', color: 'grey-darken-2' };
 
@@ -6870,7 +6960,7 @@ function getBatchStatus(item) {
 
   if (now < start) return { text: '尚未開放', color: 'blue-grey' };
   if (now > end) return { text: '已截止', color: 'red-darken-1' };
-  return { text: '開放中', color: 'green' };
+  return opened('開放中');
 }
 
 
@@ -6921,7 +7011,10 @@ async function saveSettings() {
   }
   isSavingSettings.value = true;
   try {
-    const result = await updateProjectSettings(projectId.value, projectSettings.value);
+    // 總開關切換時已單獨儲存，這裡不寫入，避免用舊畫面的值蓋掉；從未設定過的建案才補上
+    const { isPublished, ...settings } = projectSettings.value;
+    if (bookingSystem.value && bookingSystem.value.isPublished === undefined) settings.isPublished = isPublished === true;
+    const result = await updateProjectSettings(projectId.value, settings);
     if (result.status === 'success') {
       showSnackbar("設定儲存成功！", 'success');
 

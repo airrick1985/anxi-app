@@ -81,5 +81,6 @@ exports.openScheduledBookingItems = onSchedule({
   }
 });
 
+exports.parseBatchDate = parseBatchDate;
 exports.openingKey = openingKey;
 exports.openBatchVisibility = openBatchVisibility;
