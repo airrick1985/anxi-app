@@ -321,7 +321,7 @@ function getAuthenticatedDriveClient() {
 // ✓ END: 新增輔助函式
 
 // (您原有的 forgotPasswordSender 函式，保持不變)
-exports.forgotPasswordSender = onCall({ region: "asia-east1", secrets: gmailSecrets }, async (request) => {
+exports.forgotPasswordSender = onCall({ region: "asia-east1", secrets: gmailSecrets, memory: "512MiB" }, async (request) => {
   const db = new Firestore({ databaseId: 'anxi-app' });
   const userPhone = request.data.key;
   if (!userPhone) {
@@ -11893,7 +11893,7 @@ async function executeReminderForProject(projectId, selectedLineIds = null, isTe
  * @param {string} projectId - 建案 ID
  * @returns {Promise<object>} - 按 type 分組的選項物件
  */
-exports.getInspectionOptions = onCall(async (request) => {
+exports.getInspectionOptions = onCall({ memory: "512MiB" }, async (request) => {
   // ✓ 從 request.data 取得 projectId
   const { projectId } = request.data;
   const functionName = `getInspectionOptions (Project: ${projectId})`; // ✓ Log 名稱
@@ -12874,7 +12874,7 @@ exports.updateInspectionRecordField = onCall({ region: "asia-east1" }, async (re
  * @param {object} payload - 包含要更新的所有欄位的物件
  * @returns {Promise<object>} - { status: 'success' } 或 { status: 'error', message: '...' }
  */
-exports.updateInspectionRecord = onCall({ region: "asia-east1" }, async (request) => {
+exports.updateInspectionRecord = onCall({ region: "asia-east1", memory: "512MiB" }, async (request) => {
   // 從 request.data 中解構出前端傳來的參數
   const { recordId, payload } = request.data;
   const functionName = `updateInspectionRecord (Record: ${recordId})`; // 用於 Log
@@ -27865,7 +27865,7 @@ async function _getGoogleSheetClient() {
 exports.listGoogleSheets = onCall({
   region: "asia-east1",
   cors: true,
-  memory: "256MiB",
+  memory: "512MiB",
   timeoutSeconds: 30,
 }, async (request) => {
   const { spreadsheetInput } = request.data;
@@ -31075,7 +31075,7 @@ exports.onCustomFormSubmissionWrite = onDocumentWritten({
  * 3. 取得父資料夾原名並重命名為 `${原名}-${operatorName}-(作廢)`。
  * 4. 從 Firestore `households` 文件中移除該 URL。
  */
-exports.deprecateInspectionReport = onCall({ region: "asia-east1", secrets: driveSecrets }, async (request) => {
+exports.deprecateInspectionReport = onCall({ region: "asia-east1", secrets: driveSecrets, memory: "512MiB" }, async (request) => {
   const { projectId, unitId, fileUrl, operatorName } = request.data;
   const functionName = `deprecateInspectionReport (Project: ${projectId}, Unit: ${unitId})`;
 
