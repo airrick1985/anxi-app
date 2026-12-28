@@ -10083,6 +10083,13 @@ export async function customerCareApi(payload) {
   return result.data;
 }
 
+/** 帳號申請與審核（functions/accountRequests）：請用 utils/accountRequest.js 的 applyCall、reviewCall */
+export async function accountRequestApi(payload) {
+  const fn = httpsCallable(functions, 'accountRequestApi', { timeout: 65000 });
+  const result = await fn(payload);
+  return result.data;
+}
+
 /** 客戶自助查詢（#/my-home/{建案}）：以客戶的 LINE 身分驗證 */
 export async function customerCarePortalApi(payload) {
   const fn = httpsCallable(functions, 'customerCarePortal', { timeout: 120000 });

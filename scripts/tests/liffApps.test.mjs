@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { isLeadLiffLaunch, readLeadReportId, legacyLeadReportRedirect, pendingLeadReportCallback } from '../../src/utils/leadReportLink.js';
-import { careLoginRedirectUri, findLiffLaunch, liffLaunchUrl, myHomeLoginRedirectUri, paymentDueLoginRedirectUri, LIFF_IDS } from '../../src/utils/liffApps.js';
+import { accountApplyLoginRedirectUri, accountApplyUrl, accountReviewLoginRedirectUri, careLoginRedirectUri, findLiffLaunch, liffLaunchUrl, myHomeLoginRedirectUri, paymentDueLoginRedirectUri, LIFF_IDS } from '../../src/utils/liffApps.js';
 
 // LINE 內開啟賞屋預約：實際 Endpoint + LIFF 放在 hash 的登入憑證（假值）
 const inClientLaunch = 'https://anxismart.com/?liff_path=viewing-reservation-entry#access_token=fake&context_token=fake&feature_token=fake&id_token=fake&client_id=2008257338';
@@ -181,4 +181,28 @@ test('bootstrap 等 LINE 取走 hash 憑證後才改網址並建立主程式', a
   resolveInit();
   await context.done;
   assert.deepEqual(events, [init, '#/viewing-reservation-entry', 'main']);
+});
+
+test('帳號申請：選單連結、LINE 內開啟、登入回跳都能帶到建案與功能；審核通知開到該筆申請', () => {
+  const line = LIFF_IDS.lineBinding;
+  assert.equal(accountApplyUrl({ projectId: 'p1', kind: 'inspection' }), `https://liff.line.me/${line}?applyProject=p1&applyKind=inspection`);
+  assert.equal(accountApplyUrl({ projectId: null, kind: 'inspection' }), `https://liff.line.me/${line}?applyKind=inspection`);
+  const applyRoute = '/account-apply?project=p1&kind=sales';
+  for (const [href, route] of [
+    ['https://anxismart.com/?liff_path=line-binding&liff.state=%3FapplyProject%3Dp1%26applyKind%3Dsales#access_token=fake&context_token=fake', applyRoute],
+    ['https://anxismart.com/?liff_path=line-binding&applyProject=p1&applyKind=sales', applyRoute],
+    [accountApplyLoginRedirectUri('https://anxismart.com', { projectId: 'p1', kind: 'sales' }), applyRoute],
+    [`${accountApplyLoginRedirectUri('https://anxismart.com', { projectId: '', kind: 'inspection' })}&code=c&state=s`, '/account-apply?kind=inspection'],
+    ['https://anxismart.com/?liff_path=line-binding&liff.state=%3FaccountReview%3Dabc#access_token=fake', '/account-review/abc'],
+    [accountReviewLoginRedirectUri('https://anxismart.com', 'abc'), '/account-review/abc'],
+    ['https://anxismart.com/?liff_path=line-binding', '/line-binding'],
+  ]) {
+    assert.deepEqual(findLiffLaunch(href), { liffId: line, route }, href);
+    if (route !== '/line-binding') {
+      const next = new URL(liffLaunchUrl(href.split('#')[0], route));
+      assert.equal(next.hash, `#${route}`);
+      assert.equal(next.searchParams.get('liff_path'), route.slice(1), 'App.vue 依 liff_path 導到同一頁');
+    }
+  }
+  assert.ok(accountApplyLoginRedirectUri('https://anxismart.com', { projectId: 'p1', kind: 'sales' }).startsWith('https://anxismart.com/?liff_path=line-binding'), '回跳網址須以 Endpoint 開頭');
 });

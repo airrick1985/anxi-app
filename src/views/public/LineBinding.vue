@@ -43,6 +43,7 @@
                 <v-btn :loading="isVerifying" :disabled="isVerifying" color="primary" block size="large" class="mt-4" type="submit">
                   驗證手機號碼
                 </v-btn>
+                <v-btn :href="applyUrl" color="primary" block size="large" variant="text" class="mt-2">沒有帳號？申請帳號</v-btn>
               </v-form>
             </div>
 
@@ -121,11 +122,12 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import liff from '@line/liff';
 import { initializeLiff } from '@/utils/liffAuth';
-import { LIFF_IDS } from '@/utils/liffApps';
+import { accountApplyUrl, LIFF_IDS } from '@/utils/liffApps';
 // ✓ 匯入新的 API 函式
 import { verifyUserByPhone, initiateLineBindingVerification, checkLineBindingStatus } from '@/api';
 import { describeBindingError, withBindingRetry } from '@/utils/lineBindingError';
 
+const applyUrl = accountApplyUrl({ kind: 'inspection' });
 const isLoading = ref(true);
 const loadingText = ref('正在初始化...');
 const isVerifying = ref(false);

@@ -37,7 +37,7 @@
           class="mac-form-seg-btn"
           :class="{ 'is-active': currentTab === tab.value }"
           @click="currentTab = tab.value"
-        >{{ tab.label }}</button>
+        >{{ tab.label }}<span v-if="tab.count" class="mac-filter-count um-tab-count">{{ tab.count }}</span></button>
       </div>
     </div>
 
@@ -274,6 +274,14 @@
           </section>
         </div>
       </template>
+
+      <!-- ===== 申請 ===== -->
+      <AccountRequestPanel
+        v-else-if="currentTab === 'requests'"
+        ref="requestPanel"
+        @count="pendingRequests = $event"
+        @approved="loadInitialData({ silent: true })"
+      />
 
       <!-- ===== 角色 ===== -->
       <template v-else-if="currentTab === 'roles' && isSuperAdmin">
@@ -1232,6 +1240,9 @@ import {
   // fetchUserManagementInitialData, // 由 adminStore 處理
 } from '@/api.js';
 import { useToast } from 'vue-toastification';
+import { permissionCategories } from '@/constants/permissionCategories';
+import AccountRequestPanel from '@/components/accountRequest/AccountRequestPanel.vue';
+import { reviewCall } from '@/utils/accountRequest';
 
 // --- Tiptap 相關引入 ---
 import { useEditor, EditorContent } from '@tiptap/vue-3';
@@ -1591,58 +1602,6 @@ const fieldPermissionOptions = [
     { title: '隱藏', value: 'H', color: 'grey' }
 ];
 
-// ✓ [修改]：更新權限分類定義
-const permissionCategories = [
-  {
-    id: 'sales',
-    label: '銷售系統',
-    icon: 'mdi-home-city',
-    color: 'blue-darken-2',
-    tone: '#0071e3',
-    keywords: ['銷控', '報價', '銷售StandBy', '請佣']
-  },
-  {
-    id: 'inspection',
-    label: '驗屋系統',
-    icon: 'mdi-clipboard-check',
-    color: 'teal-darken-2',
-    tone: '#0f8a7e',
-    keywords: ['驗屋', '客變', '戶別資料總表', '交屋結算']
-  },
-  {
-    id: 'signedCustomer', // 要排在「客資管理」前面：依關鍵字比對，「簽約客戶管理」也含有「客戶管理」
-    label: '簽約客戶',
-    icon: 'mdi-account-heart',
-    color: 'green-darken-2',
-    tone: '#248a3d',
-    keywords: ['簽約客戶']
-  },
-  {
-    id: 'customer',
-    label: '客資管理',
-    icon: 'mdi-account-group',
-    color: 'purple-darken-2',
-    tone: '#8a3ffc',
-    keywords: ['客資系統', '貴賓', '客戶管理']
-  },
-  {
-    id: 'admin',
-    label: '後台管理',
-    icon: 'mdi-cog',
-    color: 'blue-grey',
-    tone: '#5b6472',
-    keywords: ['人員', '訂閱', '資料庫']
-  },
-  {
-    id: 'message',
-    label: '訊息通知',
-    icon: 'mdi-email',
-    color: 'amber-darken-4',
-    tone: '#b86a00',
-    keywords: ['訊息', '寄信', '收信', 'LINE AI']
-  }
-];
-
 // ✓ [新增]：將使用者的權限陣列依照分類分組的 Helper 函式
 const getGroupedUserPermissions = (userSystems) => {
   if (!userSystems || userSystems.length === 0) return [];
@@ -1999,11 +1958,19 @@ const tableHeaders = computed(() => {
   return headers;
 });
 
+// --- 帳號申請 ---
+const pendingRequests = ref(0);
+const requestPanel = ref(null);
+const loadPendingRequests = async () => {
+  try { pendingRequests.value = (await reviewCall('count')).pendingCount; } catch (error) { console.warn('[UserManagement] 讀取待審申請數失敗:', error); }
+};
+
 // --- 分頁 ---
 const tabOptions = computed(() => {
   const tabs = [
     { value: 'users', label: '人員' },
     { value: 'projects', label: '建案' },
+    { value: 'requests', label: '申請', count: pendingRequests.value },
   ];
   if (isSuperAdmin.value) {
     tabs.push({ value: 'roles', label: '角色' }, { value: 'functions', label: '權限功能' });
@@ -2015,6 +1982,7 @@ const tabCountText = computed(() => {
   if (adminStore.isLoading) return '';
   if (currentTab.value === 'users') return `${filteredUsers.value.length} 人`;
   if (currentTab.value === 'projects') return `${groupedProjects.value.length} 個建案`;
+  if (currentTab.value === 'requests') return '';
   if (currentTab.value === 'roles') return `${adminStore.roles.length} 個角色`;
   return `${adminStore.systemFunctions.length} 項`;
 });
@@ -2114,13 +2082,14 @@ const loadInitialData = async ({ silent = false } = {}) => {
   }
 };
 
-onMounted(() => loadInitialData());
+onMounted(() => { loadInitialData(); loadPendingRequests(); });
 
 const refresh = async () => {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
-    await loadInitialData({ silent: adminStore.isLoaded });
+    // 申請分頁由面板自己重新讀取，並回報待審數量
+    await Promise.all([loadInitialData({ silent: adminStore.isLoaded }), requestPanel.value ? requestPanel.value.load() : loadPendingRequests()]);
   } finally {
     refreshing.value = false;
   }
@@ -3163,6 +3132,7 @@ const handleSendEmail = async () => {
 .um-person:hover .um-person-name { color: #0071e3; }
 .um-person-sub { font-size: 12px; color: #6e6e73; overflow-wrap: anywhere; }
 
+.um-tab-count { margin-left: 5px; }
 .um-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .um-tag-more { --mac-tag-bg: transparent; --mac-tag-color: #6e6e73; padding-inline: 2px; }
 .um-role-btn {

@@ -27,6 +27,7 @@
         <v-btn color="primary" class="mt-6" href="/?liff_path=line-binding" variant="elevated">
           前往綁定頁面
         </v-btn>
+        <div class="mt-3"><v-btn color="primary" variant="text" :href="accountApplyUrl({ projectId, kind: 'inspection' })">沒有帳號？申請帳號</v-btn></div>
       </div>
 
       <div v-else>
@@ -185,7 +186,7 @@
 import { ref, onMounted, computed, watch, reactive } from 'vue';
 import liff from '@line/liff';
 import { initializeLiff } from '@/utils/liffAuth';
-import { LIFF_IDS } from '@/utils/liffApps';
+import { accountApplyUrl, LIFF_IDS } from '@/utils/liffApps';
 import { useRouter, useRoute } from 'vue-router';
 import BookingGuideButton from '@/components/BookingGuideButton.vue';
 import { useDriveStore } from '@/store/driveStore';

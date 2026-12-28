@@ -45,6 +45,7 @@ const LIGHT_MODULES = {
   './customerCare': ['customerCareApi', 'customerCarePortal', 'customerCareFile', 'customerCareSchedule'],
   './bookingClosedReminder': ['bookingClosedReminder'],
   './keepWarm': ['keepWarm'],
+  './accountRequests': ['accountRequestApi'],
 };
 const lightModule = Object.keys(LIGHT_MODULES).find(path => LIGHT_MODULES[path].includes(process.env.FUNCTION_TARGET));
 if (lightModule) {
@@ -32181,6 +32182,9 @@ exports.bookingClosedReminder = require('./bookingClosedReminder').bookingClosed
 
 // 常用函式暖機：減少登入、車位圖、驗屋預約的冷啟動等待
 exports.keepWarm = require('./keepWarm').keepWarm;
+
+// 帳號申請：由建案 LINE 帳號申請系統帳號，審核後開通（functions/accountRequests）
+exports.accountRequestApi = require('./accountRequests').accountRequestApi;
 
 // 排程更新（指定時間更新資料）：調價／Excel 排程、每分鐘執行到期排程
 const scheduledUpdates = require('./scheduledUpdates');
