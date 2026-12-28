@@ -551,6 +551,7 @@
 </template>
 
 <script setup>
+import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
 import { ref, computed, watch, nextTick } from 'vue';
 import { useReservationStore } from '@/store/reservationStore';
 import { useUserStore } from '@/store/user';
@@ -563,6 +564,7 @@ import ViewingReminderPicker from '@/components/ViewingReminderPicker.vue';
 import { MAX_OFFSET_MINUTES, formatOffset, normalizeReminder, reminderFromPrefs } from '@/utils/viewingReminder';
 import { getTaiwanHoliday } from '@/utils/taiwanHolidays';
 import { getViewingProjects } from '@/utils/viewingReservationAccess';
+import { findVipOwner, findLeadOwner, ownerOptions, isRestrictedSales, isSelfOwner, otherOwnersOf } from '@/services/leads/viewingOwnership';
 
 // ===== 原生 datetime-local 轉換工具 =====
 
@@ -760,87 +762,17 @@ const handlePhoneBlur = async () => {
   }
 };
 
-// 正規化電話號碼 (移除符號) 以利比對
-const normalizePhoneDigits = (p) => String(p || '').replace(/\D/g, '');
-
-/**
- * ✅ [在案驗證] 客資庫歸屬人是否仍在本案銷售名單
- * 有電話用電話比對（也容忍以 users 文件 ID 儲存的情況）；舊資料只有姓名時退回姓名比對
- */
-const vipOwnerSales = computed(() => {
-    const info = vipGuestInfo.value;
-    if (!info) return null;
-    const targetPhone = normalizePhoneDigits(info.latestSalesPhone);
-    return reservationStore.salesList.find(s => {
-        if (targetPhone) {
-            return normalizePhoneDigits(s.phone) === targetPhone || normalizePhoneDigits(s.id) === targetPhone;
-        }
-        return !!info.latestSalesName && s.name === info.latestSalesName;
-    }) || null;
-});
-
-// ✅ 聯絡名單目前歸屬對應的本案銷售人員（需仍在本案銷售名單才可指定）
-const leadAssigneeSales = computed(() => {
-    const lead = leadInfo.value;
-    if (!lead?.assigned || !lead.phone) return null;
-    const targetPhone = normalizePhoneDigits(lead.phone);
-    return reservationStore.salesList.find(s =>
-        normalizePhoneDigits(s.phone) === targetPhone || normalizePhoneDigits(s.id) === targetPhone
-    ) || null;
-});
+// ✅ [在案驗證] 客資庫／聯絡名單歸屬人是否仍在本案銷售名單
+const vipOwnerSales = computed(() => findVipOwner(vipGuestInfo.value, reservationStore.salesList));
+const leadAssigneeSales = computed(() => findLeadOwner(leadInfo.value, reservationStore.salesList));
 
 // ✅ 可一鍵指定的銷售選項：客資歸屬與名單歸屬（同一人時只顯示一個）
-const assignOptions = computed(() => {
-    const opts = [];
-    if (vipOwnerSales.value) {
-        opts.push({ ...vipOwnerSales.value, sourceLabel: '客資' });
-    }
-    if (leadAssigneeSales.value && (!vipOwnerSales.value || leadAssigneeSales.value.id !== vipOwnerSales.value.id)) {
-        opts.push({ ...leadAssigneeSales.value, sourceLabel: '名單' });
-    }
-    return opts;
-});
+const assignOptions = computed(() => ownerOptions(vipOwnerSales.value, leadAssigneeSales.value));
 
-// ✅ [搶客防護] 受限銷售：有「客資系統-銷售」但無櫃台權限、非管理員
-// （權限以 projectId 直查 user.permissions，與 CustomerInteractionLog 相同模式）
-const isRestrictedSalesUser = computed(() => {
-    if (!userStore.user) return false;
-    const roles = userStore.user?.roles || [];
-    if (roles.includes('系統管理員') || roles.includes('超級管理員')) return false;
-    const systems = userStore.user?.permissions?.[activeProjectId.value]?.systems || [];
-    if (systems.includes('客資系統-櫃台')) return false;
-    return systems.includes('客資系統-銷售');
-});
-
-// 目前使用者是否為此電話的歸屬銷售之一
-// ✅ 判斷範圍：主歸屬（星號）、名單分配對象、以及客資的「完整銷售人員名單」——
-//    多位銷售共有同一客戶時（如 A、B 都有客資），只要自己在名單內即視同自己的客戶，可預約
-const selfIsOwner = computed(() => {
-    const selfId = normalizePhoneDigits(userStore.user?.key);
-    const selfName = userStore.user?.name || '';
-    if (!selfId && !selfName) return false;
-
-    // 1) 主歸屬 / 名單分配對象
-    if (selfId && assignOptions.value.some(o =>
-        normalizePhoneDigits(o.id) === selfId || normalizePhoneDigits(o.phone) === selfId
-    )) return true;
-
-    // 2) 客資完整銷售人員名單（共同銷售）：優先比電話，舊資料無電話時比姓名
-    const vip = vipGuestInfo.value;
-    if (vip) {
-        if (selfId && (vip.allSalesPhones || []).some(p => normalizePhoneDigits(p) === selfId)) return true;
-        if (selfName && (vip.allSalesNames || []).includes(selfName)) return true;
-    }
-    return false;
-});
-
-// 歸屬他人（排除自己）的有效銷售清單
-const otherOwners = computed(() => {
-    const selfId = normalizePhoneDigits(userStore.user?.key);
-    return assignOptions.value.filter(o =>
-        normalizePhoneDigits(o.id) !== selfId && normalizePhoneDigits(o.phone) !== selfId
-    );
-});
+// ✅ [搶客防護] 受限銷售與歸屬判斷（規則在 services/leads/viewingOwnership）
+const isRestrictedSalesUser = computed(() => isRestrictedSales(userStore.user, activeProjectId.value));
+const selfIsOwner = computed(() => isSelfOwner(userStore.user, assignOptions.value, vipGuestInfo.value));
+const otherOwners = computed(() => otherOwnersOf(userStore.user, assignOptions.value));
 
 const ownerNamesText = computed(() => [...new Set(otherOwners.value.map(o => o.name))].join('、'));
 
@@ -1104,6 +1036,27 @@ watch(
 );
 
 // ✅ 優化後的初始化監控邏輯
+// 編輯模式：若 type 不在預設清單，視為「其他」，原值放在自訂欄
+function toEditForm(d) {
+  const reservationTime = d.reservationTime?.toDate ? d.reservationTime.toDate() : new Date(d.reservationTime);
+  return { ...d, reservationTime, ...(d.type && !PREDEFINED_TYPES.includes(d.type) ? { type: '其他' } : {}) };
+}
+
+// AI 寫入後：開著的編輯視窗只換掉沒動過的欄位
+let editBase = null;
+let customBase = '';
+useAiContext(() => null, {
+  refresh: async ({ force }) => {
+    if (!props.modelValue || !isEdit.value || !editBase) return true;
+    const latest = await reservationStore.fetchReservationById(props.initialData.id);
+    if (!latest || latest.status !== 'active') return false;
+    const customUntouched = customType.value === customBase;
+    const clean = mergeForm(formData.value, editBase, toEditForm(latest), force);
+    if (customUntouched || force) customType.value = customBase = latest.type && !PREDEFINED_TYPES.includes(latest.type) ? latest.type : '';
+    return clean;
+  },
+});
+
 watch(() => props.modelValue, async (val) => {
   if (val) {
     savedReservation.value = null;
@@ -1124,17 +1077,10 @@ watch(() => props.modelValue, async (val) => {
 
       if (isEdit.value) {
         const d = props.initialData;
-        formData.value = {
-          ...d,
-          reservationTime: d.reservationTime?.toDate ? d.reservationTime.toDate() : new Date(d.reservationTime),
-        };
-        // 編輯模式：若 type 不在預設清單，視為「其他」並還原自訂值
-        if (d.type && !PREDEFINED_TYPES.includes(d.type)) {
-          customType.value = d.type;
-          formData.value.type = '其他';
-        } else {
-          customType.value = '';
-        }
+        formData.value = toEditForm(d);
+        customType.value = d.type && !PREDEFINED_TYPES.includes(d.type) ? d.type : '';
+        editBase = cloneForm(formData.value);
+        customBase = customType.value;
         loadReminderSettings();
       } else {
         formData.value = {

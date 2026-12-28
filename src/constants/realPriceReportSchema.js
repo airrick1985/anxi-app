@@ -375,6 +375,9 @@ export const CAR_DATA_SCHEMA = [
   { key: 'car_floorc',   label: '車位所在樓層', type: 'text' },
 ];
 
+// 車位資料：選名稱時一併填代碼
+export const CAR_NAME_TO_CODE = { car_typec: 'car_type', car_floorc: 'car_floor' };
+
 // JSON key (Base64 編碼的分類代號)
 export const JSON_KEYS = {
   MAIN: 'ZWw1MDEw',

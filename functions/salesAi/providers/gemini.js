@@ -5,14 +5,25 @@ const { ProviderError, safeJsonParse, clampNumber, newCallId } = require('./base
 
 const TYPE_MAP = { string: 'STRING', number: 'NUMBER', integer: 'INTEGER', boolean: 'BOOLEAN', array: 'ARRAY', object: 'OBJECT' };
 
-/** JSON Schema → Gemini FunctionDeclaration schema（大寫 type、移除不支援鍵） */
+/**
+ * JSON Schema → Gemini FunctionDeclaration schema（大寫 type、移除不支援鍵）。
+ * 字串的 format 只接受 enum／date-time、enum 只能用在字串，送錯整個請求會被退件；不支援的改寫進說明。
+ */
 function toGeminiSchema(schema) {
   if (!schema || typeof schema !== 'object') return undefined;
   const out = {};
   if (schema.type) out.type = TYPE_MAP[String(schema.type).toLowerCase()] || 'STRING';
-  if (schema.description) out.description = schema.description;
-  if (Array.isArray(schema.enum)) out.enum = schema.enum.map(String);
-  if (schema.format) out.format = schema.format;
+  const notes = [schema.description || schema.title];
+  if (Array.isArray(schema.enum)) {
+    if (out.type === 'STRING') out.enum = schema.enum.map(String).filter(v => v !== '');
+    else notes.push(`可用值：${schema.enum.join('、')}`);
+  }
+  if (schema.format) {
+    if (out.type !== 'STRING' || ['enum', 'date-time'].includes(schema.format)) out.format = schema.format;
+    else if (schema.format === 'date') notes.push('格式 YYYY-MM-DD');
+  }
+  const description = notes.filter(Boolean).join('；');
+  if (description) out.description = description;
   if (schema.nullable) out.nullable = true;
   if (schema.properties) {
     out.properties = {};
@@ -21,6 +32,12 @@ function toGeminiSchema(schema) {
   if (Array.isArray(schema.required) && schema.required.length) out.required = schema.required;
   if (schema.items) out.items = toGeminiSchema(schema.items);
   return out;
+}
+
+/** 沒有參數的工具不可帶空的 parameters */
+function toDeclaration(t) {
+  const parameters = Object.keys(t.parameters?.properties || {}).length ? { parameters: toGeminiSchema(t.parameters) } : {};
+  return { name: t.name, description: t.description, ...parameters };
 }
 
 function toContents(messages) {
@@ -70,7 +87,7 @@ async function chat({ system, messages, tools, profile, apiKey }) {
     systemInstruction: system ? { role: 'system', parts: [{ text: system }] } : undefined,
     generationConfig,
     tools: tools && tools.length
-      ? [{ functionDeclarations: tools.map(t => ({ name: t.name, description: t.description, parameters: toGeminiSchema(t.parameters) })) }]
+      ? [{ functionDeclarations: tools.map(toDeclaration) }]
       : undefined,
   });
 
@@ -127,4 +144,4 @@ async function validateKey(apiKey) {
   }
 }
 
-module.exports = { chat, validateKey };
+module.exports = { chat, validateKey, toDeclaration };

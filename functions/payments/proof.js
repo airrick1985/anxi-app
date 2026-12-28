@@ -2,6 +2,7 @@
 const { Readable } = require('stream');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { text } = require('./record');
+const { ownerProps } = require('../utils/driveOwner');
 
 const MAX_SIZE = 10 * 1024 * 1024;
 const DRIVE_SECRETS = ['DRIVE_CLIENT_ID', 'DRIVE_CLIENT_SECRET', 'DRIVE_REFRESH_TOKEN'];
@@ -45,7 +46,7 @@ function driveError(e) {
 }
 
 /** 上傳憑證；record 只用來組檔名 */
-async function uploadProof(household, unitId, record, base64) {
+async function uploadProof(projectId, household, unitId, record, base64) {
   if (!household?.driveFolderUrl) throw new HttpsError('failed-precondition', `${unitId} 尚未設定「戶別資料夾位置」，無法上傳憑證`);
   const folderId = String(household.driveFolderUrl).match(/[-\w]{25,}/)?.[0];
   if (!folderId) throw new HttpsError('failed-precondition', `${unitId} 的「戶別資料夾位置」不是有效的 Google Drive 連結`);
@@ -55,7 +56,7 @@ async function uploadProof(household, unitId, record, base64) {
   if (!type) throw new HttpsError('invalid-argument', '憑證只接受 JPG、PNG、WEBP 或 PDF');
   try {
     const { data } = await drive().files.create({
-      requestBody: { name: proofName(unitId, record, type[1]), parents: [folderId] },
+      requestBody: { name: proofName(unitId, record, type[1]), parents: [folderId], appProperties: ownerProps(projectId) },
       media: { mimeType: type[0], body: Readable.from(buffer) }, fields: 'id, name, webViewLink', supportsAllDrives: true,
     });
     return { fileId: data.id, fileName: data.name, webViewLink: data.webViewLink, mimeType: type[0], uploadedAt: new Date().toISOString() };

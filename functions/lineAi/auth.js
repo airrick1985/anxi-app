@@ -126,5 +126,5 @@ function canView(user, conv, global) {
 
 module.exports = {
   authenticate, requireSuperAdmin, loadPermissions, hasCrmAccess, canView, ADMIN_ROLES,
-  LINE_AI_SYSTEM, permitsLineAi, requireLineAiAccess, lineAiAllowedKeys,
+  LINE_AI_SYSTEM, permitsLineAi, requireLineAiAccess, lineAiAllowedKeys, toUser,
 };

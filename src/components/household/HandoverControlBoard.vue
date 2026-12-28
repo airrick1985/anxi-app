@@ -261,6 +261,9 @@ import { canCopyImage, copyPngToClipboard, handoverImageFileName, renderHandover
 import HandoverColorPalette from './HandoverColorPalette.vue';
 import HandoverBoardSettingsDialog from './HandoverBoardSettingsDialog.vue';
 
+// AI 分身停靠在右側時，彈出層不可超過左半部
+const viewWidth = () => window.innerWidth - (parseFloat(document.documentElement.style.getPropertyValue('--ai-dock-w')) || 0);
+
 const props = defineProps({
   projectId: { type: String, required: true },
   projectName: { type: String, default: '' },
@@ -333,7 +336,7 @@ const showHover = (e, u) => {
   const w = 220;
   const h = 70 + board.value.stages.length * 20;
   let x = rect.right + 8;
-  if (x + w > window.innerWidth - 8) x = rect.left - w - 8;
+  if (x + w > viewWidth() - 8) x = rect.left - w - 8;
   let y = rect.top;
   if (y + h > window.innerHeight - 8) y = window.innerHeight - h - 8;
   hover.unit = u;
@@ -410,7 +413,7 @@ const openColorPop = (e, key) => {
   const rect = e.currentTarget.getBoundingClientRect();
   const w = 268;
   colorPop.key = key;
-  colorPop.x = Math.max(8, Math.min(rect.left - 8, window.innerWidth - w - 8));
+  colorPop.x = Math.max(8, Math.min(rect.left - 8, viewWidth() - w - 8));
   colorPop.y = Math.min(rect.bottom + 8, window.innerHeight - 260);
 };
 const closeColorPop = () => {

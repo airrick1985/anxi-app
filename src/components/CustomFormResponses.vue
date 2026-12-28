@@ -262,7 +262,9 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, defineAsyncComponent } from 'vue';
-import { collection, query, where, getDocs, doc, getDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { collection, query, where, getDocs } from 'firebase/firestore';
+import { extractAllFieldIds, buildIdToLabelMap, extractTopLevelFieldIds, buildResponsePayload } from '@/services/leads/formFields';
+import { purgeFormResponse, updateFormResponse, setFormResponseDeleted } from '@/services/leads/formResponses';
 import { db } from '@/firebase';
 import { useToast } from 'vue-toastification';
 import * as XLSX from 'xlsx-js-style';
@@ -421,112 +423,16 @@ const getFieldWrapperClass = (fieldType: string): string => {
   return 'field-wrapper';
 };
 
-// 深度轉換 Proxy 對象為普通物件（Firestore 相容）
-const convertProxyToPlain = (obj: any): any => {
-  if (obj === null || obj === undefined) return obj;
-  if (typeof obj !== 'object') return obj;
-  if (obj instanceof Date) return obj;
-  if (Array.isArray(obj)) {
-    return obj.map(item => convertProxyToPlain(item));
-  }
-  const plain: Record<string, any> = {};
-  for (const key in obj) {
-    if (obj.hasOwnProperty(key)) {
-      plain[key] = convertProxyToPlain(obj[key]);
-    }
-  }
-  return plain;
-};
 
 const saveEditing = async (item: any) => {
   savingId.value = item._id;
   try {
-    // 建立 ID 到 Label 的映射（含所有層級）
-    const idToLabelMap = buildIdToLabelMap(props.form?.fields || []);
-
-    // 建立 Label 到 ID 的映射，頂級欄位優先
-    // 重點：radio 的「其他」子欄位可能與父欄位同名（如「緊急聯絡人關係」、「行業別」），
-    // 必須確保 labelToIdMap 映射到頂級（父）欄位 ID，子欄位由 ID key 自行處理
-    const topLevelIds = new Set(extractTopLevelFieldIds(props.form?.fields || []));
-    const labelToIdMap: Record<string, string> = {};
-    // 先放入所有映射（子欄位可能覆蓋父欄位）
-    Object.entries(idToLabelMap).forEach(([id, label]) => {
-      labelToIdMap[label] = id;
-    });
-    // 再用頂級欄位覆蓋回來，確保頂級優先
-    Object.entries(idToLabelMap).forEach(([id, label]) => {
-      if (topLevelIds.has(id)) {
-        labelToIdMap[label] = id;
-      }
-    });
-
-    const allFieldIds = extractAllFieldIds(props.form?.fields || []);
-    const idSet = new Set(allFieldIds);
-
-    // 分離 ID keys 和 Label keys
-    const dataPayload: Record<string, any> = {};      // 用 ID 作為 key
-    const readablePayload: Record<string, any> = {};  // 用 label 作為 key
-
-    Object.entries(editingData.value[item._id]).forEach(([key, value]) => {
-      // 跳過 undefined 和 null 值
-      if (value === undefined || value === null) return;
-
-      // 轉換 Proxy 為普通物件
-      const plainValue = convertProxyToPlain(value);
-
-      // 如果 key 是 field ID，放入 data
-      if (idSet.has(key)) {
-        dataPayload[key] = plainValue;
-      } else {
-        // 否則視為 label，放入 readableSnapshot
-        readablePayload[key] = plainValue;
-        // 【關鍵】同時將值同步到對應的頂級欄位 ID key
-        const correspondingId = labelToIdMap[key];
-        if (correspondingId) {
-          dataPayload[correspondingId] = plainValue;
-        }
-      }
-    });
-
-    // 反向同步：確保 ID key 的值也更新到對應的 label key
-    Object.entries(dataPayload).forEach(([id, value]) => {
-      const label = idToLabelMap[id];
-      if (label && !(label in readablePayload)) {
-        readablePayload[label] = value;
-      }
-    });
-
-    // 後處理：radio 欄位選擇帶有子欄位的選項時（如「其他」），
-    // 若子欄位與父欄位同名，readableSnapshot 應使用子欄位的輸入值而非選項值
-    // 例：行業別選「其他」→ 子欄位「行業別」輸入「保險業」→ Sheet 應顯示「保險業」
-    const formFields = props.form?.fields || [];
-    formFields.forEach((field: any) => {
-      if (field.type !== 'radio' || !field.options) return;
-      const selectedValue = readablePayload[field.label];
-      if (!selectedValue) return;
-
-      const selectedOption = field.options.find((opt: any) => opt.value === selectedValue);
-      if (!selectedOption?.subFields?.length) return;
-
-      for (const subField of selectedOption.subFields) {
-        if (subField.label === field.label && dataPayload[subField.id]) {
-          // 子欄位與父欄位同名，用子欄位的實際輸入值取代「其他」
-          readablePayload[field.label] = dataPayload[subField.id];
-          break;
-        }
-      }
-    });
+    const { data: dataPayload, readableSnapshot: readablePayload } = buildResponsePayload(props.form?.fields || [], editingData.value[item._id]);
 
     console.log('✅ 保存數據 - data:', dataPayload);
     console.log('✅ 保存數據 - readableSnapshot:', readablePayload);
 
-    const docRef = doc(db, 'customFormSubmissions', item._id);
-    await updateDoc(docRef, {
-      data: dataPayload,
-      readableSnapshot: readablePayload,
-      snapshotAvailable: true,
-      updatedAt: new Date()
-    });
+    await updateFormResponse(item._id, { data: dataPayload, readableSnapshot: readablePayload });
 
     // 保存成功後，清除編輯狀態並收合該行
     const newData = { ...editingData.value };
@@ -575,62 +481,6 @@ const extractFieldLabels = (fields: any[]): string[] => {
 };
 
 // --- 從表單定義提取所有欄位 ID（含遞迴子欄位 ID）---
-const extractAllFieldIds = (fields: any[]): string[] => {
-  const ids: string[] = [];
-  if (!fields) return ids;
-  fields.forEach(f => {
-    // 排除純顯示欄位
-    if (['header', 'description', 'divider', 'link'].includes(f.type)) return;
-    if (f.id) ids.push(f.id);
-    // 遞迴提取子欄位 ID
-    if (f.options) {
-      f.options.forEach((opt: any) => {
-        if (opt.subFields) {
-          ids.push(...extractAllFieldIds(opt.subFields));
-        }
-      });
-    }
-  });
-  return ids;
-};
-
-// --- 建立 ID 到 Label 的映射（用於從原始數據查找標籤值）---
-const buildIdToLabelMap = (fields: any[]): Record<string, string> => {
-  const map: Record<string, string> = {};
-  if (!fields) return map;
-
-  fields.forEach(f => {
-    // 排除純顯示欄位
-    if (['header', 'description', 'divider', 'link'].includes(f.type)) return;
-    if (f.id && f.label) {
-      map[f.id] = f.label;
-    }
-    // 遞迴處理子欄位
-    if (f.options) {
-      f.options.forEach((opt: any) => {
-        if (opt.subFields) {
-          Object.assign(map, buildIdToLabelMap(opt.subFields));
-        }
-      });
-    }
-  });
-
-  return map;
-};
-
-// --- 提取頂級字段的 ID（不包括子字段）---
-const extractTopLevelFieldIds = (fields: any[]): string[] => {
-  const ids: string[] = [];
-  if (!fields) return ids;
-  fields.forEach(f => {
-    // 排除純顯示欄位
-    if (['header', 'description', 'divider', 'link'].includes(f.type)) return;
-    if (f.id) {
-      ids.push(f.id);  // 只添加頂級字段的 ID，不遞迴
-    }
-  });
-  return ids;
-};
 
 // --- 動態欄位（依照表單定義順序）---
 const dynamicColumns = computed(() => {
@@ -726,7 +576,7 @@ const filteredResponses = computed(() => {
 const softDeleteResponse = async (item: any) => {
   if (!confirm('確定要將這筆紀錄移至垃圾桶嗎？')) return;
   try {
-    await updateDoc(doc(db, 'customFormSubmissions', item._id), { isDeleted: true });
+    await setFormResponseDeleted(item._id, true);
     item._isDeleted = true;
     toast.success('已移至刪除紀錄');
   } catch (err) {
@@ -738,7 +588,7 @@ const softDeleteResponse = async (item: any) => {
 const hardDeleteResponse = async (item: any) => {
   if (!confirm('此操作會將資料從資料庫永久刪除，確定要繼續嗎？')) return;
   try {
-    await deleteDoc(doc(db, 'customFormSubmissions', item._id));
+    await purgeFormResponse(item._id);
     responses.value = responses.value.filter((r: any) => r._id !== item._id);
     toast.success('已永久刪除');
   } catch (err) {
@@ -749,7 +599,7 @@ const hardDeleteResponse = async (item: any) => {
 
 const restoreResponse = async (item: any) => {
   try {
-    await updateDoc(doc(db, 'customFormSubmissions', item._id), { isDeleted: false });
+    await setFormResponseDeleted(item._id, false);
     item._isDeleted = false;
     toast.success('已還原紀錄');
   } catch (err) {

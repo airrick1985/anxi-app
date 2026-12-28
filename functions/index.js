@@ -54,6 +54,7 @@ if (lightModule) {
 }
 
 const { readTotalQuota, checkTotalQuota } = require("./bookingTotalQuota");
+const { computeDailyQuota } = require("./bookingDailyQuota");
 const functions = require("firebase-functions");
 const admin = require("firebase-admin");
 const axios = require("axios");
@@ -2958,24 +2959,8 @@ exports.handleSalesSvgBatchDelete = onCall(async (request) => {
  * 【新增】更新銷控資料
  * 處理單一戶別的銷控資料更新，包含所有欄位的資料驗證和型別轉換
  */
-// ✅ [銷控狀態異動紀錄] 與通知流程脫鉤：每次後台狀態變更都寫 projects/{id}/salesStatusLogs 並在戶別蓋 salesStatusChangedAt
-//    Why: AI 助理「今天／昨天成交了什麼」需要可靠的異動時間；notificationLogs 只在通知對話框出現時才寫，會漏。
-async function recordSalesStatusChange(db, { projectId, unitId, oldStatus, newStatus, source, operatorName, stampUnit = true }) {
-  try {
-    const { classifySalesStatus } = require('./utils/salesStatusGroups');
-    const now = admin.firestore.FieldValue.serverTimestamp();
-    await db.collection('projects').doc(projectId).collection('salesStatusLogs').add({
-      unitId, oldStatus: oldStatus || null, newStatus: newStatus || null,
-      statusClass: classifySalesStatus(newStatus), source: source || 'unknown', operatorName: operatorName || null,
-      createdAt: now,
-    });
-    if (stampUnit) {
-      await db.collection('salesHouseholds').doc(`${projectId}_${unitId}`).set({ salesStatusChangedAt: now }, { merge: true });
-    }
-  } catch (e) {
-    console.error(`[recordSalesStatusChange] ${projectId}/${unitId} 寫入失敗（不影響主流程）:`, e.message);
-  }
-}
+// 銷控狀態異動紀錄：與 AI 分身共用
+const { recordSalesStatusChange } = require('./utils/salesStatusLog');
 
 exports.updateSalesData = onCall({ region: "asia-east1", memory: "512MiB", secrets: gmailSecrets }, async (request) => {
   const { projectName, projectId, unitId, data } = request.data;
@@ -3396,18 +3381,7 @@ const { resolveCancelledParkings } = require('./utils/cancelledParking');
 // ========================================
 // 備註留言（remarkNotes）後端輔助：與前端 src/utils/remarkNotes.js 對應
 // ========================================
-
-/** 各種來源（admin/client Timestamp、callable 序列化物件、字串）轉毫秒，失敗回 0 */
-function remarkNoteTimeMs(v) {
-  if (!v) return 0;
-  try {
-    if (typeof v.toDate === 'function') return v.toDate().getTime();
-    if (typeof v.seconds === 'number') return v.seconds * 1000;
-    if (typeof v._seconds === 'number') return v._seconds * 1000;
-    const d = new Date(v);
-    return isNaN(d.getTime()) ? 0 : d.getTime();
-  } catch (e) { return 0; }
-}
+const { remarkNoteTimeMs, buildRemarksSummaryFromNotes } = require('./utils/remarkSummary');
 
 /** 轉為 admin Timestamp（容忍 client 序列化格式），失敗回 null */
 function toAdminTimestamp(v) {
@@ -3449,30 +3423,6 @@ function sanitizeRemarkNote(n) {
     updatedAt: toAdminTimestamp(n.updatedAt),
     pinned: !!n.pinned,
   };
-}
-
-/** 向下相容回填字串（remarks）：置頂優先、新到舊，格式與前端 buildRemarksSummary 一致 */
-function buildRemarksSummaryFromNotes(notes) {
-  const list = (Array.isArray(notes) ? notes : []).filter(n => n && typeof n.content === 'string');
-  const sorted = [...list].sort((a, b) => {
-    if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1;
-    return remarkNoteTimeMs(b.createdAt) - remarkNoteTimeMs(a.createdAt);
-  });
-  const CATEGORY_LABELS = { general: '一般', customer: '客況', reminder: '提醒', finance: '財務', contract: '合約' };
-  return sorted.map(n => {
-    const ms = remarkNoteTimeMs(n.createdAt);
-    const dateStr = ms
-      ? new Date(ms).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit' })
-      : '';
-    let name = n.authorName || '';
-    if (n.type === 'legacy') name = '舊備註';
-    else if (n.type === 'system') name = n.authorName ? `系統·${n.authorName}` : '系統';
-    const catLabel = (n.type === 'user' && n.category && n.category !== 'general')
-      ? (CATEGORY_LABELS[n.category] || '') : '';
-    const head = [dateStr, name, catLabel].filter(Boolean).join(' ');
-    const pin = n.pinned ? '📌' : '';
-    return head ? `${pin}[${head}] ${n.content}` : `${pin}${n.content}`;
-  }).join('\n');
 }
 
 // ✅ [銷控 AI 智能助理] 退戶核心邏輯抽成可重用函式：CF 與 AI 草案執行共用同一份（docs/銷控AI智能助理-spec.md §4.7）
@@ -6733,7 +6683,7 @@ function resolveUnitDriveFolderId(householdData, unitId) {
  * 以 Drive resumable upload 串流上傳（multipart 上限 5MB，大檔必須走 resumable）。
  * 已知 Content-Length 時整個內容一次 PUT 即可完成。
  */
-async function uploadStreamToDriveResumable({ name, parentId, mimeType, size, stream }) {
+async function uploadStreamToDriveResumable({ name, parentId, mimeType, size, stream, appProperties }) {
   const auth = getAuthenticatedOAuth2Client();
   const { token } = await auth.getAccessToken();
   if (!token) throw new Error('無法取得 Google Drive 存取權杖');
@@ -6748,7 +6698,7 @@ async function uploadStreamToDriveResumable({ name, parentId, mimeType, size, st
       'X-Upload-Content-Type': mimeType,
       'X-Upload-Content-Length': String(size),
     },
-    body: JSON.stringify({ name, parents: [parentId] }),
+    body: JSON.stringify({ name, parents: [parentId], appProperties }),
   });
   if (!initRes.ok) {
     const text = await initRes.text().catch(() => '');
@@ -6949,6 +6899,7 @@ exports.unitDocumentApi = onCall({
       mimeType: resolvedMime,
       size: actualSize,
       stream: tempFile.createReadStream(),
+      appProperties: require('./utils/driveOwner').ownerProps(projectId),
     });
     console.log(`[${functionName}] 文件 "${finalFileName}" 已上傳至資料夾 ${targetFolderId} (fileId: ${driveFile.id}, ${actualSize} bytes)`);
 
@@ -18039,7 +17990,8 @@ async function _handleAddAppointmentAdmin(data) {
     const projectDoc = await projectRef.get();
     projectName = projectDoc.exists ? projectDoc.data().name : projectId;
 
-    if (bookerEmail) {
+    // silent：操作者選擇不寄「預約成功通知」
+    if (bookerEmail && !data.silent) {
       console.log(`[${functionName}] Preparing email content for new appointment...`);
 
       let closingText = '請於預約時段準時抵達，感謝您的配合。';
@@ -19531,175 +19483,9 @@ async function _handleFetchDailyQuotaSummary(data) {
     throw new HttpsError("invalid-argument", "startDate / endDate 格式須為 yyyy-MM-dd。");
   }
 
-  const BOOKED_STATUSES = new Set(["預約中", "已完成"]);
-
   try {
     const db = new Firestore({ databaseId: "anxi-app" });
-
-    // 1. 專案設定：名額合併群組
-    const projectSnap = await db.collection("projects").doc(projectId).get();
-    const capacityGroups = (projectSnap.exists ? projectSnap.data().bookingCapacityGroups : null) || [];
-    const groupKeyForType = (type) => {
-      for (const g of capacityGroups) {
-        if (g && Array.isArray(g.types) && g.types.includes(type)) {
-          return { key: [...g.types].sort().join("|"), types: g.types };
-        }
-      }
-      return { key: type, types: [type] };
-    };
-
-    // 2. 批次主文件：batchId → bookingType
-    const batchSnap = await db.collection("bookingBatches")
-      .where("projectId", "==", projectId)
-      .where("isDeleted", "==", false)
-      .get();
-    const batchById = new Map();
-    batchSnap.forEach(doc => {
-      const d = doc.data();
-      if (d.bookingType) batchById.set(doc.id, { bookingType: d.bookingType, batchCode: d.batchCode || "" });
-    });
-    if (batchById.size === 0) return { status: "success", data: {} };
-
-    // 3. 批次↔每日規則連結（僅以 projectId 查詢後在記憶體過濾日期，避免複合索引需求）
-    const linkSnap = await db.collection("batchRuleLinks")
-      .where("projectId", "==", projectId)
-      .where("isDeleted", "==", false)
-      .get();
-    const linksInRange = [];
-    const ruleIdSet = new Set();
-    linkSnap.forEach(doc => {
-      const d = doc.data();
-      if (!d.date || d.date < startDate || d.date > endDate) return;
-      if (!batchById.has(d.batchId) || !d.ruleId) return;
-      linksInRange.push({ date: d.date, batchId: d.batchId, ruleId: d.ruleId });
-      ruleIdSet.add(d.ruleId);
-    });
-    if (linksInRange.length === 0) return { status: "success", data: {} };
-
-    // 4. 讀取每日規則（documentId in 查詢上限 30 筆一批）
-    const ruleById = new Map();
-    const ruleIds = [...ruleIdSet];
-    for (let i = 0; i < ruleIds.length; i += 30) {
-      const chunk = ruleIds.slice(i, i + 30);
-      const snap = await db.collection("dateRules")
-        .where(FieldPath.documentId(), "in", chunk)
-        .get();
-      snap.forEach(doc => {
-        const d = doc.data();
-        if (d.isDeleted === true) return;
-        ruleById.set(doc.id, d.slots && typeof d.slots === "object" ? d.slots : {});
-      });
-    }
-
-    // 5. 讀取區間內的預約（狀態於記憶體過濾，避免 status + 日期範圍的複合索引）
-    const rangeStart = new Date(`${startDate}T00:00:00+08:00`);
-    const rangeEnd = new Date(`${endDate}T23:59:59+08:00`);
-    const apptSnap = await db.collection("appointments")
-      .where("projectId", "==", projectId)
-      .where("appointmentDate", ">=", rangeStart)
-      .where("appointmentDate", "<=", rangeEnd)
-      .get();
-    // bookedByDate[date][bookingType] = { total, byMethod:{}, byTime:{} }
-    const bookedByDate = {};
-    apptSnap.forEach(doc => {
-      const a = doc.data();
-      if (!BOOKED_STATUSES.has(a.status)) return;
-      if (!a.appointmentDate?.toDate || !a.bookingType) return;
-      const dateStr = formatInTimeZone(a.appointmentDate.toDate(), "Asia/Taipei", "yyyy-MM-dd");
-      if (!bookedByDate[dateStr]) bookedByDate[dateStr] = {};
-      const byType = bookedByDate[dateStr];
-      if (!byType[a.bookingType]) byType[a.bookingType] = { total: 0, byMethod: {}, byTime: {} };
-      const entry = byType[a.bookingType];
-      entry.total += 1;
-      if (a.inspectionMethod) entry.byMethod[a.inspectionMethod] = (entry.byMethod[a.inspectionMethod] || 0) + 1;
-      if (a.appointmentTimeSlot) entry.byTime[a.appointmentTimeSlot] = (entry.byTime[a.appointmentTimeSlot] || 0) + 1;
-    });
-
-    // 6. 依「日期 → 名額群組」彙整
-    const byDate = {}; // date → groupKey → { types:Set, ruleIds:Set }
-    for (const link of linksInRange) {
-      const { bookingType } = batchById.get(link.batchId);
-      const { key, types } = groupKeyForType(bookingType);
-      if (!byDate[link.date]) byDate[link.date] = new Map();
-      const groups = byDate[link.date];
-      if (!groups.has(key)) groups.set(key, { types: new Set(types), ruleIds: new Set() });
-      const g = groups.get(key);
-      types.forEach(t => g.types.add(t));
-      g.ruleIds.add(link.ruleId);
-    }
-
-    const result = {};
-    for (const [dateStr, groups] of Object.entries(byDate)) {
-      const rows = [];
-      for (const g of groups.values()) {
-        let capacity = 0;
-        const methodAgg = new Map(); // method → { limit, shared }
-        const timeAgg = new Map();   // time → capacity
-
-        for (const ruleId of g.ruleIds) {
-          const slots = ruleById.get(ruleId);
-          if (!slots) continue;
-          for (const [time, rawSlot] of Object.entries(slots)) {
-            // 舊資料相容：slot 直接是數字
-            const slot = (typeof rawSlot === "number") ? { capacity: rawSlot, methods: [] } : (rawSlot || {});
-            const slotCap = Number(slot.capacity) || 0;
-            capacity += slotCap;
-            timeAgg.set(time, (timeAgg.get(time) || 0) + slotCap);
-
-            const methods = Array.isArray(slot.methods) ? slot.methods : [];
-            const limits = slot.methodLimits || {};
-            for (const m of methods) {
-              if (!methodAgg.has(m)) methodAgg.set(m, { limit: 0, shared: false });
-              const agg = methodAgg.get(m);
-              const lim = limits[m];
-              if (typeof lim === "number") agg.limit += lim;
-              else agg.shared = true; // 未設定方式名額 → 與其他方式共用時段總名額
-            }
-          }
-        }
-
-        const types = [...g.types].sort();
-        let booked = 0;
-        const bookedByMethod = {};
-        const bookedByTime = {};
-        for (const t of types) {
-          const e = bookedByDate[dateStr]?.[t];
-          if (!e) continue;
-          booked += e.total;
-          for (const [m, n] of Object.entries(e.byMethod)) bookedByMethod[m] = (bookedByMethod[m] || 0) + n;
-          for (const [tm, n] of Object.entries(e.byTime)) bookedByTime[tm] = (bookedByTime[tm] || 0) + n;
-        }
-
-        if (capacity === 0 && booked === 0) continue; // 該日此群組未開放且無預約 → 不顯示
-
-        const methods = [...methodAgg.entries()]
-          .map(([name, agg]) => {
-            const b = bookedByMethod[name] || 0;
-            const limit = agg.shared ? null : agg.limit;
-            return { name, limit, booked: b, remaining: limit === null ? null : Math.max(limit - b, 0) };
-          })
-          .sort((a, b) => a.name.localeCompare(b.name, "zh-Hant"));
-
-        const slotRows = [...timeAgg.entries()]
-          .map(([time, cap]) => ({ time, capacity: cap, booked: bookedByTime[time] || 0 }))
-          .sort((a, b) => a.time.localeCompare(b.time));
-
-        rows.push({
-          label: types.join("＋"),
-          types,
-          capacity,
-          booked,
-          remaining: Math.max(capacity - booked, 0),
-          methods,
-          slots: slotRows,
-        });
-      }
-      if (rows.length) {
-        rows.sort((a, b) => a.label.localeCompare(b.label, "zh-Hant"));
-        result[dateStr] = rows;
-      }
-    }
-
+    const result = await computeDailyQuota(db, projectId, startDate, endDate);
     console.log(`[${functionName}] ${projectId} 於 ${startDate}~${endDate} 產出 ${Object.keys(result).length} 天名額摘要。`);
     return { status: "success", data: result };
   } catch (error) {

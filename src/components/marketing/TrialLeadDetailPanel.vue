@@ -184,6 +184,7 @@
 </template>
 
 <script setup>
+import { mergeForm } from '@/aiAvatar/context';
 import { ref, computed, watch } from 'vue';
 import { formatInTimeZone } from 'date-fns-tz';
 import { useUserStore } from '@/store/user';
@@ -226,15 +227,20 @@ const useTypeLabel = (t) => useTypeOptions.find((o) => o.value === t)?.title || 
 const form = ref({ name: '', company: '', useType: 'personal', phone: '', email: '' });
 const savingBasic = ref(false);
 
+const toForm = () => ({
+  name: props.lead?.name || '',
+  company: props.lead?.company || '',
+  useType: props.lead?.useType || 'personal',
+  phone: props.lead?.phone || '',
+  email: props.lead?.email || '',
+});
+let formBase = null;
 function syncForm() {
-  form.value = {
-    name: props.lead?.name || '',
-    company: props.lead?.company || '',
-    useType: props.lead?.useType || 'personal',
-    phone: props.lead?.phone || '',
-    email: props.lead?.email || '',
-  };
+  form.value = toForm();
+  formBase = toForm();
 }
+// 同一筆重新讀取（例如 AI 改過）：沒動過的欄位跟著更新
+watch(() => props.lead, (lead, old) => { if (lead && lead !== old && lead.id === old?.id) mergeForm(form.value, formBase, toForm()); });
 watch(() => props.lead?.id, syncForm, { immediate: true });
 
 const basicDirty = computed(() => {

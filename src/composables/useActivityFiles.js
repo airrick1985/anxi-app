@@ -4,14 +4,10 @@ import { ref, computed } from 'vue';
 import { useToast } from 'vue-toastification';
 import { serverTimestamp } from 'firebase/firestore';
 import { useUserStore } from '@/store/user';
-import {
-  uploadActivityMessage,
-  addActivityMessageMetadata,
-  updateActivityMessage,
-  deleteActivityMessageAssets,
-} from '@/api';
-import { prepareActivityFile, fileToBase64, isPdfFile, activityKind } from '@/utils/activityMessage';
-import { buildActivityCover, getRemotePdfCover } from '@/utils/activityCover';
+import { addActivityMessageMetadata, updateActivityMessage } from '@/api';
+import { isPdfFile, activityKind } from '@/utils/activityMessage';
+import { getRemotePdfCover } from '@/utils/activityCover';
+import { putActivityFile, discardActivityFiles, uploadActivityFileWithCover } from '@/services/customer/activityFiles';
 
 const CONCURRENCY = 2;
 
@@ -24,45 +20,10 @@ export function useActivityFiles(getProjectId, onUploaded) {
   const projectUploads = computed(() => uploads.value.filter(u => u.projectId === getProjectId()));
   const isUploading = computed(() => uploads.value.some(u => u.state !== 'error'));
 
-  function put(projectId, file, contentType) {
-    return fileToBase64(file).then(fileBase64 => uploadActivityMessage({
-      projectId,
-      userKey: userStore.user?.key || '',
-      fileName: file.name,
-      fileBase64,
-      contentType,
-    }));
-  }
-
-  function discard(projectId, storagePaths) {
-    const paths = storagePaths.filter(Boolean);
-    if (!paths.length) return;
-    // 後端只會刪除已無任何活動訊息引用的檔案
-    deleteActivityMessageAssets({ projectId, userKey: userStore.user?.key || '', storagePaths: paths })
-      .catch(err => console.warn('清除活動訊息檔案失敗：', err));
-  }
-
-  // 上傳檔案與封面，回傳要寫進文件的檔案欄位；中途失敗會清掉已上傳的
-  async function uploadWithCover(projectId, raw) {
-    const { file, contentType, isPdf } = await prepareActivityFile(raw);
-    const cover = await buildActivityCover(file, contentType);
-    const main = await put(projectId, file, contentType);
-    let coverInfo = null;
-    if (cover.file) {
-      // 封面失敗不影響主檔
-      coverInfo = await put(projectId, cover.file, 'image/jpeg').catch(() => null);
-    }
-    return {
-      fileName: file.name,
-      downloadURL: main.downloadURL,
-      storagePath: main.storagePath,
-      contentType,
-      fileSize: file.size,
-      coverURL: coverInfo?.downloadURL || '',
-      imagePaths: coverInfo ? [coverInfo.storagePath] : [],
-      pageCount: isPdf ? cover.pageCount || 0 : 0,
-    };
-  }
+  const userKey = () => userStore.user?.key || '';
+  const put = (projectId, file, contentType) => putActivityFile(projectId, userKey(), file, contentType);
+  const discard = (projectId, storagePaths) => discardActivityFiles(projectId, userKey(), storagePaths);
+  const uploadWithCover = (projectId, raw) => uploadActivityFileWithCover(projectId, userKey(), raw);
 
   // ---------- 上傳 ----------
   function addFiles(files) {

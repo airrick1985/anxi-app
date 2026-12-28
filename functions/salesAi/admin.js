@@ -220,7 +220,8 @@ async function handleAdmin(request) {
       const from = String(data.from || '').replace(/-/g, '') || D.todayTaipei().replace(/-/g, '').slice(0, 6) + '01';
       const to = String(data.to || '').replace(/-/g, '') || D.todayTaipei().replace(/-/g, '');
       let projectIds = data.projectId ? [String(data.projectId)] : null;
-      if (!projectIds) { const ps = await db.collection('projects').select('name').get(); projectIds = ps.docs.map(d => d.id); }
+      // _system：AI 分身與建案無關的對話
+      if (!projectIds) { const ps = await db.collection('projects').select('name').get(); projectIds = [...ps.docs.map(d => d.id), '_system']; }
       const rows = [];
       await Promise.all(projectIds.map(async pid => {
         const snap = await db.collection('aiUsage').doc(pid).collection('daily').where('date', '>=', from).where('date', '<=', to).get();

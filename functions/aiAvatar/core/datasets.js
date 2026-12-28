@@ -24,10 +24,10 @@ function createStore() {
   const map = new Map();
   let seq = 0;
   return {
-    add({ rows, columns, title }, id = null) {
+    add({ rows, columns, title, noExport }, id = null) {
       const key = id || `ds${++seq}`;
       const list = rows.slice(0, MAX_ROWS);
-      map.set(key, { id: key, title: title || '', rows: list, columns: columns && columns.length ? columns : columnsOf(list), truncated: rows.length > MAX_ROWS });
+      map.set(key, { id: key, title: title || '', rows: list, columns: columns && columns.length ? columns : columnsOf(list), truncated: rows.length > MAX_ROWS, noExport: noExport === true });
       return map.get(key);
     },
     get(id) {
@@ -156,4 +156,30 @@ function rowsToItems(ds, { map = {}, constants = {}, computed = {}, filters = []
   });
 }
 
-module.exports = { createStore, preview, analyze, rowsToItems, columnsOf, toNumber, isEmpty, asText, OPS, METRICS };
+/** 把第二個資料集的列依比對欄掛到主資料的每一筆（例如請佣列底下的獎金明細） */
+function attachRows(items, ds, { param, join = [], map = {}, collect, filters = [] }) {
+  if (!join.length) throw new Error('請指定兩個資料集的比對欄');
+  const { rows } = analyze(ds, { filters });
+  [...join.map(j => j.column), ...Object.values(map), ...(collect?.columns || [])].forEach(c => requireColumn(ds, c));
+  const norm = v => String(toNumber(v) ?? asText(v).trim());
+  const left = new Set(rows);
+  for (const item of items) {
+    const hits = [...left].filter(r => join.every(j => !isEmpty(item[j.param]) && norm(item[j.param]) === norm(r[j.column])));
+    if (!hits.length) continue;
+    item[param] = hits.map((r) => {
+      left.delete(r);
+      const sub = Object.fromEntries(Object.entries(map).filter(([, c]) => !isEmpty(r[c])).map(([p, c]) => [p, r[c]]));
+      if (collect) {
+        sub[collect.param] = collect.columns.filter(c => toNumber(r[c])).map(c => ({ [collect.nameKey]: c, [collect.valueKey]: toNumber(r[c]) }));
+      }
+      return sub;
+    });
+  }
+  if (left.size) {
+    const sample = [...left].slice(0, 3).map(r => join.map(j => asText(r[j.column])).join('／')).join('、');
+    throw new Error(`第二個資料集有 ${left.size} 列對不到主資料（例如 ${sample}），請確認比對欄或先篩掉`);
+  }
+  return items;
+}
+
+module.exports = { createStore, preview, analyze, attachRows, rowsToItems, columnsOf, toNumber, isEmpty, asText, OPS, METRICS };

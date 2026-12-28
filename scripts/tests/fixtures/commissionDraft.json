@@ -1,0 +1,387 @@
+{
+ "claim": {
+  "claim": {
+   "feeWan": 0,
+   "realSpread": 100,
+   "baseWan": 1400,
+   "realClaim": 420000,
+   "claimKeep": 21000,
+   "thisClaim": 399000,
+   "base": 450000,
+   "discount": 1,
+   "dealAfter": 1500,
+   "bonusBasisWan": 1500,
+   "claimBasisMethod": "lower",
+   "bonusBasisMethod": "deal",
+   "partyBFeeTiming": "before"
+  },
+  "people": [],
+  "refund": {
+   "feeWan": 0,
+   "realSpread": 0,
+   "baseWan": 0,
+   "base": 0,
+   "dealAfter": -1500,
+   "bonusBasisWan": 0,
+   "discount": 0,
+   "realClaim": -180000,
+   "claimKeep": -9000,
+   "thisClaim": -171000,
+   "refundAmount": 171000
+  },
+  "refundPeople": [],
+  "blocking": [],
+  "payload": {
+   "entries": [
+    {
+     "unitId": "A1",
+     "priceSource": "transaction",
+     "manualFloor": null,
+     "note": "",
+     "period": 2,
+     "requestDate": "2026/03/01",
+     "ratioPct": 50,
+     "commPct": 3,
+     "keepPct": 5,
+     "partyAFee": 1000,
+     "partyBFee": 0,
+     "feePicks": {},
+     "claimBasisMethod": "lower",
+     "bonusBasisMethod": "deal",
+     "partyBFeeTiming": "before",
+     "teamSiteKeys": [],
+     "categories": {},
+     "personProfiles": {},
+     "replaceRecordId": null,
+     "replaceLegacyBonus": false
+    }
+   ],
+   "refunds": [
+    {
+     "unitId": "A2",
+     "period": 2,
+     "requestDate": "2026/03/01",
+     "reason": "買方解約",
+     "note": "",
+     "refundRatioPct": null,
+     "includeKeep": false,
+     "refundBonus": false,
+     "sourceRecordIds": [
+      "k1"
+     ],
+     "people": null,
+     "replaceRecordId": null
+    }
+   ]
+  },
+  "pulledBack": {
+   "entries": [
+    {
+     "unitId": "A2",
+     "priceSource": "transaction",
+     "manualFloor": null,
+     "note": "",
+     "period": 1,
+     "requestDate": "2026/02/01",
+     "ratioPct": 40,
+     "commPct": 3,
+     "keepPct": 5,
+     "partyAFee": 0,
+     "partyBFee": 0,
+     "feePicks": {},
+     "claimBasisMethod": "lower",
+     "bonusBasisMethod": "deal",
+     "partyBFeeTiming": "before",
+     "teamSiteKeys": [],
+     "categories": {},
+     "personProfiles": {},
+     "replaceRecordId": "k1",
+     "replaceLegacyBonus": false
+    }
+   ],
+   "refunds": []
+  }
+ },
+ "bonus": {
+  "claim": {
+   "feeWan": 0,
+   "realSpread": 100,
+   "baseWan": 1400,
+   "realClaim": 420000,
+   "claimKeep": 21000,
+   "thisClaim": 399000,
+   "base": 450000,
+   "discount": 1,
+   "dealAfter": 1500,
+   "bonusBasisWan": 1500,
+   "claimBasisMethod": "lower",
+   "bonusBasisMethod": "deal",
+   "partyBFeeTiming": "before"
+  },
+  "people": [
+   {
+    "personKey": "0900",
+    "name": "阿一",
+    "role": "銷售",
+    "sourceProjectId": "p1",
+    "sourceProjectName": "測試",
+    "isExternal": false,
+    "amounts": {
+     "sales": 22500
+    },
+    "amountsFull": {
+     "sales": 45000
+    },
+    "subtotal": 22500,
+    "keepPct": 0,
+    "taxPct": 0,
+    "nhiPct": 0,
+    "keep": 0,
+    "tax": 0,
+    "nhi": 0,
+    "net": 22500,
+    "remark": ""
+   },
+   {
+    "personKey": "0902",
+    "name": "主管",
+    "role": "專案",
+    "sourceProjectId": "p1",
+    "sourceProjectName": "測試",
+    "isExternal": false,
+    "amounts": {
+     "manager": 7500
+    },
+    "amountsFull": {
+     "manager": 15000
+    },
+    "subtotal": 7500,
+    "keepPct": 0,
+    "taxPct": 0,
+    "nhiPct": 0,
+    "keep": 0,
+    "tax": 0,
+    "nhi": 0,
+    "net": 7500,
+    "remark": ""
+   }
+  ],
+  "refund": {
+   "feeWan": 0,
+   "realSpread": 0,
+   "baseWan": 0,
+   "base": 0,
+   "dealAfter": -1500,
+   "bonusBasisWan": 0,
+   "discount": 0,
+   "realClaim": -180000,
+   "claimKeep": -9000,
+   "thisClaim": -171000,
+   "refundAmount": 171000
+  },
+  "refundPeople": [],
+  "blocking": [],
+  "payload": {
+   "entries": [
+    {
+     "unitId": "A1",
+     "priceSource": "transaction",
+     "manualFloor": null,
+     "note": "",
+     "period": 2,
+     "requestDate": "2026/03/01",
+     "ratioPct": 50,
+     "commPct": 3,
+     "keepPct": 5,
+     "partyAFee": 1000,
+     "partyBFee": 0,
+     "feePicks": {},
+     "claimBasisMethod": "lower",
+     "bonusBasisMethod": "deal",
+     "partyBFeeTiming": "before",
+     "teamSiteKeys": [],
+     "categories": {
+      "sales": {
+       "key": "sales",
+       "label": "銷售獎金",
+       "mode": "individual",
+       "ratePct": 0.3,
+       "sourceCatKey": "",
+       "enabled": true,
+       "splitMode": "lastAbsorb",
+       "allocMode": "even",
+       "allocations": [
+        {
+         "personKey": "0900",
+         "name": "阿一",
+         "sourceProjectId": "p1",
+         "sourceProjectName": "測試",
+         "isExternal": false,
+         "mode": "pct",
+         "sharePct": 100,
+         "lockedAmount": null
+        }
+       ]
+      },
+      "manager": {
+       "key": "manager",
+       "label": "專案獎金",
+       "mode": "role",
+       "ratePct": 0.1,
+       "sourceCatKey": "",
+       "enabled": true,
+       "splitMode": "lastAbsorb",
+       "allocMode": "even",
+       "allocations": [
+        {
+         "personKey": "0902",
+         "name": "主管",
+         "sourceProjectId": "p1",
+         "sourceProjectName": "測試",
+         "isExternal": false,
+         "mode": "pct",
+         "sharePct": 100,
+         "lockedAmount": null
+        }
+       ]
+      }
+     },
+     "personProfiles": {
+      "0900": {
+       "name": "阿一",
+       "role": "銷售",
+       "keepPct": 0,
+       "taxPct": 0,
+       "nhiPct": 0,
+       "remark": "",
+       "sourceProjectId": "p1",
+       "sourceProjectName": "測試"
+      },
+      "0902": {
+       "name": "主管",
+       "role": "專案",
+       "keepPct": 0,
+       "taxPct": 0,
+       "nhiPct": 0,
+       "remark": "",
+       "sourceProjectId": "p1",
+       "sourceProjectName": "測試"
+      }
+     },
+     "replaceRecordId": null,
+     "replaceLegacyBonus": false
+    }
+   ],
+   "refunds": [
+    {
+     "unitId": "A2",
+     "period": 2,
+     "requestDate": "2026/03/01",
+     "reason": "買方解約",
+     "note": "",
+     "refundRatioPct": null,
+     "includeKeep": false,
+     "refundBonus": true,
+     "sourceRecordIds": [
+      "k1"
+     ],
+     "people": null,
+     "replaceRecordId": null
+    }
+   ]
+  },
+  "pulledBack": {
+   "entries": [
+    {
+     "unitId": "A2",
+     "priceSource": "transaction",
+     "manualFloor": null,
+     "note": "",
+     "period": 1,
+     "requestDate": "2026/02/01",
+     "ratioPct": 40,
+     "commPct": 3,
+     "keepPct": 5,
+     "partyAFee": 0,
+     "partyBFee": 0,
+     "feePicks": {},
+     "claimBasisMethod": "lower",
+     "bonusBasisMethod": "deal",
+     "partyBFeeTiming": "before",
+     "teamSiteKeys": [],
+     "categories": {
+      "sales": {
+       "key": "sales",
+       "label": "銷售獎金",
+       "mode": "individual",
+       "ratePct": 0.3,
+       "sourceCatKey": "",
+       "enabled": true,
+       "splitMode": "lastAbsorb",
+       "allocMode": "even",
+       "allocations": [
+        {
+         "personKey": "0900",
+         "name": "阿一",
+         "sourceProjectId": "p1",
+         "sourceProjectName": "測試",
+         "isExternal": false,
+         "mode": "pct",
+         "sharePct": 100,
+         "lockedAmount": null
+        }
+       ]
+      },
+      "manager": {
+       "key": "manager",
+       "label": "專案獎金",
+       "mode": "role",
+       "ratePct": 0.1,
+       "sourceCatKey": "",
+       "enabled": true,
+       "splitMode": "lastAbsorb",
+       "allocMode": "even",
+       "allocations": [
+        {
+         "personKey": "0902",
+         "name": "主管",
+         "sourceProjectId": "p1",
+         "sourceProjectName": "測試",
+         "isExternal": false,
+         "mode": "pct",
+         "sharePct": 100,
+         "lockedAmount": null
+        }
+       ]
+      }
+     },
+     "personProfiles": {
+      "0900": {
+       "name": "阿一",
+       "role": "銷售",
+       "keepPct": 0,
+       "taxPct": 0,
+       "nhiPct": 0,
+       "remark": "",
+       "sourceProjectId": "p1",
+       "sourceProjectName": "測試"
+      },
+      "0902": {
+       "name": "主管",
+       "role": "專案",
+       "keepPct": 0,
+       "taxPct": 0,
+       "nhiPct": 0,
+       "remark": "",
+       "sourceProjectId": "p1",
+       "sourceProjectName": "測試"
+      }
+     },
+     "replaceRecordId": "k1",
+     "replaceLegacyBonus": true
+    }
+   ],
+   "refunds": []
+  }
+ }
+}

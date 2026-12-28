@@ -9,6 +9,8 @@ import os from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
+process.env.GOOGLE_APPLICATION_CREDENTIALS = '/nonexistent'; // 測試一律拿不到憑證
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const requireFunctions = createRequire(path.join(root, 'functions/package.json'));
 const { createFakeDb } = requireFunctions('./tests/helpers/fakeFirestore.cjs');
@@ -23,6 +25,22 @@ const plugin = {
     b.onResolve({ filter: /^(firebase\/|@firebase\/|@\/firebase$)/ }, () => ({ path: FAKE }));
     b.onResolve({ filter: /\.(vue|css|svg|png|webp|jpe?g|gif|woff2?|ttf|otf)(\?.*)?$|\?(url|raw|worker)$/ }, a => ({ path: a.path, namespace: 'stub' }));
     b.onResolve({ filter: /^@\/router$/ }, a => ({ path: a.path, namespace: 'router' }));
+    // Vite 的 import.meta.glob('./dir/*.js'[, { eager: true }]) 展開成明確的匯入
+    b.onLoad({ filter: /src\/.*\.js$/ }, a => {
+      const source = fs.readFileSync(a.path, 'utf8');
+      if (!source.includes('import.meta.glob(')) return undefined;
+      const imports = [];
+      const contents = source.replace(/import\.meta\.glob\('(\.\/[^'*]*)\*\.js'(?:,\s*(\{[^}]*\}))?\)/g, (_, dir, options = '') => {
+        const files = fs.readdirSync(path.join(path.dirname(a.path), dir)).filter(f => f.endsWith('.js'));
+        return `({${files.map(f => {
+          if (!/eager:\s*true/.test(options)) return `'${dir}${f}': () => import('${dir}${f}')`;
+          const name = `__glob${imports.length}`;
+          imports.push(`import * as ${name} from '${dir}${f}';`);
+          return `'${dir}${f}': ${name}${/import:\s*'default'/.test(options) ? '.default' : ''}`;
+        }).join(', ')}})`;
+      });
+      return { contents: `${imports.join('\n')}\n${contents}`, loader: 'js', resolveDir: path.dirname(a.path) };
+    });
     b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default {}', loader: 'js' }));
     b.onLoad({ filter: /.*/, namespace: 'router' }, () => ({ contents: 'export default { push(){}, replace(){}, currentRoute: { value: { params: {}, meta: {}, name: "" } } }', loader: 'js' }));
     b.onResolve({ filter: /^@\// }, a => {
@@ -32,6 +50,10 @@ const plugin = {
     });
   },
 };
+
+// 有些 store 建立時就開定時器（清快取），不 unref 測試程序會結束不了
+const realInterval = globalThis.setInterval;
+globalThis.setInterval = (...args) => realInterval(...args).unref();
 
 export function createClient(seed = {}, callables = {}) {
   const db = createFakeDb(seed);

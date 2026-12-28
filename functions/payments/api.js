@@ -66,7 +66,7 @@ async function save(db, ctx, data) {
 
   const attach = items.find(i => i.base64);
   // 先檢查內容再上傳，避免留下沒用的檔案
-  const uploaded = attach ? await proof.uploadProof(household, unitId, mergeItem(loaded, attach, PENDING_FILE), attach.base64) : null;
+  const uploaded = attach ? await proof.uploadProof(ctx.projectId, household, unitId, mergeItem(loaded, attach, PENDING_FILE), attach.base64) : null;
   const action = !removes.length && items.every(i => !i.id) ? 'payment-add' : (items.length ? 'payment-edit' : 'payment-remove');
   const result = await withUpload(uploaded, () => store.changeUnit(db, ctx, unitId, (records) => {
     const gone = new Set(removes.map(r => findRecord(records, r.id, r.ver)));
@@ -91,7 +91,7 @@ async function pay(db, ctx, data) {
     const interest = isBlank(data.interest) ? Math.min(interestOf(current), Number(data.amount) || 0) : data.interest;
     return { current, paid: mergeRecord(current, { date: data.date, amount: data.amount, interest, ...(data.note === undefined ? {} : { note: data.note }) }, { ...options(ctx), file }) };
   };
-  const uploaded = data.base64 ? await proof.uploadProof(household, unitId, merge(loaded, PENDING_FILE).paid, data.base64) : null;
+  const uploaded = data.base64 ? await proof.uploadProof(ctx.projectId, household, unitId, merge(loaded, PENDING_FILE).paid, data.base64) : null;
   const result = await withUpload(uploaded, () => store.changeUnit(db, ctx, unitId, (records) => {
     const { current, paid } = merge(records, uploaded || undefined);
     const next = records.map(r => (r === current ? paid : r));
@@ -115,7 +115,7 @@ const balanceNote = (note) => {
 /** 修改銷控：先傳檔案，儲存時再放進紀錄 */
 async function upload(db, ctx, data) {
   const { unitId, household } = await store.loadUnit(db, ctx, data.unitId);
-  const file = await proof.uploadProof(household, unitId, mergeRecord(null, pick(data.fields), { ...options(ctx), file: PENDING_FILE }), data.base64);
+  const file = await proof.uploadProof(ctx.projectId, household, unitId, mergeRecord(null, pick(data.fields), { ...options(ctx), file: PENDING_FILE }), data.base64);
   await uploadsRef(db, ctx.projectId).doc(file.fileId).set({ unitId, file, at: FieldValue.serverTimestamp() });
   return { uploadId: file.fileId };
 }
@@ -164,7 +164,7 @@ async function loanPayoff(db, ctx, data) {
   const input = { loanId: text(data.loanId), date: data.date, principal: data.principal, interest: data.interest, note: text(data.note) };
   const { unitId, household, records } = await store.loadUnit(db, ctx, data.unitId);
   const draft = loan.payoff(records, input, options(ctx)).paid;
-  const uploaded = data.base64 ? await proof.uploadProof(household, unitId, draft, data.base64) : null;
+  const uploaded = data.base64 ? await proof.uploadProof(ctx.projectId, household, unitId, draft, data.base64) : null;
   const result = await withUpload(uploaded, () => store.changeUnit(db, ctx, unitId, (current) => {
     const next = loan.payoff(current.filter(Boolean), input, options(ctx));
     return uploaded ? next.records.map(r => (r === next.paid ? { ...r, file: uploaded } : r)) : next.records;

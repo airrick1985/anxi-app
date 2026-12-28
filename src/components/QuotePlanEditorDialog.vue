@@ -236,7 +236,7 @@ import { useToast } from 'vue-toastification';
 import draggable from 'vuedraggable';
 import { fetchQuotePlans, saveQuotePlans } from '@/api';
 import { useUserStore } from '@/store/user';
-import { getPlanTimeStatus, PLAN_TIME_STATUS_LABEL, formatPlanPeriodText } from '@/utils/quotePlanUtils';
+import { getPlanTimeStatus, PLAN_TIME_STATUS_LABEL, formatPlanPeriodText, planError } from '@/utils/quotePlanUtils';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -399,35 +399,14 @@ function buildAdjustments() {
 
 async function savePlan() {
   const name = String(form.name || '').trim();
-  if (!name) {
-    toast.error('請輸入方案名稱');
-    return;
-  }
-  if (plans.value.some(p => p.name === name && p.id !== editingId.value)) {
-    toast.error('方案名稱重複，請改用其他名稱');
-    return;
-  }
   const adjustments = buildAdjustments();
-  for (const a of adjustments) {
-    if (!Number.isFinite(a.value)) {
-      toast.error('議價調整數值格式錯誤');
-      return;
-    }
-    if (a.mode === 'totalPrice' && a.value <= 0) {
-      toast.error('「輸入總價」必須大於 0');
-      return;
-    }
-  }
   const note = String(form.note || '').trim();
-  if (form.paymentTemplateIds.length === 0 && adjustments.length === 0 && !note) {
-    toast.error('付款方式、議價調整、文字內容至少需設定一項');
-    return;
-  }
   // 啟用期間：clearable 清除時值為 null，一律正規化為字串
   const activeFrom = String(form.activeFrom || '').trim();
   const activeUntil = String(form.activeUntil || '').trim();
-  if (activeFrom && activeUntil && activeFrom >= activeUntil) {
-    toast.error('「結束時間」必須晚於「啟用時間」');
+  const error = planError({ id: editingId.value, name, paymentTemplateIds: form.paymentTemplateIds, adjustments, note, activeFrom, activeUntil }, plans.value);
+  if (error) {
+    toast.error(error);
     return;
   }
 

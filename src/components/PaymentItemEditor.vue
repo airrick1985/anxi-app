@@ -166,7 +166,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
 import { useToast } from 'vue-toastification';
-import { runNewCalculationEngine } from '@/utils/paymentCalculation';
+import { runNewCalculationEngine, validatePaymentFormula } from '@/utils/paymentCalculation';
 
 const props = defineProps({
   // 由父層傳入的「工作副本」，編輯過程不會動到範本原始資料
@@ -262,39 +262,7 @@ const removeToken = (index) => {
   }
 };
 
-const validateFormula = (value) => {
-  if (!value) return true;
-
-  value = value.replace(/[+\-*/]{2,}/g, '-');
-
-  const parts = value.split(/([+\-*/()])/);
-
-  for (let part of parts) {
-    part = part.trim();
-    if (!part) continue;
-
-    if (/^[+\-*/()]$/.test(part)) continue;
-
-    const isValid =
-      part === '總價' ||
-      part === '配套金額' ||
-      /^\d+(\.\d+)?%?$/.test(part) ||
-      /^\d+\.[^+\-*/()]+$/.test(part) ||
-      props.existingItems.some(item => item.name === part);
-
-    if (!isValid) {
-      return `運算元「${part}」不是有效的值或期款項目名稱`;
-    }
-  }
-
-  const openBrackets = (value.match(/\(/g) || []).length;
-  const closeBrackets = (value.match(/\)/g) || []).length;
-  if (openBrackets !== closeBrackets) {
-    return '括號不配對，請檢查公式';
-  }
-
-  return true;
-};
+const validateFormula = (value) => validatePaymentFormula(value, props.existingItems);
 
 // 依目前公式即時試算本項目金額（尚未儲存也能看結果）；未輸入試算金額或公式為空時回 null
 const trialPreview = computed(() => {

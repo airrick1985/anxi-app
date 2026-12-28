@@ -306,6 +306,7 @@ import { ref, computed, onMounted, watch, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useToast } from 'vue-toastification';
 import { useUserStore } from '@/store/user';
+import { useAiContext } from '@/aiAvatar/context';
 import { useProjectStore } from '@/store/projectStore';
 import { useReservationStore } from '@/store/reservationStore';
 import { useDisplay } from 'vuetify';
@@ -519,6 +520,18 @@ const projectName = computed(() => (isPersonal.value ? '' : projectNameOf(props.
 // ✅ 檢視切換：我的預約（全部建案）＋具「客資系統-櫃台」或「客資系統-銷售」權限的建案
 const MINE = '__mine__';
 const scopeValue = computed(() => (isPersonal.value ? MINE : props.projectId));
+
+// 內嵌於客資系統分頁時頁面名稱由外層提供，只補開啟中的預約
+useAiContext(() => {
+  const r = showDialog.value ? selectedReservation.value : null;
+  const details = r ? { 目前預約客戶: r.customerName, 預約編號: r.id } : {};
+  if (['ViewingReservationCalendar', 'MyViewingReservations'].includes(route.name)) {
+    return { projectId: r?.projectId || (isPersonal.value ? null : props.projectId), page: isPersonal.value ? '我的賞屋預約' : '賞屋預約', details };
+  }
+  return r ? { details } : null;
+}, {
+  refresh: async () => { await fetchData(); return !reservationStore.error; },
+});
 const scopeLabel = computed(() => (isPersonal.value ? '我的預約・全部建案' : projectName.value));
 const scopeOptions = computed(() => [
     { id: MINE, name: '我的預約（全部建案）' },

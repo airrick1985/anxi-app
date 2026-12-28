@@ -427,6 +427,7 @@
 </template>
 
 <script setup>
+import { useAiContext } from '@/aiAvatar/context.js';
 // 1. Imports (匯入)
 import { ref, onMounted, onUnmounted, computed, reactive, watch } from 'vue';
 import { useDisplay } from 'vuetify';
@@ -450,6 +451,7 @@ const { mobile } = useDisplay();
 // 4. State (響應式狀態)
 // --- General State ---
 const currentTab = ref('jobs');
+useAiContext(() => ({ page: '資料庫管理' }));
 const isLoading = ref(true);
 const collectionItems = ref([]);
 const collectionsLoaded = ref(false); // ✅ 新增一個旗標，判斷集合是否已載入

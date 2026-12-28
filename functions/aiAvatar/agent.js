@@ -1,6 +1,6 @@
 // AI 分身：主流程（aiAvatarAgent）
 // 對話：chat；預覽卡：prepare（後端執行的操作）、authorize、run、complete、cancel、renew、undo、undoDone；
-// 對話串：threads、thread、renameThread、deleteThread；其他：bootstrap、answered
+// 對話串：threads、thread、attachment、renameThread、deleteThread；其他：bootstrap、answered
 
 const { HttpsError } = require('firebase-functions/v2/https');
 const { Firestore } = require('firebase-admin/firestore');
@@ -10,7 +10,7 @@ const { getAvatarSettings } = require('./settings');
 const { buildSystemPrompt, buildTurnContext } = require('./prompt');
 const { CORE_TOOLS, CORE_MAP } = require('./core/coreTools');
 const { createStore, preview } = require('./core/datasets');
-const { clean } = require('./core/sanitize');
+const { clean, maskSecrets } = require('./core/sanitize');
 const { validate } = require('./core/schema');
 const threads = require('./core/threads');
 const attachments = require('./core/attachments');
@@ -22,6 +22,7 @@ const DB_ID = 'anxi-app';
 const MAX_MESSAGE = 8000;
 const PROJECT_CONCURRENCY = 4;
 const TURN_LIMIT_MS = 240 * 1000; // 函式上限 300 秒，留時間儲存結果
+const MAX_TOOL_CALLS = 80; // 單一回合的工具呼叫上限
 
 let sharedDb = null;
 const getDb = () => (sharedDb ||= new Firestore({ databaseId: DB_ID }));
@@ -104,7 +105,7 @@ async function runDomainTool(ctx, tool, rawArgs) {
     const rows = ok.flatMap(r => r.result.rows.map(row => ({ 建案: r.project.projectName, 建案編號: r.project.projectId, ...row })));
     const columns = ['建案', ...new Set(ok.flatMap(r => r.result.columns || Object.keys(r.result.rows[0] || {})))];
     const notes = [...new Set(ok.map(r => r.result.note).filter(Boolean))];
-    return withWarnings(finish(ctx, tool, { rows, columns: [...new Set(columns)], title: ok[0].result.title, note: notes.join('；') || undefined }), warnings);
+    return withWarnings(finish(ctx, tool, { rows, columns: [...new Set(columns)], title: ok[0].result.title, noExport: ok.some(r => r.result.noExport), note: notes.join('；') || undefined }), warnings);
   }
   return withWarnings({ projects: ok.map(r => ({ 建案: r.project.projectName, ...finish(ctx, tool, r.result, r.project.projectName) })) }, warnings);
 }
@@ -113,8 +114,8 @@ const withWarnings = (result, warnings) => (warnings.length ? { ...result, warni
 
 function finish(ctx, tool, result, projectName) {
   if (!result || !Array.isArray(result.rows)) return result ?? { note: '沒有資料' };
-  const { rows, columns, title, ...rest } = result;
-  const ds = ctx.datasets.add({ rows, columns, title: title || [projectName, tool.label].filter(Boolean).join(' ') });
+  const { rows, columns, title, noExport, ...rest } = result;
+  const ds = ctx.datasets.add({ rows, columns, noExport, title: title || [projectName, tool.label].filter(Boolean).join(' ') });
   const p = preview(ds);
   return { ...rest, ...p, ...(rest.note && p.note ? { note: `${rest.note}；${p.note}` } : {}) };
 }
@@ -136,7 +137,8 @@ function describe(m) {
       const r = p.result;
       const status = p.undone ? '已復原' : r ? { success: '執行成功', partial: '部分成功', failed: '執行失敗' }[r.status] : p.prepareError ? `無法建立：${p.prepareError}` : PROPOSAL_STATUS[p.status] || p.status;
       const detail = r ? `；${[...(r.applied || []).slice(0, 5), ...(r.failed || []).slice(0, 5).map(f => `失敗：${f}`)].join('；')}` : '';
-      return `〔預覽卡「${p.label}」${p.projectName ? `（${p.projectName}）` : ''}共 ${(p.items || []).length} 筆，內容：${JSON.stringify((p.items || []).slice(0, 3)).slice(0, 600)}，狀態：${status}${detail}〕`;
+      // 執行結果可能含有帶權杖的分享連結，只給使用者看，不進模型
+      return `〔預覽卡「${p.label}」${p.projectName ? `（${p.projectName}）` : ''}共 ${(p.items || []).length} 筆，內容：${JSON.stringify((p.items || []).slice(0, 3)).slice(0, 600)}，狀態：${status}${detail.replace(/https?:\/\/\S+/g, '（連結）')}〕`;
     }
     default: return '';
   }
@@ -168,7 +170,7 @@ async function billingFor(ctx, projectId) {
 }
 
 async function handleChat(ctx, data, { progress = () => {}, callModel = engine.callModel, signal } = {}) {
-  const message = String(data.message || '').trim();
+  const message = maskSecrets(data.message).trim();
   const files = attachments.parse(data.attachments);
   if (!message && !files.length) throw new HttpsError('invalid-argument', '請輸入內容');
   if (message.length > MAX_MESSAGE) throw new HttpsError('invalid-argument', `內容太長，最多 ${MAX_MESSAGE} 字`);
@@ -201,6 +203,7 @@ async function handleChat(ctx, data, { progress = () => {}, callModel = engine.c
     attachMedia: list => pendingMedia.push(...list),
     touch: id => { if (!billedProject) billedProject = id; },
   });
+  for (const f of files.filter(x => x.kind !== 'sheet')) turn.attachmentNotes.push(`附件「${f.name}」編號 ${f.id}（要當作上傳檔案時使用這個編號）`);
   for (const f of files.filter(x => x.kind === 'sheet')) {
     for (const ds of attachments.registerSheets(turn.datasets, f)) turn.attachmentNotes.push(`附件試算表「${ds.title}」已成為資料集：${JSON.stringify({ ...preview(ds), rows: ds.rows.slice(0, 5) })}`);
   }
@@ -220,11 +223,12 @@ async function handleChat(ctx, data, { progress = () => {}, callModel = engine.c
   let failure = null;
   const startedAt = Date.now();
   const maxRounds = Number(ctx.settings.maxRounds) || 14;
+  let toolCalls = 0;
 
   try {
     for (let round = 0; ; round++) {
       if (signal?.aborted) { turn.emit({ type: 'text', text: '（已停止）' }); break; }
-      const last = round >= maxRounds || Date.now() - startedAt > TURN_LIMIT_MS;
+      const last = round >= maxRounds || toolCalls >= MAX_TOOL_CALLS || Date.now() - startedAt > TURN_LIMIT_MS;
       // 用完步數時不再給工具，讓模型以現有資料作答，而不是直接中斷
       const res = await callModel(billing, { system, messages: last ? [...messages, { role: 'user', content: '〔系統附註〕步驟已達上限，請用目前查到的內容直接回覆，並說明還有哪些沒完成。' }] : messages, tools: last ? [] : specs, cache: true, minOutputTokens: 8192, timeoutMs: 120000 });
       profile = res.profile;
@@ -239,7 +243,8 @@ async function handleChat(ctx, data, { progress = () => {}, callModel = engine.c
         const core = CORE_MAP.get(call.name);
         const tool = core || domainMap.get(call.name);
         let result;
-        if (!tool) result = { error: '沒有這個工具，或使用者沒有權限' };
+        if (++toolCalls > MAX_TOOL_CALLS) result = { error: '這次對話的查詢次數已達上限' };
+        else if (!tool) result = { error: '沒有這個工具，或使用者沒有權限' };
         else {
           progress(tool.label);
           try { result = core ? clean(await core.handler(turn, call.args || {})) : await runDomainTool(turn, tool, call.args || {}); }
@@ -305,10 +310,15 @@ async function handlePrepare(ctx, data) {
 }
 
 async function handleRun(ctx, data) {
-  const { doc, operation, rows } = await proposals.authorize(ctx, data);
+  // 重新產生預覽，只執行預覽上真的有的列與欄位（前端送來的內容不可信）
+  const { preview } = await handlePrepare(ctx, data);
+  const { rows, conflicts } = proposals.bindRows(preview.rows, data.rows);
+  if (!rows.length && conflicts.length) throw new HttpsError('failed-precondition', conflicts.slice(0, 5).join('；'));
+  const { doc, operation } = await proposals.authorize(ctx, { ...data, rows, highRisk: data.highRisk === true || preview.highRisk === true });
   let result;
   try {
     result = await requireServer(operation, 'execute')(ctx.forProject(doc.projectId), { rows, items: JSON.parse(doc.items) });
+    if (conflicts.length) result = { ...result, status: result.applied?.length ? 'partial' : 'failed', failed: [...conflicts, ...(result.failed || [])] };
   } catch (e) {
     console.error(`[aiAvatar] 執行 ${doc.operationId} 失敗`, e);
     result = { status: 'failed', applied: [], failed: [e.message] };
@@ -317,7 +327,7 @@ async function handleRun(ctx, data) {
 }
 
 // 只保留重看對話需要的內容：最後確認的列
-const confirmedPreview = result => (Array.isArray(result?.rows) ? { rows: result.rows.slice(0, 200) } : undefined);
+const confirmedPreview = result => (Array.isArray(result?.rows) ? { rows: proposals.maskRows(result.rows.slice(0, 200)) } : undefined);
 
 async function handleComplete(ctx, { proposalId, result }) {
   const { doc } = await proposals.load(ctx, proposalId);
@@ -347,9 +357,9 @@ async function handleUndoDone(ctx, { proposalId, ok, message }) {
 // ------------------------------------------------------------------
 // 入口
 // ------------------------------------------------------------------
-async function handleAgent(request, response) {
+async function handleAgent(request, response, deps = {}) { // deps 只有測試會給
   const data = request.data || {};
-  const ctx = await buildContext(data);
+  const ctx = await buildContext(data, deps);
   switch (data.action) {
     case 'bootstrap': {
       const project = ctx.projectId ? await getProjectAiSettings(ctx.db, ctx.projectId) : null;
@@ -362,12 +372,20 @@ async function handleAgent(request, response) {
     }
     case 'chat': {
       const stream = request.acceptsStreaming && response;
-      return handleChat(ctx, data, { progress: text => { if (stream) response.sendChunk({ progress: text }); }, signal: response?.signal });
+      return handleChat(ctx, data, { progress: text => { if (stream) response.sendChunk({ progress: text }); }, signal: response?.signal, ...(deps.callModel && { callModel: deps.callModel }) });
     }
     case 'threads': return { status: 'success', threads: await threads.list(ctx.db, ctx.access) };
     case 'thread': {
       const { ref, snap } = await threads.loadOwned(ctx.db, ctx.access, data.threadId);
-      return { status: 'success', thread: threads.threadPayload(snap), messages: (await threads.readMessages(ref)).filter(m => m.type !== 'system') };
+      return { status: 'success', thread: await threads.threadPayload(snap), messages: (await threads.readMessages(ref)).filter(m => m.type !== 'system') };
+    }
+    case 'attachment': {
+      // 預覽卡要用對話中的圖片／PDF 當上傳檔案，而前端已沒有原始檔（重新整理過）時取回；只限本人的對話
+      const { ref } = await threads.loadOwned(ctx.db, ctx.access, data.threadId);
+      const meta = (await threads.readMessages(ref, 200)).flatMap(m => m.payload?.attachments || []).find(f => f.id === data.attachmentId);
+      if (!meta || meta.kind === 'sheet') throw new HttpsError('not-found', '找不到這個附件');
+      const file = await attachments.read(ctx.access, ref.id, meta);
+      return { status: 'success', name: meta.name, mimeType: meta.mimeType, data: file.data };
     }
     case 'renameThread': await threads.rename(ctx.db, ctx.access, data.threadId, data.title); return { status: 'success' };
     case 'deleteThread': await threads.remove(ctx.db, ctx.access, data.threadId); return { status: 'success' };
@@ -384,12 +402,12 @@ async function handleAgent(request, response) {
       return { status: 'success' };
     }
     case 'authorize': {
-      const { operation } = await proposals.authorize(ctx, data);
-      if (operation.server) throw new HttpsError('failed-precondition', '這項操作由後端執行');
+      await proposals.assertClientRun(ctx, data.proposalId);
+      await proposals.authorize(ctx, data);
       return { status: 'success' };
     }
     case 'run': return handleRun(ctx, data);
-    case 'complete': return handleComplete(ctx, data);
+    case 'complete': await proposals.assertClientRun(ctx, data.proposalId); return handleComplete(ctx, data);
     case 'cancel': {
       const { doc } = await proposals.load(ctx, data.proposalId);
       await proposals.cancel(ctx, data.proposalId);
@@ -398,7 +416,7 @@ async function handleAgent(request, response) {
     }
     case 'renew': return { status: 'success', proposal: await proposals.renew(ctx, data.proposalId) };
     case 'undo': return handleUndo(ctx, data);
-    case 'undoDone': return handleUndoDone(ctx, data);
+    case 'undoDone': await proposals.assertClientRun(ctx, data.proposalId); return handleUndoDone(ctx, data);
     default: throw new HttpsError('invalid-argument', `未知的動作：${data.action}`);
   }
 }

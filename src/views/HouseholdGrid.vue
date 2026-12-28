@@ -490,7 +490,7 @@
    v-if="isHouseholdDetailVisible && selectedHouseholdForDetail"
    class="household-detail-modal"
    :class="{ 'is-edit-mode': isModalEditMode, 'hdm-wide': isHdmDesktopLayout, 'hdm-mobile': isHdmMobile }"
-   :style="isHdmMobile ? null : { top: detailModalPos.y + 'px', left: detailModalPos.x + 'px' }"
+   :style="isHdmMobile ? null : { top: detailModalPos.y + 'px', left: detailModalPos.x + 'px', '--hdm-x': detailModalPos.x + 'px' }"
    role="dialog"
    aria-label="戶別整合資訊"
 >
@@ -1154,6 +1154,7 @@
 
 <script setup>
 import { ref, shallowRef, onMounted, onUnmounted, computed, reactive, watch, nextTick, defineAsyncComponent } from 'vue';
+import { useAiContext, mergeForm } from '@/aiAvatar/context';
 import { useRoute, useRouter } from 'vue-router';
 import { useProjectStore } from '@/store/projectStore';
 import { useUserStore } from '@/store/user';
@@ -1618,6 +1619,12 @@ const openMessageDialog = (householdData) => {
 // ───────────── 戶別詳情可拖移 Modal ─────────────
 const isHouseholdDetailVisible = ref(false);
 const selectedHouseholdForDetail = ref(null);
+useAiContext(() => ({
+  projectId: projectId.value,
+  page: sheetTitle.value,
+  details: isHouseholdDetailVisible.value && selectedHouseholdForDetail.value
+    ? { 目前戶別: selectedHouseholdForDetail.value.unitId } : {},
+}));
 const detailModalPos = ref({ x: 120, y: 80 });
 // 電腦版左右分欄排版：左側「項目」導覽、右側顯示選中項目的「內容」；窄螢幕維持直向堆疊
 const _hdmViewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280);
@@ -1689,6 +1696,30 @@ const syncHouseholdDetail = () => {
    }
 };
 watch([rowData, appointmentsByUnitAndType], syncHouseholdDetail, { deep: false });
+// AI 寫入後：明細在編輯模式時 watch 不會替換，這裡只換掉沒動過的欄位
+useAiContext(() => null, {
+   refresh: ({ force }) => {
+      const form = selectedHouseholdForDetail.value;
+      if (!isHouseholdDetailVisible.value || !isModalEditMode.value || !form) return true;
+      const found = rowData.value.find(r => r?._docId === form._docId);
+      if (!found) return false;
+      const salespersonTouched = _salespersonEditText.value !== formatSalespersons(_editModeSnapshot.value.salesperson, '、', '');
+      const latest = { ...found, _bookingInfo: found._bookingInfo || appointmentsByUnitAndType.value[found.unitId] || {} };
+      latest.customBatches = { ...(found.customBatches || {}) };
+      let clean = mergeForm(form, _editModeSnapshot.value, latest, force);
+      if (!salespersonTouched || force) _salespersonEditText.value = formatSalespersons(form.salesperson, '、', '');
+
+      // 預約草稿：沒改過的換成最新內容
+      for (const type of detailBookingTypes.value) {
+         for (const bi of detailBookingsForType(type)) {
+            const id = bi?.appointmentId;
+            if (!id || !_bookingEditDrafts.value[id]) continue;
+            if (!mergeForm(_bookingEditDrafts.value[id], _bookingEditSnapshot.value[id], createBookingDraft(bi, type), force)) clean = false;
+         }
+      }
+      return clean;
+   },
+});
 const closeHouseholdDetail = () => {
    // 點 X 關閉 = 捨棄所有未儲存變更（不寫入 Firestore；本地 shallow clone 物件會在關閉時被丟掉，rowData 不受影響）
    if (isModalEditMode.value) {

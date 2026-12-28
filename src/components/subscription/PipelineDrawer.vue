@@ -334,17 +334,13 @@ import {
   uploadSubscriptionFile,
   ensureSubscriptionProject,
   saveSubscriptionQuoteSettings,
-  allocateQuoteSeq,
-  reserveQuoteSeq,
   SERVICE_PROJECTS,
 } from '@/api.js';
 import {
-  STAGES, STEP_LABELS, INSTALLMENT_STEP_KEYS, cycleStepKeys,
-  isClosed, canOperate, canUndo, canMarkLost, cycleSummary, createCycle, createInstallment,
-  quoteTotals, buildInstallments, hasInstallmentProgress, computeDueDate, resolveDueDates,
-  subscriptionPeriodFromCycles, planText, installmentTiming,
-  taiwanToday, quoteNoMonth, formatQuoteNo, parseQuoteNo,
+  STAGES, STEP_LABELS, INSTALLMENT_STEP_KEYS, cycleStepKeys, isClosed, canOperate, canUndo, canMarkLost, cycleSummary, createCycle, createInstallment, quoteTotals, resolveDueDates, planText, installmentTiming, taiwanToday,
 } from '@/utils/subscriptionPipeline';
+import { activationFields, nextStepValue, putStep, resetStep, stepLogText } from '@/services/admin/subscriptionFlow.js';
+import { applyQuote, assignQuoteNo, quoteLogText } from '@/services/sales/quoteSave';
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -504,29 +500,7 @@ function withCycle(cycleId, fn) {
   return cycles.value.map(c => (c.id === cycleId ? fn(clone(c)) : c));
 }
 
-// 回簽／啟用／交付日期變動：重算以該步驟為基準、尚無進度、未手動指定的預計請款日
-function recomputeDueDates(c, baseKey, clear = false) {
-  c.installments = c.installments.map(inst => {
-    if (inst.base !== baseKey || inst.dueDateManual || INSTALLMENT_STEP_KEYS.some(k => isClosed(inst.steps[k]))) return inst;
-    return { ...inst, dueDate: clear ? '' : computeDueDate(inst, c, ctx.value) };
-  });
-  return c;
-}
-
-// 系統啟用 → 訂閱期間與人數方案
-function activationFields(newCycles, cycleId) {
-  const period = subscriptionPeriodFromCycles(newCycles);
-  const a = newCycles.find(c => c.id === cycleId).steps.activated;
-  const tiers = (sub.value.userLimitTiers || []).filter(t => t.cycleId !== cycleId);
-  if (a.status === 'done') {
-    tiers.push({ count: Number(a.userCount) || 0, paymentAmount: 0, paymentDate: '', startDate: a.startDate, endDate: a.endDate, cycleId });
-  }
-  return { startDate: period.startDate, endDate: period.endDate, userLimitTiers: tiers };
-}
-
 // --- 步驟 ---
-// 款項請款日可設為這些步驟完成後 N 天
-const DUE_BASE_STEPS = ['signed', 'activated', 'delivered'];
 // 專案服務只有一輪，不顯示輪次
 const cycleSuffix = computed(() => (service.value ? '' : `第${cycle.value.no}輪`));
 const stepDialog = ref({ open: false, stepKey: '', mode: 'complete', step: null, suffix: '', expectedAmount: 0, instId: null });
@@ -561,37 +535,22 @@ async function onStepSubmit({ step, action, projectId: enteredProjectId }) {
     ? cycle.value.installments.find(i => i.id === instId).steps[stepKey]
     : cycle.value.steps[stepKey];
 
-  let next;
-  if (action === 'skip') next = { ...original, status: 'skipped', skipReason: step.skipReason.trim(), ...meta };
-  else if (action === 'draft') next = { ...step, status: 'pending' };
-  else if (action === 'complete') next = { ...step, status: 'done', skipReason: '', ...meta };
-  else next = { ...step };
-
-  const newCycles = withCycle(cycleId, (c) => {
-    if (instId) {
-      c.installments = c.installments.map(i => (i.id === instId ? { ...i, steps: { ...i.steps, [stepKey]: next } } : i));
-    } else {
-      c.steps[stepKey] = next;
-      if (DUE_BASE_STEPS.includes(stepKey) && next.status === 'done') recomputeDueDates(c, stepKey);
-    }
-    return c;
-  });
+  const next = nextStepValue(original, step, action, meta);
+  const newCycles = withCycle(cycleId, c => putStep(c, stepKey, instId, next, ctx.value));
 
   let extra = {};
   // 建案 ID 未設定的新建案，於系統啟用時設定 (與啟用日同一次寫入，觸發超級管理員授權)
   const newProjectId = stepKey === 'activated' && next.status === 'done' && !sub.value.projectId ? enteredProjectId : '';
   const projectId = sub.value.projectId || newProjectId;
   if (stepKey === 'activated' && action !== 'draft') {
-    extra = activationFields(newCycles, cycleId);
+    extra = activationFields(sub.value.userLimitTiers, newCycles, cycleId);
     if (newProjectId) extra.projectId = newProjectId;
   }
 
-  const label = STEP_LABELS[stepKey];
-  const backfilled = mode === 'backfill' && action === 'complete';
-  const logText = backfilled ? `補登「${label}」${suffix}${original.skipReason ? `（原略過：${original.skipReason}）` : ''}`
-    : action === 'complete' ? `完成「${label}」${suffix}`
-    : action === 'skip' ? `略過「${label}」${suffix}：${next.skipReason}`
-      : '';
+  const logText = stepLogText({
+    stepKey, suffix, action, skipReason: next.skipReason, originalSkipReason: original.skipReason,
+    backfilled: mode === 'backfill' && action === 'complete',
+  });
   try {
     if (stepKey === 'activated' && next.status === 'done') {
       await ensureSubscriptionProject(projectId, sub.value.projectName, sub.value.projectIconUrl || '');
@@ -608,17 +567,8 @@ async function undo(stepKey, inst = null) {
   const label = STEP_LABELS[stepKey];
   if (!confirm(`撤銷「${label}」？`)) return;
   const cycleId = cycle.value.id;
-  const reset = (s) => ({ ...s, status: 'pending', skipReason: '' });
-  const newCycles = withCycle(cycleId, (c) => {
-    if (inst) {
-      c.installments = c.installments.map(i => (i.id === inst.id ? { ...i, steps: { ...i.steps, [stepKey]: reset(i.steps[stepKey]) } } : i));
-    } else {
-      c.steps[stepKey] = reset(c.steps[stepKey]);
-      if (DUE_BASE_STEPS.includes(stepKey)) recomputeDueDates(c, stepKey, true);
-    }
-    return c;
-  });
-  const extra = stepKey === 'activated' ? activationFields(newCycles, cycleId) : {};
+  const newCycles = withCycle(cycleId, c => resetStep(c, stepKey, inst?.id, ctx.value));
+  const extra = stepKey === 'activated' ? activationFields(sub.value.userLimitTiers, newCycles, cycleId) : {};
   try {
     await persist(newCycles, extra, `撤銷「${label}」${inst ? inst.label : cycleSuffix.value}`);
   } catch (e) {
@@ -649,50 +599,17 @@ function openQuote() {
   };
 }
 
-function applyQuote(c, quote) {
-  const finalAmount = quoteTotals(quote).finalAmount;
-  const signature = JSON.stringify({ plan: quote.plan, finalAmount });
-  c.quote = quote;
-  // 款項尚無進度時，付款條件或金額變動 → 重新拆期
-  if (!hasInstallmentProgress(c) && (c.planSignature !== signature || c.installments.length === 0)) {
-    c.installments = buildInstallments(quote.plan, finalAmount);
-    c.planSignature = signature;
-  }
-  return c;
-}
-
 // 其他報價單（不含編輯中的這張）已使用的編號
 const takenNos = computed(() => props.quoteNos
   .filter(q => q.no && !(q.caseId === sub.value?.id && q.cycleId === quoteEditor.value.cycleId))
   .map(q => q.no));
 
-// 編號留空時自動取號（Q-年月-流水號，年月取報價日期）；可手動改成任意文字，改版不換號
-async function withQuoteNo(quote) {
-  const no = (quote.no || '').trim();
-  if (no) {
-    if (takenNos.value.includes(no)) throw new Error(`編號 ${no} 已被其他報價單使用`);
-    // 手動編號符合流水號格式時，把該月流水號往前推，之後自動取號才不會撞號
-    const parsed = parseQuoteNo(no);
-    if (parsed) await reserveQuoteSeq(parsed.month, parsed.seq);
-    return { ...quote, no };
-  }
-  const month = quoteNoMonth(quote.date) || quoteNoMonth(taiwanToday());
-  let auto;
-  do {
-    auto = formatQuoteNo(month, await allocateQuoteSeq(month));
-  } while (takenNos.value.includes(auto));
-  return { ...quote, no: auto };
-}
-
 async function onSaveQuote(draftQuote) {
   const cycleId = quoteEditor.value.cycleId;
   const before = cycles.value.find(c => c.id === cycleId)?.quote;
-  const quote = await withQuoteNo(draftQuote);
+  const quote = await assignQuoteNo(draftQuote, takenNos.value);
   const newCycles = withCycle(cycleId, c => applyQuote(c, quote));
-  const isNewVersion = !before || before.version !== quote.version;
-  const renumbered = !!before?.no && before.no !== quote.no;
-  const logText = isNewVersion ? `${quoteTitle(quote)} ${quote.no} v${quote.version}（${money(quoteTotals(quote).finalAmount)}）`
-    : renumbered ? `${quoteTitle(quote)}編號 ${before.no} 改為 ${quote.no}` : '';
+  const logText = quoteLogText(before, quote, money);
   // 「從舊案複製」帶入的報價內容，存成正式報價後清掉
   const extra = sub.value.quoteSeed ? { quoteSeed: null } : {};
   await persist(newCycles, { billTo: { ...quote.billTo }, ...extra }, logText);

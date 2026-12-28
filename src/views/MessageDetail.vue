@@ -89,11 +89,23 @@
 </template>
 
 <script>
+import { useAiContext } from '@/aiAvatar/context';
+import { getCurrentInstance } from 'vue';
 import { useUserStore } from '@/store/user';
 import { fetchMessageDetail, setMessageStatus } from '@/api.js';
 
 export default {
   name: 'MessageDetail',
+  setup() {
+    const instance = getCurrentInstance();
+    useAiContext(() => {
+      const vm = instance.proxy;
+      return { page: '訊息內容', details: { 目前訊息ID: vm.statusId, 主旨: vm.message?.subject || '' } };
+    }, { refresh: async () => {
+      const vm = instance.proxy;
+      vm.message = await fetchMessageDetail(vm.statusId, vm.user.key);
+    } });
+  },
   props: {
     statusId: {
       type: String,

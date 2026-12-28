@@ -34,6 +34,7 @@ function matches(doc, { field, op, value }) {
   if (op === 'array-contains') return Array.isArray(actual) && actual.includes(value);
   if (op === 'array-contains-any') return Array.isArray(actual) && actual.some(item => value.includes(item));
   if (op === '==') return comparable(actual) === comparable(value);
+  if (op === '!=') return actual !== undefined && comparable(actual) !== comparable(value);
   if (['<', '<=', '>', '>='].includes(op)) {
     const [a, b] = [ordinal(actual), ordinal(value)];
     if (a === null || a === undefined || typeof a !== typeof b) return false; // 型別不同或沒有這個欄位：查不到
@@ -45,15 +46,20 @@ function matches(doc, { field, op, value }) {
 function createFakeDb(initial = {}) {
   const store = new Map(Object.entries(initial));
   let autoId = 0;
+  let queue = Promise.resolve(); // 交易排隊
   const failures = new Map(); // 測試用：指定文件路徑的 update 丟錯
 
-  const snapshot = (path) => ({
-    id: path.split('/').pop(),
-    exists: store.has(path),
-    ref: docRef(path),
-    data: () => (store.has(path) ? { ...store.get(path) } : undefined),
-    get: key => store.get(path)?.[key],
-  });
+  // 與正式環境相同：快照停在讀取當下，之後的寫入或刪除不影響它
+  const snapshot = (path) => {
+    const value = store.get(path);
+    return {
+      id: path.split('/').pop(),
+      exists: store.has(path),
+      ref: docRef(path),
+      data: () => (value === undefined ? undefined : { ...value }),
+      get: key => value?.[key],
+    };
+  };
 
   // 比照正式環境：FieldValue.delete() 會移除欄位、arrayUnion／arrayRemove 套用到現有陣列
   const resolve = (current, value) => {
@@ -164,12 +170,29 @@ function createFakeDb(initial = {}) {
       };
       return batch;
     },
-    runTransaction: async fn => fn({
-      get: ref => ref.get(),
-      set: (ref, data, options) => writeSet(ref.path, data, options),
-      update: (ref, data) => writeUpdate(ref.path, data),
-      delete: (ref) => { store.delete(ref.path); },
-    }),
+    // 與正式行為一致：交易依序執行、全部完成才一次寫入（中途丟錯就都不寫）、寫入後不可再讀取
+    runTransaction: fn => {
+      const run = async () => {
+        const writes = [];
+        const get = ref => {
+          if (writes.length) throw new Error('Firestore transactions require all reads to be executed before all writes.');
+          return ref.get();
+        };
+        const result = await fn({
+          get,
+          getAll: (...refs) => Promise.all(refs.map(get)),
+          set: (ref, data, options) => { writes.push(() => writeSet(ref.path, data, options)); },
+          create: (ref, data) => { writes.push(() => { if (store.has(ref.path)) throw new Error('ALREADY_EXISTS'); writeSet(ref.path, data); }); },
+          update: (ref, data) => { writes.push(() => writeUpdate(ref.path, data)); },
+          delete: ref => { writes.push(() => store.delete(ref.path)); },
+        });
+        writes.forEach(w => w());
+        return result;
+      };
+      const next = queue.then(run, run);
+      queue = next.catch(() => {});
+      return next;
+    },
   };
   return db;
 }

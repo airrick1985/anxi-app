@@ -121,6 +121,8 @@
 </template>
 
 <script>
+import { useAiContext } from '@/aiAvatar/context';
+import { getCurrentInstance } from 'vue';
 import { useUserStore } from '@/store/user';
 import { 
     fetchMessagePermissionOptions, 
@@ -133,6 +135,13 @@ import TiptapEditor from '@/components/TiptapEditor.vue';
 
 export default {
   name: 'SendMessage',
+  setup() {
+    const instance = getCurrentInstance();
+    useAiContext(() => {
+      const vm = instance.proxy;
+      return { page: '發送訊息', details: { 建案: vm.selectedProject || '', 功能分類: vm.selectedSystem || '' } };
+    });
+  },
   components: {
     TiptapEditor
   },

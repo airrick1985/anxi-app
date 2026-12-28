@@ -248,4 +248,4 @@ async function handleApi(request) {
   }
 }
 
-module.exports = { handleApi };
+module.exports = { handleApi, overview, unitStatus };

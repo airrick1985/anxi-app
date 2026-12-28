@@ -4,7 +4,8 @@
 // src/aiAvatar/operations/<領域>.js：
 //   export default {
 //     'sales.update_unit': {
-//       async prepare({ items, projectId, projectName, user }) → {
+//       async prepare({ items, projectId, projectName, user, sessionId, loadFile }) → {
+//         // loadFile(附件編號) → File：對話中上傳的圖片或 PDF（prepare、execute 都可用）
 //         rows: [{
 //           key,                       // 唯一值，例如文件 ID
 //           title,                     // 這一筆是什麼，例如「A-3」

@@ -211,6 +211,7 @@
  */
 import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { useAiContext } from '@/aiAvatar/context';
 import { useDisplay } from 'vuetify';
 import { useToast } from 'vue-toastification';
 import { useUserStore } from '@/store/user';
@@ -230,6 +231,9 @@ const props = defineProps({
 });
 
 const router = useRouter();
+useAiContext(() => ({ projectId: props.projectId, page: '到期未繳清單' }), {
+  refresh: async () => { await load({ silent: true }); return viewState.value === 'ready'; },
+});
 const toast = useToast();
 const userStore = useUserStore();
 const projectStore = useProjectStore();

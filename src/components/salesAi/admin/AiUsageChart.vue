@@ -30,7 +30,7 @@
       <tbody>
         <tr v-if="!rows.length"><td colspan="9" class="text-center text-grey py-3">此區間沒有用量</td></tr>
         <tr v-for="r in rows" :key="`${r.date}-${r.projectId}`">
-          <td>{{ r.date }}</td><td>{{ r.projectId }}</td>
+          <td>{{ r.date }}</td><td>{{ r.projectId === '_system' ? '系統共用' : r.projectId }}</td>
           <td class="text-right">{{ r.calls }}</td><td class="text-right">{{ r.inputTokens.toLocaleString() }}</td><td class="text-right">{{ r.outputTokens.toLocaleString() }}</td>
           <td class="text-right">{{ r.proposals }}</td><td class="text-right">{{ r.executed }}</td><td class="text-right">${{ r.estCost.toFixed(3) }}</td>
           <td class="text-caption">{{ Object.entries(r.byProfile).map(([k, v]) => `${k} ${v.calls || 0}`).join('、') }}</td>

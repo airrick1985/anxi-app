@@ -132,12 +132,18 @@
 </template>
 
 <script>
+import { getCurrentInstance } from 'vue';
+import { useAiContext } from '@/aiAvatar/context';
 import { useUserStore } from '@/store/user';
 import { fetchMyMessages, setMessageStatus } from '@/api.js';
 import SendMessage from '@/views/SendMessage.vue'; // ✅ 引入 SendMessage
 
 export default {
   name: 'MessageCenter',
+  setup() {
+    const instance = getCurrentInstance();
+    useAiContext(() => ({ page: '訊息中心' }), { refresh: () => instance.proxy.loadMessages({ silent: true }) });
+  },
   components: {
     SendMessage // ✅ 註冊子元件
   },
@@ -200,11 +206,12 @@ export default {
     await this.loadMessages();
   },
   methods: {
-    async loadMessages() {
-      this.loading = true;
+    async loadMessages({ silent = false } = {}) {
+      if (!silent) this.loading = true;
       if (this.user && this.user.key) {
         try {
           this.messages = await fetchMyMessages(this.user.key);
+          return true;
         } catch (error) {
           console.error('[MessageCenter] 載入訊息失敗', {
             userKey: this.user.key,
@@ -213,6 +220,7 @@ export default {
             errorStack: error?.stack,
             errorResponse: error?.response?.data || error?.response
           });
+          if (silent) return false;
           alert('載入訊息失敗，請稍後再試。');
           console.error(error);
         } finally {

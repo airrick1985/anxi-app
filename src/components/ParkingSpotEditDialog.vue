@@ -184,10 +184,14 @@
 import { ref, computed, watch } from 'vue';
 import { useToast } from 'vue-toastification';
 import { fetchSalesPersonnelList, updateParkingLot } from '@/api';
+import { doc, getDocFromServer } from 'firebase/firestore';
+import { db } from '@/firebase';
+import { useAiContext, mergeForm } from '@/aiAvatar/context';
 import { normalizeSalespersons } from '@/utils/salespersonUtils';
 import { classifyCommitment, COMMITMENT_TIERS } from '@/utils/salesStatusGroups';
 import { buildHeldEntry, todayKey, toDateKey, addDaysKey, DEFAULT_RESERVATION_DAYS } from '@/composables/useParkingRatio';
 import { BACKEND_STATUSES, backendTone, holdDeadline } from '@/utils/parkingSpotCard';
+import { backendStatusOf, quoteStatusOf, parkingChanges } from '@/services/sales/parkingSave';
 import MacDateInput from '@/components/MacDateInput.vue';
 import ParkingSpotHead from '@/components/ParkingSpotHead.vue';
 
@@ -208,7 +212,6 @@ const isSaving = ref(false);
 const editedItem = ref({});
 // 開啟當下的資料：儲存時只寫入有改過的欄位，編輯期間別人改的其他欄位才不會被舊值蓋回去
 const original = ref({});
-const isSameValue = (a, b) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
 
 const TYPE_OPTIONS = ['法定', '增設', '獎勵'];
 const TYPE2_OPTIONS = ['坡道平面', '坡道機械', '升降平面', '升降機械', '機械平面', '機械升降', '塔式車位'];
@@ -223,9 +226,6 @@ const areaFields = [
   { key: 'area', label: '面積（m²）' },
   { key: 'area_ping', label: '面積（坪）' },
 ];
-
-// 沒有後台狀態＝可售（資料存空值；Excel 也可能填入「可售」）
-const backendStatusOf = (value) => { const s = String(value ?? '').trim(); return s === '可售' ? '' : s; };
 
 // 後台狀態按鈕；目前的值不在清單內（匯入的自訂狀態）時一併列出，避免看不到現況
 const statusOptions = computed(() => {
@@ -282,18 +282,6 @@ const removeSalesperson = (name) => {
   editedItemSalesperson.value = editedItemSalesperson.value.filter((n) => n !== name);
 };
 
-// 人員有變動才同步 salespersonUserKey（姓名對應名單電話）；已不在名單的人沿用原本的對應
-const syncedUserKeys = () => {
-  const names = editedItemSalesperson.value;
-  const oldNames = normalizeSalespersons(original.value.salesperson);
-  if (JSON.stringify(names) === JSON.stringify(oldNames)) return null;
-  const oldKeys = normalizeSalespersons(original.value.salespersonUserKey);
-  const oldKeyOf = (name) => (oldNames.length === oldKeys.length ? oldKeys[oldNames.indexOf(name)] : '');
-  return names
-    .map((name) => personnel.value.find((p) => p.name === name)?.phone || oldKeyOf(name))
-    .filter(Boolean);
-};
-
 // 確定度層級
 const tier = computed(() => classifyCommitment(editedItem.value?.status_backend, props.tierOverrides));
 const tierMeta = computed(() => COMMITMENT_TIERS[tier.value] || COMMITMENT_TIERS.available);
@@ -313,14 +301,6 @@ const daysHeldText = computed(() => {
   const { daysHeld } = buildHeldEntry(p, 'held', todayKey());
   return daysHeld === null ? '' : `${daysHeld} 天`;
 });
-
-// 報價系統狀態一律由後台狀態決定：空白 → 空白、來賓車位 → 來賓車位、其餘 → 已售
-// 打開、切換、儲存都重算，結果才不會因打開順序或資料庫原值而不同
-const quoteStatusOf = (statusBackend) => {
-  const s = backendStatusOf(statusBackend);
-  if (!s) return '';
-  return s === '來賓車位' ? '來賓車位' : '已售';
-};
 
 watch(() => props.modelValue, (show) => {
   if (show) {
@@ -346,6 +326,20 @@ const close = () => {
   emit('update:modelValue', false);
 };
 
+// AI 寫入後：開著的表單只換掉沒動過的欄位
+useAiContext(() => null, {
+  refresh: async ({ force }) => {
+    const id = original.value.docId || original.value.id;
+    if (!props.modelValue || !id) return true;
+    const snap = await getDocFromServer(doc(db, 'salesParkings', id));
+    if (!snap.exists()) return false;
+    const latest = { ...original.value, ...snap.data() };
+    latest.reservedUntil = toDateKey(latest.reservedUntil);
+    latest.status = quoteStatusOf(latest.status_backend);
+    return mergeForm(editedItem.value, original.value, latest, force);
+  },
+});
+
 const saveItem = async () => {
   isSaving.value = true;
   try {
@@ -354,28 +348,7 @@ const saveItem = async () => {
     const targetDocId = docId || id;
     if (!targetDocId) throw new Error('缺少車位文件 ID，無法更新。');
 
-    if (isHeldTier.value) {
-      dataToUpdate.reservedBy = dataToUpdate.reservedBy || null;
-      dataToUpdate.reservedUntil = toDateKey(dataToUpdate.reservedUntil) || null;
-      dataToUpdate.reservedNote = dataToUpdate.reservedNote || null;
-      // 首次進入保留才記錄開始時間，之後編輯不覆蓋（已保留天數以此計算）
-      if (!dataToUpdate.reservedAt) dataToUpdate.reservedAt = new Date();
-    } else {
-      // 離開保留層級：清掉保留資訊，避免舊資料殘留造成誤判
-      dataToUpdate.reservedBy = null;
-      dataToUpdate.reservedUntil = null;
-      dataToUpdate.reservedNote = null;
-      dataToUpdate.reservedAt = null;
-    }
-
-    dataToUpdate.status = quoteStatusOf(dataToUpdate.status_backend);
-
-    const userKeys = syncedUserKeys();
-    if (userKeys) dataToUpdate.salespersonUserKey = userKeys;
-
-    const changes = Object.fromEntries(
-      Object.entries(dataToUpdate).filter(([key, value]) => !isSameValue(value, original.value[key]))
-    );
+    const changes = parkingChanges(original.value, dataToUpdate, { tierOverrides: props.tierOverrides, personnel: personnel.value });
     if (Object.keys(changes).length) {
       changes.updatedAt = new Date();
       await updateParkingLot(targetDocId, changes);

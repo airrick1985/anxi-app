@@ -212,6 +212,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, defineAsyncComponent, provide } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useAiContext } from '@/aiAvatar/context';
 import { useToast } from 'vue-toastification';
 import { useUserStore } from '@/store/user';
 import { useSalesDataStore } from '@/store/salesDataStore';
@@ -247,7 +248,19 @@ const projectStore = useProjectStore();
 const planOperator = () => ({ operatorKey: userStore.user?.key || userStore.user?.phone || '', operatorName: userStore.user?.name || '' });
 
 const projectId = computed(() => route.params.projectId);
-const tab = ref('workbench');
+const tab = ref(route.query.tab || 'workbench');
+watch(() => route.query.tab, value => { if (value) tab.value = value; });
+useAiContext(() => ({
+  projectId: projectId.value, page: '請佣獎金',
+  details: { 分頁: { workbench: '請佣編輯', bonus: '獎金編輯', periods: '歷期總覽', stats: '累計統計', export: '匯出中心', settings: '設定', import: '歷史匯入' }[tab.value] || tab.value, 方案ID: selectedPlanId.value },
+}), {
+  refresh: async ({ force }) => {
+    if (!force && hasDraft()) return false; // 重新載入會蓋掉尚未送出的編輯
+    await salesDataStore.loadProjectData(projectId.value);
+    await Promise.all([loadPlans(), loadSettings(), loadLedgers(), loadRecords(true), loadPersonOrder()]);
+    return true;
+  },
+});
 const isLoading = ref(true);
 const recordsLoading = ref(false);
 const exportCenterRef = ref(null);

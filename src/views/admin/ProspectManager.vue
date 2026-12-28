@@ -493,6 +493,7 @@
 </template>
 
 <script setup>
+import { useAiContext } from '@/aiAvatar/context.js';
 import { ref, computed, watch, onMounted, reactive } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useDisplay } from 'vuetify';
@@ -620,9 +621,11 @@ async function reload() {
   try {
     await store.load(true);
     selectedIds.value = selectedIds.value.filter((id) => byId.value[id]);
+    return true;
   } catch (e) {
     console.error(e);
     uiStore.showSnackbar(`讀取失敗：${e.message || e}`, 'error');
+    return false;
   }
 }
 async function loadTags() {
@@ -798,6 +801,10 @@ const selectedId = ref(null);
 const mobileDetailOpen = ref(false);
 const selected = computed(() => (selectedId.value ? byId.value[selectedId.value] || null : null));
 const selectedList = computed(() => selectedIds.value.map((id) => byId.value[id]).filter(Boolean));
+useAiContext(() => ({
+  page: '客戶開發',
+  details: selected.value ? { 目前名單: `${selected.value.name}（編號 ${selected.value.id}）` } : {},
+}), { refresh: () => reload() });
 const inspectorOpen = computed(() => mdAndUp.value && !!selected.value);
 /** 檢視器開啟時表格變窄：隱藏檢視器內已可見的欄（標籤／負責人） */
 const headers = computed(() => (inspectorOpen.value ? ALL_HEADERS.filter((h) => !h.wide) : ALL_HEADERS));

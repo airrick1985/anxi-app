@@ -1212,6 +1212,7 @@
 </template>
 
 <script setup>
+import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
 import { ref, reactive, onMounted, computed, watch, nextTick } from 'vue';
 import { useDisplay } from 'vuetify';
 import { useUserStore } from '@/store/user';
@@ -1232,6 +1233,8 @@ import {
   // fetchUserManagementInitialData, // 由 adminStore 處理
 } from '@/api.js';
 import { useToast } from 'vue-toastification';
+// 郵件範本與 AI 分身共用
+import { emailTemplates } from '@/services/admin/userEmailTemplates.js';
 
 // --- Tiptap 相關引入 ---
 import { useEditor, EditorContent } from '@tiptap/vue-3';
@@ -1303,6 +1306,25 @@ const phoneValidationSuccess = ref('');
 const panels = ref([]);
 const projectSearchQuery = ref('');
 
+useAiContext(() => {
+  const editing = dialogVisible.value && !isNewUser.value ? targetUser.value?.basicInfo : null;
+  return { page: '人員管理', details: editing ? { 目前人員: `${editing.name}（${editing.phone}）` } : {} };
+}, {
+  refresh: async ({ force }) => {
+    await loadInitialData({ silent: true });
+    if (errorMessage.value) return false;
+    if (!dialogVisible.value || isNewUser.value || !userBase || !targetUser.value) return true;
+    const result = await fetchUserDetailsForAdmin(targetUser.value.basicInfo.phone, adminKey.value);
+    if (result.status !== 'success') return false;
+    const clean = mergeForm(targetUser.value.basicInfo, userBase.info, result.data.basicInfo, force);
+    const form = permissionMatrix.value;
+    buildPermissionMatrix(result.data.permissions);
+    const latest = permissionMatrix.value;
+    permissionMatrix.value = form;
+    return mergeForm(form, userBase.matrix, latest, force) && clean;
+  },
+});
+
 // --- 批次授權相關 State ---
 const batchDialogVisible = ref(false);
 const batchSaving = ref(false);
@@ -1336,31 +1358,6 @@ const emailData = ref({
   password: ''
 });
 const attachments = ref([]); // 用於存放準備上傳的檔案
-
-// 郵件範本定義
-const emailTemplates = {
-  activation: {
-    name: '帳號開通通知',
-    subject: '【ANIX建案管理系統】帳號開通通知 - {NAME} 先生/小姐',
-    content: `
-      <p>{NAME} 您好：</p>
-      <p>歡迎加入 ANIX建案管理系統。</p>
-      <p>您的系統登入帳號已正式開通，請使用以下資訊進行登入並確認權限：</p>
-      <p><strong>登入網址：</strong> <a href="https://anxismart.com/#/login">https://anxismart.com/#/login</a><br>
-      <strong>登入帳號：</strong> {phone}<br>
-      <strong>初始密碼：</strong> {password}</p>
-      <p style="color: #d32f2f;"><strong>【安全提醒】</strong> 為了保障您的帳號安全，建議您在首次登入後，盡快前往「個人資料」頁面修改您的密碼。</p>
-      <p>如果您在登入過程中遇到任何問題，或發現權限設定有誤，請隨時聯繫系統管理員。</p>
-      <p>祝 工作順利！</p>
-      <p>ANIX建案管理系統團隊<br>發信日期：${new Date().toLocaleDateString('zh-TW', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
-    `
-  },
-  general: {
-    name: '一般通知',
-    subject: '【ANIX建案管理系統】系統通知',
-    content: '<p>{NAME} 您好：</p><p>請在此輸入郵件內容...</p>'
-  }
-};
 
 const emailTemplateOptions = Object.entries(emailTemplates).map(([key, t]) => ({ title: t.name, value: key }));
 
@@ -1631,7 +1628,7 @@ const permissionCategories = [
     icon: 'mdi-cog',
     color: 'blue-grey',
     tone: '#5b6472',
-    keywords: ['人員', '訂閱', '資料庫']
+    keywords: ['人員', '訂閱', '資料庫', 'AI 分身']
   },
   {
     id: 'message',
@@ -2148,6 +2145,7 @@ const resetPhoneValidation = () => {
   phoneValidationSuccess.value = '';
 };
 
+let userBase = null; // 開啟時的內容
 const openEditDialog = async (phone) => {
   resetPhoneValidation();
   isNewUser.value = false;
@@ -2167,6 +2165,7 @@ const openEditDialog = async (phone) => {
       };
       buildPermissionMatrix(result.data.permissions);
       prepareEditPanels(result.data.permissions);
+      userBase = { info: cloneForm(targetUser.value.basicInfo), matrix: cloneForm(permissionMatrix.value) };
     } else { throw new Error(result.message); }
   } catch (error) {
     toast.error(`載入用戶資料失敗: ${error.message}`);

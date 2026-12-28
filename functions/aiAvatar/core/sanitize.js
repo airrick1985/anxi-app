@@ -32,4 +32,7 @@ function clean(value, depth = 0) {
   return out;
 }
 
-module.exports = { clean, formatDate, SECRET_KEY };
+/** 使用者在訊息裡直接打出的密碼（英數字）遮蔽；新密碼一律在預覽卡輸入 */
+const maskSecrets = text => String(text || '').replace(/((?:密碼|password)[\s:：,，]*(?:是|為|改成|改為|改|設成|設為|設定為|設定成|設|換成)?[\s:：「『"']*)([\x21-\x7e]{4,})/gi, '$1••••');
+
+module.exports = { maskSecrets, clean, formatDate, SECRET_KEY };

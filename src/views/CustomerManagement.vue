@@ -345,7 +345,7 @@
             :sales-name="selectedCustomerSalesName"
             :settings="settings"
             :is-deleted="selectedCustomerIsDeleted"
-            @data-updated="loadCustomerList"
+            @data-updated="loadCustomerList()"
           />
         </section>
 
@@ -1408,6 +1408,7 @@
 import { ref, computed, onMounted, watch, reactive, defineAsyncComponent } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useUserStore } from '@/store/user';
+import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
 import { useProjectStore } from '@/store/projectStore';
 import { useDisplay } from 'vuetify';
 import * as XLSX from 'xlsx-js-style';
@@ -1445,6 +1446,8 @@ import html2canvas from 'html2canvas';
 import { saveAs } from 'file-saver';
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } from 'docx';
 import { merge } from 'lodash-es';
+import { buildCustomerImportPayloads } from '@/services/leads/customerImport';
+import { DEFAULT_SETTINGS } from '@/services/leads/customerSettingsDefaults';
 import draggable from 'vuedraggable';
 import CustomerInteractionLog from '@/components/CustomerInteractionLog.vue'; // 引入組件
 import VipFormSalesLinkDialog from '@/components/VipFormSalesLinkDialog.vue'; // ✅ 銷售專屬表單連結
@@ -1521,63 +1524,6 @@ const projectName = computed(() => projectStore.idToNameMap[props.projectId] || 
 // ✅ [新增] 客資批次更新相關邏輯
 // ===============================================
 
-
-// ✅ [打勾] 欄位與匯出報表完全一致
-const EXCEL_COLUMN_MAP = [
-  { header: '電話(主鍵)', key: 'phone', target: 'root' },
-  { header: '姓名', key: 'latestName', target: 'root' },
-  { header: '其他聯絡人', key: 'otherPhones', target: 'root', type: 'otherPhones' },
-  { header: '銷售人員', key: 'latestSalesName', target: 'root' },
-  { header: '銷售人員PHONE', key: 'latestSalesPhone', target: 'root' },
-  { header: '建立時間', key: 'createdAt', target: 'root', type: 'timestamp' },
-  { header: '等級', key: 'rating', target: 'profile' },
-  { header: '居住城市', key: '居住城市', target: 'profile', type: 'array' },
-  { header: '居住區域', key: '居住鄉鎮市區', target: 'profile', type: 'array' },
-  { header: '居住詳細地址', key: '居住詳細地址', target: 'profile', type: 'array' },
-  { header: '購屋預算', key: '購屋預算', target: 'profile', type: 'array' },
-  { header: '購屋動機', key: '購屋動機', target: 'profile', type: 'array' },
-  { header: '房型需求', key: '房型需求', target: 'profile', type: 'array' },
-  { header: '坪數需求', key: '坪數需求', target: 'profile', type: 'array' },
-  { header: '從何得知本建案', key: '從何得知本建案', target: 'profile', type: 'array' },
-  { header: '職業', key: '職業', target: 'profile', type: 'array' },
-  { header: '任職公司', key: '任職公司', target: 'profile', type: 'array' },
-  // ✅ [修正] 關聯建案欄位 (匯入/匯出統一使用 projectId)
-  { header: '關聯建案', key: 'linkedProjectIds', target: 'root', type: 'linkedProjects' },
-];
-
-// ✅ [新增] 輔助函式：解析 Excel 日期 (支援 "2026/3/8 15:23:51" 格式與 Excel 序號)
-const parseExcelDate = (val) => {
-  if (!val) return null;
-  // Excel 數字日期序號 (例如 46088.641 = 某日期)
-  if (typeof val === 'number') {
-    const excelEpoch = new Date(1899, 11, 30); // Excel 日期起點
-    const d = new Date(excelEpoch.getTime() + val * 86400000);
-    return isNaN(d.getTime()) ? null : d;
-  }
-  // 字串格式 ("2026/3/8 15:23:51" 或 "2026-03-08")
-  const d = new Date(String(val).replace(/\//g, '-'));
-  return isNaN(d.getTime()) ? null : d;
-};
-
-// 🔧 [新增] 輔助函式：將單一值轉換為資料庫要求的陣列格式
-const toArr = (val) => (val && String(val).trim()) ? [String(val).trim()] : [];
-
-// 🔧 [新增] 解析 "姓名(關係):電話; ..." 字串為陣列物件
-const parseOtherPhonesStr = (str) => {
-  if (!str) return [];
-  return String(str).split(/[;；]/).map(item => {
-    // 匹配格式：姓名(關係):電話
-    const match = item.trim().match(/^(.*?)\((.*?)\)[:：](.*)$/);
-    if (match) {
-      return { 
-        name: match[1].trim(), 
-        relation: match[2].trim(), 
-        phone: match[3].trim() 
-      };
-    }
-    return null;
-  }).filter(Boolean);
-};
 
 // 狀態變數
 const isExporting = ref(false);
@@ -2299,6 +2245,34 @@ const selectedCustomerDocId = ref(null);
 const selectedCustomerSalesName = ref('');
 const selectedCustomerIsDeleted = ref(false);
 
+useAiContext(() => {
+  const open = isInteractionDialogVisible.value && selectedCustomerDocId.value;
+  const customer = open && customerList.value.find(c => c.docId === selectedCustomerDocId.value);
+  const section = { management: '客戶資料', leadDistribution: '名單分派', viewingReservation: '賞屋預約' }[tab.value];
+  return {
+    projectId: props.projectId,
+    page: section ? `客資系統－${section}` : '客資系統',
+    details: open ? { 目前客戶: customer?.latestName || '', 客戶編號: selectedCustomerDocId.value, 銷售人員: selectedCustomerSalesName.value } : {},
+  };
+}, {
+  // 名單分派與賞屋預約分頁各自更新；這裡只管客戶資料與表單設定
+  refresh: async ({ force }) => {
+    let clean = true;
+    if (settingsBase) {
+      const form = settings.value;
+      const base = settingsBase;
+      await loadSettings({ silent: true });
+      const latest = settings.value;
+      settings.value = form;
+      settingsBase = base;
+      clean = mergeForm(form, base, latest, force);
+    }
+    if (customerView.value === 'dashboard') dashboardRef.value?.reload();
+    else if (customerList.value.length) clean = (await loadCustomerList({ silent: true })) && clean;
+    return clean;
+  },
+});
+
 const getSeconds = (val) => {
   if (!val) return 0;
   if (typeof val === 'object') {
@@ -2329,9 +2303,9 @@ const formatFullDateTime = (t) => {
 };
 
 // ✓ START: 新增：載入客戶列表的函式
-async function loadCustomerList() {
-  if (!props.projectId || !currentUserPhone.value) return;
-  isLoadingCustomerList.value = true;
+async function loadCustomerList({ silent = false } = {}) {
+  if (!props.projectId || !currentUserPhone.value) return false;
+  if (!silent) isLoadingCustomerList.value = true;
   try {
     const list = await fetchCustomerList(
       props.projectId, 
@@ -2348,9 +2322,10 @@ async function loadCustomerList() {
 
     // ✅ [LINE 通知深連結] 列表載入後，若網址帶 openLog 則自動開啟該客戶洽談紀錄
     openLogFromQuery();
-
+    return true;
   } catch (error) {
     console.error("載入客戶列表失敗:", error);
+    return false;
   } finally {
     isLoadingCustomerList.value = false;
   }
@@ -2606,139 +2581,7 @@ const resolveCustomerDuplicates = async () => {
 // ✅ 實際執行匯入的核心函數
 const _doBatchImport = async (profilesToImport) => {
   batchState.value.isImporting = true;
-  const jsNow = new Date();
-
-  const toArr = (val) => {
-    if (val === undefined || val === null || val === '') return [];
-    return String(val).split(/[,，;；]/).map(s => s.trim()).filter(Boolean);
-  };
-
-  // 1. 處理「洽談紀錄」分組邏輯
-  const logsGroupByPhone = {};
-  if (batchState.value.logsRaw && batchState.value.logsRaw.length > 0) {
-    batchState.value.logsRaw.forEach(log => {
-      const logPhone = String(log['客戶電話(關聯)'] || '').trim();
-      if (!logPhone) return;
-      if (!logsGroupByPhone[logPhone]) logsGroupByPhone[logPhone] = [];
-      
-      logsGroupByPhone[logPhone].push({
-        logId: String(Date.now() + Math.floor(Math.random() * 1000)), 
-        date: log['洽談日期'] || '',
-        content: log['詳細內容'] || '',
-        recorderName: log['記錄人員'] || '',
-        recorderPhone: log['記錄人員電話'] || '',
-        createdAt: jsNow,
-        tags: {
-          interactionType: log['互動類型'] || '',
-          rating: log['當下等級'] || '',
-          visitors: String(log['訪客數'] || '1'),
-          noPurchaseReason: toArr(log['未買原因']),
-          keyTags: toArr(log['重點標籤'])
-        }
-      });
-    });
-  }
-
-  // 2. 建立客戶資料 Payload
-  const customerPayloads = profilesToImport.map(row => {
-    const phone = String(row['電話(主鍵)'] || '').trim();
-    if (!phone) return null;
-
-    const name = String(row['姓名'] || '').trim();
-    const otherPhonesStr = String(row['其他聯絡人'] || '');
-    const otherPhones = parseOtherPhonesStr(otherPhonesStr);
-
-    const myLogs = logsGroupByPhone[phone] || [];
-
-    const rawCreatedAt = row['建立時間'];
-    const parsedDate = parseExcelDate(rawCreatedAt);
-    const visitDate = parsedDate ? parsedDate.toISOString().split('T')[0] : jsNow.toISOString().split('T')[0];
-    const createdAtDate = parsedDate || jsNow;
-
-    const submissionEntry = {
-      submissionSource: 'excel_import',
-      importSource: 'Excel Batch Upload',
-      submittedAt: createdAtDate, 
-      姓名: name,
-      電話: phone,
-      銷售人員: row['銷售人員'] || '',
-      銷售人員電話: row['銷售人員PHONE'] || '',
-      居住城市: row['居住城市'] || '',
-      居住鄉鎮市區: row['居住區域'] || '',
-      購屋預算: row['購屋預算'] || '',
-      房型需求: toArr(row['房型需求']),
-      購屋動機: toArr(row['購屋動機']),
-      坪數需求: toArr(row['坪數需求']),
-      從何得知本建案: toArr(row['從何得知本建案']),
-      職業: row['職業'] || '',
-      任職公司: row['任職公司'] || '',
-      拜訪日期: visitDate
-    };
-
-    const importedRating = String(row['等級'] || '').trim();
-    if (importedRating && myLogs.length === 0) {
-      myLogs.push({
-        logId: String(Date.now() + Math.floor(Math.random() * 1000)),
-        date: visitDate,
-        content: '(Excel 匯入自動建立)',
-        recorderName: '系統匯入',
-        recorderPhone: '',
-        createdAt: createdAtDate,
-        tags: {
-          interactionType: 'Excel匯入',
-          rating: importedRating,
-          visitors: '1',
-          noPurchaseReason: [],
-          keyTags: []
-        }
-      });
-    }
-
-    const linkedPidsRaw = String(row['關聯建案'] || '').trim();
-    const linkedPids = linkedPidsRaw
-      ? linkedPidsRaw.split(/[,，]/).map(s => s.trim()).filter(Boolean)
-      : [];
-    const allPids = [...new Set([props.projectId, ...linkedPids])];
-
-    const data = {
-      projectId: props.projectId,
-      phone: phone,
-      latestName: name,
-      latestSalesName: row['銷售人員'] || '',
-      latestSalesPhone: row['銷售人員PHONE'] || '',
-      otherPhones: otherPhones,
-      searchableNames: Array.from(new Set([name, ...otherPhones.map(p => p.name)])).filter(Boolean),
-      searchablePhones: Array.from(new Set([phone, ...otherPhones.map(p => p.phone)])).filter(Boolean),
-      submissions: [submissionEntry],
-      interactionLogs: myLogs,
-      updatedAt: jsNow,
-      createdAt: createdAtDate,
-      allProjectIds: allPids,
-      linkedProjectIds: linkedPids,
-      profile: {
-        姓名: [name],
-        電話: [phone],
-        otherPhones: otherPhones,
-        submissionSource: ['excel_import'],
-        submittedAt: [createdAtDate]
-      }
-    };
-
-    EXCEL_COLUMN_MAP.forEach(cfg => {
-      let rawVal = row[cfg.header];
-      if (rawVal === undefined || rawVal === null || rawVal === '') return;
-      if (cfg.type === 'linkedProjects' || cfg.type === 'timestamp') return;
-      let finalVal = (cfg.type === 'array') ? toArr(rawVal) : rawVal;
-      if (cfg.target === 'profile') {
-        data.profile[cfg.key] = finalVal;
-      }
-    });
-
-    return { 
-      docId: `${props.projectId}_${phone}`, 
-      ...data 
-    };
-  }).filter(Boolean);
+  const customerPayloads = buildCustomerImportPayloads(profilesToImport, batchState.value.logsRaw, props.projectId);
 
   try {
     const res = await batchImportCustomers(props.projectId, customerPayloads, currentUserPhone.value);
@@ -2855,102 +2698,6 @@ function normalizeMultiValues(raw) {
 }
 
 // --- 預設欄位結構 (保持不變) ---
-const DEFAULT_SETTINGS = {
-  fields: {
-    gender: {
-      label: "性別", order: 1, isRequired: true, allowCustom: false, selectionMode: 'single',
-      options: ["男", "女"]
-    },
-    age: {
-      label: "年齡", order: 2, isRequired: false, allowCustom: false, selectionMode: 'single',
-      options: ["30以下", "31~35", "36~40", "41~45", "46~50", "51~55", "56~60", "60以上"]
-    },
-    visitors: {
-      label: "來人(位)", order: 3, isRequired: false, allowCustom: true, selectionMode: 'single',
-      options: ["1", "2", "3", "4位以上"]
-    },
-    interactionType: {
-      label: "互動方式", order: 4, isRequired: true, allowCustom: true, selectionMode: 'single',
-      options: ["現場介紹", "客戶來電", "電話", "LINE", "簡訊","已購回訪"]
-    },
-    mediaSource: {
-      label: "來客媒體", order: 5, isRequired: false, allowCustom: true, selectionMode: 'single',
-      options: ["接待中心", "定點", "介紹", "網路", "NP", "海報", "老客戶", "MG", "RD", "SP"]
-    },
-    region: {
-      label: "來客區域", order: 6, isRequired: false, allowCustom: true, selectionMode: 'single',
-      options: ["新竹市", "竹北", "竹東", "湖口", "新豐", "二重埔", "寶山", "芎林", "竹縣以北", "竹縣以南"]
-    },
-    occupation: {
-      label: "職業", order: 7, isRequired: false, allowCustom: true, selectionMode: 'single',
-      options: ["公務人員", "台元科技", "竹科園區", "園區外圍", "自營商", "工業區", "醫院相關", "上班族", "投資客", "家管"]
-    },
-  
-    noPurchaseReason: {
-      label: "未買原因", order: 9, isRequired: false, allowCustom: true, selectionMode: 'multiple', 
-      options: ["已下訂", "還要討論比較", "預算不符", "格局不符", "座向不符", "單價不認同", "坪數太大", "坪數太小", "喜歡的戶型樓層沒了", "需要雙車位", "沒有高樓層可選", "沒有低樓層可選", "生活機能不理想", "要問神明或老師", "家人反對", "環境不喜歡"]
-    },
-    keyTags: {
-      label: "重點標籤", order: 10, isRequired: false, allowCustom: true, selectionMode: 'multiple', 
-      options: ["在意學區", "關心貸款成數", "首購", "換屋", "需雙車位", "需B1車位", "高樓層偏好", "低樓層偏好", "邊間", "衛浴開窗", "前後陽台", "採光通風", "需家人同意", "需風水老師", "急需入住", "長期置產"]
-    },
-    rating: {
-      label: "等級研判", order: 11, isRequired: true, allowCustom: false, selectionMode: 'single',
-      options: ["A意願高", "B有機會", "C需考慮", "D無希望"]
-    },
-    taskType: {
-      label: "任務類型", order: 12, isRequired: true, allowCustom: true, selectionMode: 'single',
-      options: ["電話回訪", "LINE回訪", "簡訊回訪", "寄送DM", "寄送格局圖", "提供報價單", "邀約來訪", "安排二次帶看", "提醒下訂", "提醒簽約", "追蹤貸款進度", "客變洽談", "通知驗屋", "生日祝福", "節慶問候"]
-    },
-    taskStatus: {
-      label: "任務狀態", order: 13, isRequired: true, allowCustom: false, selectionMode: 'single',
-      options: ["待處理", "已完成", "已逾期"]
-    }
-  },
-  vipFormFields: {
-    motivation: {
-      label: "購屋動機", order: 1, isRequired: true, allowCustom: false, selectionMode: 'multiple', 
-      options: ["自住", "投資", "贈與置產", "幫親友看房"]
-    },
-    roomType: {
-      label: "房型需求", order: 2, isRequired: true, allowCustom: false, selectionMode: 'multiple', 
-      options: ["1房", "2房", "3房", "4房", "4房以上", "店面"]
-    },
-    size: {
-      label: "坪數需求", order: 3, isRequired: false, allowCustom: false, selectionMode: 'multiple', 
-      options: ["20坪以下", "21~30坪", "31~40坪", "41~50坪", "51~60坪", "61~70坪", "71~80坪", "81~90坪", "90~100坪", "100坪以上"]
-    },
-    budget: {
-      label: "購屋預算", order: 4, isRequired: false, allowCustom: false, selectionMode: 'single',
-      options: ["3000萬以下", "3001~3500萬", "3501~4000萬", "4000萬以上"]
-    },
-    source: {
-      label: "從何得知本建案", order: 5, isRequired: true, allowCustom: true, selectionMode: 'multiple', 
-      options: ["591網站", "樂居網站", "facebook", "Instagram", "廣告看板", "親友介紹", "基地附近", "富宇已購客戶", "路過接待中心"]
-    }
-  },
-  vipFormConfig: {
-    coverImage: {
-      show: true,
-      url: null,
-      storagePath: null
-    },
-    projectWebsiteUrl: null
-  },
-  reminderSettings: { 
-    counterDuplicate: {
-      lineNotify: false,
-      emailNotify: false
-    },
-    salesDuplicate: {
-      lineNotify: false,
-      emailNotify: false
-    }
-  },
-  anxiSystemConfig: { 
-    lineCrmChannelAccessTokenSecretName: ''
-  }
-};
 // --- END: 預設欄位結構 ---
 
 // --- 載入/儲存/圖片處理 函式 (保持不變) ---
@@ -2975,9 +2722,10 @@ function removeFieldOption(field, index) {
   field.options.splice(index, 1);
 }
 
-async function loadSettings() {
+let settingsBase = null;
+async function loadSettings({ silent = false } = {}) {
   if (!props.projectId) return;
-  isLoading.value = true;
+  if (!silent) isLoading.value = true;
   try {
     const data = await fetchCustomerSettings(props.projectId);
     const cleanDefaults = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
@@ -2998,9 +2746,11 @@ async function loadSettings() {
       }
     });
 
-    panel.value = Object.keys(settings.value.fields);
-    vipPanel.value = Object.keys(settings.value.vipFormFields);
-    
+    if (!silent) {
+      panel.value = Object.keys(settings.value.fields);
+      vipPanel.value = Object.keys(settings.value.vipFormFields);
+    }
+    settingsBase = cloneForm(settings.value);
   } catch (error) {
     // ... 原有錯誤處理
   } finally {

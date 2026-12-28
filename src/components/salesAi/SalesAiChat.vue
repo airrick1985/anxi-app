@@ -20,7 +20,7 @@
         <div v-for="m in aiStore.messages" :key="m.id" class="sai-msg" :class="[`sai-msg--${m.role}`, { 'sai-msg--card': m.type !== 'text' }]">
           <div v-if="m.role === 'model'" class="sai-msg__avatar"><AiOrbIcon :size="26" state="idle" /></div>
           <div class="sai-msg__body">
-            <div v-if="m.type === 'text'" class="sai-msg__bubble" :class="{ 'sai-msg__bubble--error': m.isError }" v-html="render(m.text)"></div>
+            <div v-if="m.type === 'text'" class="sai-msg__bubble" :class="{ 'sai-msg__bubble--error': m.isError }" v-html="renderReply(m.text)"></div>
             <AiQuestionCard v-else-if="m.type === 'question'" :questions="m.payload.questions" :answered="!!m.payload.answered" :answers="m.payload.answers || null" :disabled="aiStore.isLoading" @submit="aiStore.answerQuestion(m, $event)" />
             <AiProposalCard v-else-if="m.type === 'proposal'" :proposal="m.payload.proposal" :question="m.payload.question" :disabled="aiStore.isLoading"
               @answer="aiStore.answerQuestion(m, $event)"
@@ -59,8 +59,7 @@
 <script setup>
 // 對話內容元件（面板與戶別 Modal AI 分頁共用）docs/銷控AI智能助理-spec.md §3.2
 import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { renderReply } from '@/aiAvatar/render';
 import { useSalesAiStore } from '@/store/salesAiStore';
 import AiOrbIcon from './AiOrbIcon.vue';
 import AiQuestionCard from './AiQuestionCard.vue';
@@ -79,11 +78,6 @@ const input = ref('');
 const scroller = ref(null);
 const endEl = ref(null);
 
-marked.setOptions({ breaks: true, gfm: true });
-function render(text) {
-  try { return DOMPurify.sanitize(marked.parse(String(text || '')), { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'script', 'iframe', 'form', 'input'], FORBID_ATTR: ['onerror', 'onload', 'onclick'] }); }
-  catch { return DOMPurify.sanitize(String(text || '')); }
-}
 function scrollToBottom() { nextTick(() => endEl.value?.scrollIntoView({ behavior: 'instant', block: 'end' })); }
 function send(text) {
   const t = (text ?? input.value).trim();

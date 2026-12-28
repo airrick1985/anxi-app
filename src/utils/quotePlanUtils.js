@@ -50,3 +50,16 @@ export function formatPlanPeriodText(plan) {
   if (until) return `至 ${until}`;
   return '';
 }
+
+/** 方案存檔前的檢查：回傳錯誤訊息，通過回空字串 */
+export function planError(plan, plans) {
+  if (!plan.name) return '請輸入方案名稱';
+  if (plans.some(p => p.name === plan.name && p.id !== plan.id)) return '方案名稱重複，請改用其他名稱';
+  for (const a of plan.adjustments) {
+    if (!Number.isFinite(a.value)) return '議價調整數值格式錯誤';
+    if (a.mode === 'totalPrice' && a.value <= 0) return '「輸入總價」必須大於 0';
+  }
+  if (!plan.paymentTemplateIds.length && !plan.adjustments.length && !plan.note) return '付款方式、議價調整、文字內容至少需設定一項';
+  if (plan.activeFrom && plan.activeUntil && plan.activeFrom >= plan.activeUntil) return '「結束時間」必須晚於「啟用時間」';
+  return '';
+}

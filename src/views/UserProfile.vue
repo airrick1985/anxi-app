@@ -170,9 +170,12 @@
 </template>
 
 <script setup>
+import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
 import { ref, reactive, onMounted, computed } from 'vue';
 import { useUserStore } from '@/store/user';
 import { updateUserProfile, fetchAllSystemFunctions } from '@/api';
+import { doc, getDocFromServer } from 'firebase/firestore';
+import { db } from '@/firebase';
 
 const userStore = useUserStore();
 const isTrialUser = computed(() => userStore.isTrialUser);
@@ -182,6 +185,16 @@ const snackbar = reactive({ show: false, color: 'success', text: '' });
 const showPassword = reactive({ old: false, new: false, confirm: false });
 
 const allSystemFunctions = ref([]);
+let profileBase = null;
+useAiContext(() => ({ page: '個人資料' }), {
+  refresh: async ({ force }) => {
+    if (!profileBase) return true;
+    const snap = await getDocFromServer(doc(db, 'users', userStore.user.key));
+    if (!snap.exists()) return false;
+    const { name = '', email = '' } = snap.data();
+    return mergeForm(profileData, profileBase, { ...profileBase, name, email }, force);
+  },
+});
 
 
 const profileData = reactive({
@@ -216,6 +229,7 @@ onMounted(async () => {
   if (userStore.user) {
     profileData.name = userStore.user.name;
     profileData.email = userStore.user.email;
+    profileBase = cloneForm(profileData);
   }
   try {
     const functions = await fetchAllSystemFunctions();

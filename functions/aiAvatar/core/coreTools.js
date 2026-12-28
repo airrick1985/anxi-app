@@ -1,5 +1,5 @@
 // 與領域無關的工具：分析、呈現、詢問、導頁、操作提案、知識庫、附件
-const { analyze, preview, rowsToItems } = require('./datasets');
+const { analyze, attachRows, preview, rowsToItems } = require('./datasets');
 const { validate } = require('./schema');
 const proposals = require('./proposals');
 const attachments = require('./attachments');
@@ -44,7 +44,7 @@ const CORE_TOOLS = [
     },
     handler: (ctx, a) => {
       const ds = ctx.datasets.get(a.datasetId);
-      return preview(ctx.datasets.add({ ...analyze(ds, { ...a, filters: normalizeFilters(a.filters) }), title: a.title || ds.title }));
+      return preview(ctx.datasets.add({ ...analyze(ds, { ...a, filters: normalizeFilters(a.filters) }), title: a.title || ds.title, noExport: ds.noExport }));
     },
   },
   {
@@ -54,7 +54,7 @@ const CORE_TOOLS = [
     handler: (ctx, a) => {
       const ds = ctx.datasets.get(a.datasetId);
       const r = analyze(ds, { columns: a.columns || [] });
-      ctx.emit({ type: 'table', payload: { title: a.title, columns: r.columns, rows: r.rows.slice(0, TABLE_ROWS), total: r.rows.length, truncated: r.rows.length > TABLE_ROWS } });
+      ctx.emit({ type: 'table', payload: { title: a.title, columns: r.columns, rows: r.rows.slice(0, TABLE_ROWS), total: r.rows.length, truncated: r.rows.length > TABLE_ROWS, noExport: ds.noExport } });
       return { ok: true, shown: Math.min(r.rows.length, TABLE_ROWS), note: '表格已顯示給使用者，回覆不要重複列出內容' };
     },
   },
@@ -162,6 +162,16 @@ const CORE_TOOLS = [
             map: { type: 'array', description: '參數取自哪個欄位', items: { type: 'object', properties: { param: { type: 'string' }, column: { type: 'string' } }, required: ['param', 'column'] } },
             computed: { type: 'array', description: '由欄位計算：add 加、multiply 乘、percent 調整百分比', items: { type: 'object', properties: { param: { type: 'string' }, column: { type: 'string' }, op: { type: 'string', enum: ['add', 'multiply', 'percent'] }, value: { type: 'number' }, decimals: { type: 'integer', description: '小數位數，預設 0' } }, required: ['param', 'column', 'op', 'value'] } },
             constantsJson: { type: 'string', description: '每一筆都相同的參數，JSON 物件字串' },
+            nested: {
+              type: 'object', description: '第二個資料集：依比對欄把它的列掛到每一筆的陣列參數（例如每筆請佣底下的獎金明細）',
+              properties: {
+                datasetId: { type: 'string' }, param: { type: 'string', description: '陣列參數名' }, filters: FILTERS,
+                join: { type: 'array', description: '主資料的參數＝第二個資料集的欄位', items: { type: 'object', properties: { param: { type: 'string' }, column: { type: 'string' } }, required: ['param', 'column'] } },
+                map: { type: 'array', description: '子項目參數取自哪個欄位', items: { type: 'object', properties: { param: { type: 'string' }, column: { type: 'string' } }, required: ['param', 'column'] } },
+                collect: { type: 'object', description: '多個金額欄收成陣列：每欄一筆 {nameKey: 欄名, valueKey: 值}', properties: { param: { type: 'string' }, nameKey: { type: 'string' }, valueKey: { type: 'string' }, columns: { type: 'array', items: { type: 'string' } } }, required: ['param', 'nameKey', 'valueKey', 'columns'] },
+              },
+              required: ['datasetId', 'param', 'join', 'map'],
+            },
           },
           required: ['datasetId'],
         },
@@ -190,9 +200,9 @@ const CORE_TOOLS = [
   },
   {
     name: 'read_document', label: '閱讀文件',
-    description: '讀取 search_documents 找到的文件內容。PDF 與文字檔回傳文字；圖片與掃描檔會直接附上畫面讓你看。',
-    parameters: { type: 'object', properties: { documentId: { type: 'string' } }, required: ['documentId'] },
-    handler: (ctx, a) => knowledge.readDocument(ctx, a.documentId),
+    description: '讀取 search_documents 找到的文件內容。PDF 與文字檔回傳文字；圖片與掃描檔會直接附上畫面讓你看。資料夾會回傳裡面的檔案清單。',
+    parameters: { type: 'object', properties: { documentId: { type: 'string' }, page: { type: 'integer', description: '長文件的第幾段，或掃描 PDF 的起始頁；預設 1' } }, required: ['documentId'] },
+    handler: (ctx, a) => knowledge.readDocument(ctx, a.documentId, { page: a.page }),
   },
   {
     name: 'view_attachment', label: '查看附件',
@@ -235,6 +245,13 @@ async function propose(ctx, a) {
       map: Object.fromEntries((f.map || []).map(m => [m.param, m.column])),
       constants: jsonArg(f.constantsJson, 'constantsJson', {}),
     });
+    if (f.nested) {
+      const n = f.nested;
+      attachRows(items, ctx.datasets.get(n.datasetId), {
+        param: n.param, join: n.join, collect: n.collect, filters: normalizeFilters(n.filters),
+        map: Object.fromEntries((n.map || []).map(m => [m.param, m.column])),
+      });
+    }
   } else {
     items = jsonArg(a.itemsJson, 'itemsJson', null);
     if (items && !Array.isArray(items)) items = [items];
@@ -246,6 +263,11 @@ async function propose(ctx, a) {
   const valid = items.map((item, index) => {
     const r = validate(operation.params, item);
     if (r.errors.length) errors.push({ index, message: r.errors.join('；') });
+    // 附件編號只能是使用者在這個對話上傳的圖片或 PDF
+    for (const [k, p] of Object.entries(operation.params.properties || {})) {
+      const id = p.format === 'attachment' ? r.value?.[k] : null;
+      if (id && (!ctx.attachmentIndex.has(id) || ctx.attachmentIndex.get(id).kind === 'sheet')) errors.push({ index, message: `${p.title}：這個對話沒有這個圖片或 PDF，請使用者先上傳` });
+    }
     return r.value;
   });
   if (!errors.length && operation.validate) {

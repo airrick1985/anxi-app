@@ -549,6 +549,7 @@
 
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useAiContext } from '@/aiAvatar/context';
 import { useToast } from './customerCare/careToast';
 import {
   interestOf,
@@ -601,6 +602,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'saved', 'open-contract-doc']);
 
 const toast = useToast();
+useAiContext(() => (props.headless || !props.unitId ? null : { projectId: props.projectId, details: { 繳款紀錄戶別: props.unitId } }));
 
 const records = computed(() => props.modelValue || []);
 const today = taipeiToday();

@@ -11,6 +11,7 @@
 //   requires       權限需求 { systems: [任一即可], roles: [任一即可], login: true, check(access, projectId) }，必須與對應頁面的實際權限一致
 //   projectScoped  預設 true：框架自動加入 projects 參數、逐案檢查權限、逐案呼叫 handler 並合併結果
 //   handler(ctx, args) → { rows: [{ 中文欄名: 值 }], title?, columns?, note? } 或其他小物件
+//     頁面不讓該使用者匯出的資料加上 noExport: true，表格就不提供下載
 //     rows 的欄名直接用畫面上的中文名稱；整份回傳不要自己截斷，框架會存成資料集、只給模型看前幾列
 //
 // 【修改操作 operation】一律先出預覽卡，使用者按確認才執行
@@ -19,6 +20,7 @@
 //   description    給模型看：什麼時候用、注意事項
 //   params         「一筆」的 JSON Schema，每個欄位都要有 title（中文）；批次＝多筆 items
 //   requires / projectScoped  同上
+//                  要上傳檔案的參數用 { type: 'string', format: 'attachment', title }，值是使用者在對話中上傳的圖片／PDF 編號
 //   risk           'normal' | 'high'；high（改權限、停用、刪除、退戶、對客戶發送）要再輸入登入密碼。筆數達批次門檻會自動升為 high
 //   irreversible   true：無法復原，預覽卡會標示
 //   maxItems       單次筆數上限，預設 200

@@ -122,8 +122,8 @@ function proofCount(unit, records) {
   return open.filter(([id]) => planned.has(id)).length;
 }
 
-async function overview(db, projectId) {
-  await ensureInit(db, projectId);
+async function overview(db, projectId, { init = true } = {}) {
+  if (init) await ensureInit(db, projectId); // 只讀查詢（AI 分身）不建立資料
   const [households, overrides, units, { channel, map }, threads, cases, todos] = await Promise.all([
     loadHouseholds(db, projectId), statusOverrides(db, projectId), col.units(db, projectId).get(), bindingMap(db, projectId),
     col.threads(db, projectId).select('needsReply', 'pendingCount', 'lastAt').get(),

@@ -519,6 +519,7 @@ import { useDate } from 'vuetify';
 import { format } from 'date-fns';
 import { getSlotsForAdmin, fetchProjectConfig,updateAppointment } from '@/api';
 import { useUserStore } from '@/store/user';
+import { mergeForm, cloneForm } from '@/aiAvatar/context';
 import BookingChangeNotifyDialog from '@/components/BookingChangeNotifyDialog.vue';
 import BookingScheduleHistory from '@/components/BookingScheduleHistory.vue';
 import BookingScheduleRestore from '@/components/BookingScheduleRestore.vue';
@@ -689,6 +690,55 @@ const inspectionReportFiles = computed(() => {
   return [];
 });
 
+let editableBase = null; // 進入編輯時的內容，AI 寫入後用來判斷哪些欄位使用者改過
+function buildEditableCopy() {
+  const cleanCopy = {};
+  const allKeys = new Set();
+  fieldConfig.forEach(panel => panel.fields.forEach(field => allKeys.add(field.key)));
+  allKeys.add('appointmentDate');
+  allKeys.add('appointmentTimeSlot');
+  allKeys.add('bookingRemarks');
+  
+  allKeys.forEach(key => {
+    const value = props.appointment[key];
+    const fieldDef = fieldConfig.flatMap(p => p.fields).find(f => f.key === key);
+
+    //  修改：將日期欄位直接轉換為 Date 物件，而不是字串
+if ((key === 'appointmentDate' || fieldDef?.isDate) && value) {
+    const dateObj = (typeof value.toDate === 'function') ? value.toDate() : new Date(value);
+    // 檢查是否為有效日期
+    if (!isNaN(dateObj.getTime())) {
+      // 將 Date 物件格式化為 'yyyy-MM-dd' 字串
+      cleanCopy[key] = format(dateObj, 'yyyy-MM-dd');
+    } else {
+      cleanCopy[key] = ''; // 如果日期無效，則清空
+    }
+  } else if (fieldDef?.isSwitch) {
+    cleanCopy[key] = value === true;
+  } else {
+    cleanCopy[key] = value ?? '';
+  }
+});
+  
+  cleanCopy.manualTimeSlot = '';
+
+  // 複製 bookingMethodDetails 到可編輯物件中（用於動態 customFields 編輯）
+  const originalDetails = props.appointment.bookingMethodDetails || {};
+  cleanCopy._bookingMethodDetails = { ...originalDetails };
+  return cleanCopy;
+}
+
+// AI 寫入後由父層更新 appointment 再呼叫；回傳 false 代表有欄位衝突
+async function applyLatest(force) {
+  await nextTick();
+  if (!props.modelValue || !props.appointment) return true;
+  const inspectors = props.appointment.inspectors;
+  editableInspectors.value = typeof inspectors === 'string' && inspectors ? inspectors.split(',').map(name => name.trim()).filter(Boolean) : [];
+  if (!isEditMode.value || !editableEvent.value) return true;
+  return mergeForm(editableEvent.value, editableBase, buildEditableCopy(), force);
+}
+defineExpose({ applyLatest });
+
 async function enterEditMode() {
   if (!props.appointment?.projectId) return;
 
@@ -705,41 +755,8 @@ async function enterEditMode() {
     projectConfig.value = config;
 
     // 4. 建立一個乾淨的資料複本以供編輯
-    const cleanCopy = {};
-    const allKeys = new Set();
-    fieldConfig.forEach(panel => panel.fields.forEach(field => allKeys.add(field.key)));
-    allKeys.add('appointmentDate');
-    allKeys.add('appointmentTimeSlot');
-    allKeys.add('bookingRemarks');
-    
-    allKeys.forEach(key => {
-      const value = props.appointment[key];
-      const fieldDef = fieldConfig.flatMap(p => p.fields).find(f => f.key === key);
-
-      //  修改：將日期欄位直接轉換為 Date 物件，而不是字串
-  if ((key === 'appointmentDate' || fieldDef?.isDate) && value) {
-      const dateObj = (typeof value.toDate === 'function') ? value.toDate() : new Date(value);
-      // 檢查是否為有效日期
-      if (!isNaN(dateObj.getTime())) {
-        // 將 Date 物件格式化為 'yyyy-MM-dd' 字串
-        cleanCopy[key] = format(dateObj, 'yyyy-MM-dd');
-      } else {
-        cleanCopy[key] = ''; // 如果日期無效，則清空
-      }
-    } else if (fieldDef?.isSwitch) {
-      cleanCopy[key] = value === true;
-    } else {
-      cleanCopy[key] = value ?? '';
-    }
-  });
-    
-    cleanCopy.manualTimeSlot = '';
-
-    // 複製 bookingMethodDetails 到可編輯物件中（用於動態 customFields 編輯）
-    const originalDetails = props.appointment.bookingMethodDetails || {};
-    cleanCopy._bookingMethodDetails = { ...originalDetails };
-
-    editableEvent.value = cleanCopy;
+    editableEvent.value = buildEditableCopy();
+    editableBase = cloneForm(editableEvent.value);
 
     // 5. 切換到編輯模式，僅展開「驗屋與預約詳情」面板方便用戶聚焦
     isEditMode.value = true;

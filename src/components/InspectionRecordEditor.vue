@@ -180,6 +180,7 @@
 </template>
 
 <script setup>
+import { mergeForm, cloneForm } from '@/aiAvatar/context';
 import { ref, watch, computed, reactive, nextTick } from 'vue';
 import VueDatePicker from '@vuepic/vue-datepicker';
 import '@vuepic/vue-datepicker/dist/main.css';
@@ -275,15 +276,8 @@ async function initializeComponent() {
   resetForm();
 
   if (props.recordToEdit) {
-    Object.assign(formData, {
-      ...props.recordToEdit,
-      inspectionDate: props.recordToEdit.inspectionDate ? new Date(props.recordToEdit.inspectionDate) : new Date(),
-      photos: props.recordToEdit.photos || [],
-      customerView: props.recordToEdit.customerView === false ? false : true,
-      // ✅ 載入客戶確認欄位
-      customerConfirmedAt: props.recordToEdit.customerConfirmedAt || null,
-      confirmationBatchId: props.recordToEdit.confirmationBatchId || null
-    });
+    Object.assign(formData, toForm(props.recordToEdit));
+    formBase = cloneForm(formData);
   } else {
     formData.inspectionDate = new Date();
     formData.phase = options.phase.length > 0 ? options.phase[0].value : null;
@@ -292,6 +286,23 @@ async function initializeComponent() {
     formData.progress = options.progress.length > 0 ? options.progress[0].value : null;
   }
 }
+
+function toForm(record) {
+  return {
+    ...record,
+    inspectionDate: record.inspectionDate ? new Date(record.inspectionDate) : new Date(),
+    photos: record.photos || [],
+    customerView: record.customerView === false ? false : true,
+    // ✅ 載入客戶確認欄位
+    customerConfirmedAt: record.customerConfirmedAt || null,
+    confirmationBatchId: record.confirmationBatchId || null
+  };
+}
+
+// AI 寫入後由父層呼叫：只換掉沒動過的欄位；回傳 false 代表有衝突
+let formBase = null;
+const applyLatest = (record, force) => (formBase ? mergeForm(formData, formBase, toForm(record), force) : true);
+defineExpose({ applyLatest });
 
 async function loadOptions() {
   if (!props.projectId) return;

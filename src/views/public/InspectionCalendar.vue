@@ -1986,6 +1986,8 @@ import { usePageContextStore } from '@/store/pageContextStore';
 import { useProjectStore } from '@/store/projectStore'; 
 // ✅ [效能] shepherd.js 導覽套件改為按下「導覽」時才動態載入（見 startTour）
 import { ref, onMounted, computed, watch, reactive, onUnmounted ,nextTick} from 'vue';
+import { useAiContext } from '@/aiAvatar/context';
+import { doc, getDocFromServer } from 'firebase/firestore';
 import { useRoute, useRouter } from 'vue-router'; 
 import { useUserStore } from '@/store/user';
 import { watchDebounced, useStorage } from '@vueuse/core'; //
@@ -1998,7 +2000,7 @@ import {
 } from '@/api';
 // ✅ 2. 引入 Cloud Function 相關工具
 import { httpsCallable } from 'firebase/functions';
-import { functions } from '@/firebase';
+import { db, functions } from '@/firebase';
 
 
 import { useDisplay } from 'vuetify';
@@ -2206,6 +2208,32 @@ const autocompleteItems = computed(() => {
 
 const startDate = ref(startOfWeek(new Date(), { weekStartsOn: 1 }));
 const endDate = ref(endOfWeek(new Date(), { weekStartsOn: 1 }));
+
+useAiContext(() => {
+  const event = isDialogVisible.value ? selectedEvent.value : null;
+  const p = event?.extendedProps || event;
+  return {
+    projectId: projectId.value,
+    page: '預約時間表',
+    details: {
+      檢視期間: `${format(startDate.value, 'yyyy-MM-dd')} ～ ${format(endDate.value, 'yyyy-MM-dd')}`,
+      ...(p ? { 目前預約戶別: p.unitId, 目前預約編號: event.id || p.id, 目前預約項目: p.bookingType } : {}),
+    },
+  };
+}, {
+  // 預約與戶別有即時監聽；排休、備註、名額與開著的預約視窗要自己更新
+  refresh: async ({ force }) => {
+    await Promise.all([fetchInspectorLeavesData(), fetchCalendarNotesData(), fetchDailyQuotaData()]);
+    const id = selectedEvent.value?.id;
+    if (!isDialogVisible.value || !id) return true;
+    const snap = await getDocFromServer(doc(db, 'appointments', id));
+    if (!snap.exists()) return false;
+    mergeAppointments([{ id, ...snap.data() }]);
+    const latest = allAppointments.value.find(a => a.id === id);
+    selectedEvent.value = processAppointments([latest])[0];
+    return detailsDialogRef.value ? detailsDialogRef.value.applyLatest(force) : true;
+  },
+});
 
 const dateRange = computed({
   get: () => [startDate.value, endDate.value],

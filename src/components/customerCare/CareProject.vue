@@ -56,6 +56,7 @@
 </template>
 
 <script setup>
+import { useAiContext } from '@/aiAvatar/context';
 import { computed, defineAsyncComponent, markRaw, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useDisplay } from 'vuetify';
@@ -133,6 +134,11 @@ async function toggleMute() {
     toast.success(muted ? '已關閉 LINE 通知' : '已開啟 LINE 通知');
   } catch (e) { toast.error(careErrorText(e)); }
 }
+useAiContext(() => ({
+  projectId: props.projectId,
+  page: '簽約客戶管理',
+  details: { 分頁: TABS.find(t => t.id === tab.value)?.label, ...(unitId.value ? { 目前戶別: unitId.value } : {}), ...(threadId.value ? { 目前對話ID: threadId.value } : {}) },
+}), { refresh: () => { care.refresh(); } });
 onMounted(care.start);
 </script>
 

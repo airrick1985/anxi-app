@@ -54,7 +54,7 @@
 
 <script setup>
 import { ref, watch } from 'vue';
-import { CAR_DATA_SCHEMA, buildEmptyCarRow } from '@/constants/realPriceReportSchema';
+import { CAR_DATA_SCHEMA, CAR_NAME_TO_CODE, buildEmptyCarRow } from '@/constants/realPriceReportSchema';
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
@@ -76,10 +76,7 @@ watch(rows, (val) => {
 //   下拉選單給使用者選的是「名稱」欄位 (car_typec / car_floorc)，視覺上更直觀；
 //   對應的「代碼」欄位 (car_type / car_floor) 隱藏，由選單變動時自動同步填入。
 // 名稱 ↔ 代碼 的配對對照表
-const NAME_TO_CODE_MAP = {
-  car_typec: 'car_type',
-  car_floorc: 'car_floor',
-};
+const NAME_TO_CODE_MAP = CAR_NAME_TO_CODE;
 const CODE_FIELDS_AUTO_FILLED = new Set(Object.values(NAME_TO_CODE_MAP));
 const NAME_DROPDOWN_FIELDS = new Set(Object.keys(NAME_TO_CODE_MAP));
 

@@ -65,6 +65,7 @@
 </template>
 
 <script setup>
+import { useAiContext } from '@/aiAvatar/context';
 /**
  * 活動訊息：總覽牆（gallery）→ 單張（single）；有權限者可進管理（manage）
  * 從報價單設定頁點釘選縮圖（initialId）直接開單張
@@ -148,6 +149,12 @@ function stopListening() {
   unsubscribe = null;
   messages.value = [];
 }
+
+useAiContext(() => {
+  if (!props.modelValue) return null;
+  const current = messages.value.find(m => m.id === (mode.value === 'single' ? currentId.value : selectedIds.value[0]));
+  return { projectId: props.projectId, page: '活動訊息', details: current ? { 目前活動訊息ID: current.id, 標題: current.title || current.fileName || '' } : {} };
+});
 
 // ---------- 畫面切換 ----------
 const mode = ref('gallery'); // gallery｜single｜manage

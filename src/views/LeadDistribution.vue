@@ -1661,9 +1661,11 @@ import LeadDetailDialog from '@/components/LeadDetailDialog.vue'; // Import Comp
 import { ref, computed, onMounted, onUnmounted, reactive, watch, defineAsyncComponent } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUserStore } from '@/store/user';
+import { useAiContext } from '@/aiAvatar/context';
 import { useUiStore } from '@/store/uiStore';
 import { useProjectStore } from '@/store/projectStore';
 import { getViewingProjects } from '@/utils/viewingReservationAccess';
+import { trashLead, restoreLead as restoreTrashedLead, purgeLead } from '@/services/leads/leadTrash';
 import { isLinkedLead, canReportLeadClient, leadProjectName, linkedLeadLabel } from '@/utils/linkedLeads';
 import { db } from '@/firebase';
 import {
@@ -2260,6 +2262,20 @@ const isSuperAdmin = computed(() => userStore.user?.roles?.includes('超級管�
 // --- 改派銷售（單筆／勾選批次）：只換負責人，聯絡狀況與回報紀錄保留 ---
 const canReassign = computed(() => isReceptionist.value || isAdmin.value);
 const selectedLeadIds = ref([]);
+
+// 內嵌於客資系統分頁時頁面名稱由外層提供，只補目前選取的名單
+useAiContext(() => {
+  const details = {};
+  if (showReportDialog.value && currentLead.value) Object.assign(details, { 目前名單: currentLead.value.name, 名單編號: currentLead.value.id });
+  if (selectedLeadIds.value.length) details.已勾選名單數 = selectedLeadIds.value.length;
+  if (router.currentRoute.value.name === 'LeadDistribution') return { projectId: props.projectId, page: '名單分派', details };
+  return Object.keys(details).length ? { details } : null;
+}, {
+  refresh: () => {
+    const fresh = showReportDialog.value && allLeads.value.find(l => l.id === currentLead.value?.id);
+    if (fresh) currentLead.value = { ...currentLead.value, ...fresh };
+  },
+});
 // 名單被刪除／移到垃圾桶後，從勾選中移除
 watch(allLeads, (list) => {
   if (!selectedLeadIds.value.length) return;
@@ -3075,11 +3091,7 @@ const fetchDeletedLeads = () => {
 const restoreLead = async (item) => {
   try {
     uiStore.setLoading(true);
-    await updateDoc(doc(db, 'leads', item.id), {
-      isDeleted: false,
-      restoredAt: serverTimestamp(),
-      restoredBy: userStore.user?.name
-    });
+    await restoreTrashedLead(item.id, userStore.user?.name);
     showMsg('名單已還原', 'success');
   } catch (err) {
     showMsg('還原失敗：' + err.message, 'error');
@@ -3114,7 +3126,7 @@ const confirmPermDelete = async () => {
   }
   permDeleteLoading.value = true;
   try {
-    await deleteDoc(doc(db, 'leads', item.id));
+    await purgeLead(item.id);
     showMsg('已永久刪除名單', 'info');
     showPermDeleteDialog.value = false;
     permDeleteTarget.value = null;
@@ -4032,11 +4044,7 @@ const confirmSoftDelete = async () => {
   }
   softDeleteLoading.value = true;
   try {
-    await updateDoc(doc(db, 'leads', item.id), {
-      isDeleted: true,
-      deletedAt: serverTimestamp(),
-      deletedBy: userStore.user?.name
-    });
+    await trashLead(item.id, userStore.user?.name);
     showMsg('已移至回收站', 'info');
     showSoftDeleteDialog.value = false;
     softDeleteTarget.value = null;

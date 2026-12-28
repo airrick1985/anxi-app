@@ -346,3 +346,38 @@ export function applyNewRounding(value, method, roundingValue) {
             return Math.round(value);
     }
 }
+
+/** 期款項目公式檢查；existingItems 為可引用的其他項目。通過回傳 true，否則回傳原因 */
+export function validatePaymentFormula(value, existingItems = []) {
+    if (!value) return true;
+
+    value = value.replace(/[+\-*/]{2,}/g, '-');
+
+    const parts = value.split(/([+\-*/()])/);
+
+    for (let part of parts) {
+        part = part.trim();
+        if (!part) continue;
+
+        if (/^[+\-*/()]$/.test(part)) continue;
+
+        const isValid =
+            part === '總價' ||
+            part === '配套金額' ||
+            /^\d+(\.\d+)?%?$/.test(part) ||
+            /^\d+\.[^+\-*/()]+$/.test(part) ||
+            existingItems.some(item => item.name === part);
+
+        if (!isValid) {
+            return `運算元「${part}」不是有效的值或期款項目名稱`;
+        }
+    }
+
+    const openBrackets = (value.match(/\(/g) || []).length;
+    const closeBrackets = (value.match(/\)/g) || []).length;
+    if (openBrackets !== closeBrackets) {
+        return '括號不配對，請檢查公式';
+    }
+
+    return true;
+}

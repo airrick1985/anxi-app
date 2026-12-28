@@ -1,6 +1,6 @@
 <template>
   <v-container fluid class="ai-admin">
-    <div class="d-flex align-center flex-wrap ga-2 mb-3">
+    <div class="ai-admin__head d-flex align-center flex-wrap ga-2 mb-3">
       <AiOrbIcon :size="36" state="idle" />
       <div>
         <h1 class="text-h5 mb-0">AI 助理管理</h1>
@@ -21,7 +21,12 @@
         </v-tabs>
       </nav>
       <v-card class="ai-admin__content pa-4" elevation="1">
-        <v-skeleton-loader v-if="!settings" type="article, table"></v-skeleton-loader>
+        <!-- AI 分身的分頁自行載入資料，不等銷控助理設定 -->
+        <AvatarSettings v-if="tab === 'avatarSettings'" />
+        <AvatarThreads v-else-if="tab === 'avatarThreads'" />
+        <AvatarLogs v-else-if="tab === 'avatarLogs'" />
+        <AvatarKnowledge v-else-if="tab === 'avatarKnowledge'" />
+        <v-skeleton-loader v-else-if="!settings" type="article, table"></v-skeleton-loader>
         <template v-else>
           <ModelProfileEditor v-if="tab === 'models'" :data="settings" @changed="refresh" />
           <SecretManager v-else-if="tab === 'secrets'" :data="settings" @changed="refresh" />
@@ -76,6 +81,10 @@ import ToolToggleTable from '@/components/salesAi/admin/ToolToggleTable.vue';
 import ProjectOverrides from '@/components/salesAi/admin/ProjectOverrides.vue';
 import AiUsageChart from '@/components/salesAi/admin/AiUsageChart.vue';
 import AiPlayground from '@/components/salesAi/admin/AiPlayground.vue';
+import AvatarSettings from '@/aiAvatar/admin/AvatarSettings.vue';
+import AvatarThreads from '@/aiAvatar/admin/AvatarThreads.vue';
+import AvatarLogs from '@/aiAvatar/admin/AvatarLogs.vue';
+import AvatarKnowledge from '@/aiAvatar/admin/AvatarKnowledge.vue';
 
 const { smAndDown } = useDisplay();
 const { settings, loading, refresh, run } = useAiAdmin();
@@ -89,6 +98,10 @@ const tabs = [
   { key: 'usage', label: '用量與成本', icon: 'mdi-chart-bar' },
   { key: 'logs', label: '稽核與告警', icon: 'mdi-clipboard-text-clock-outline' },
   { key: 'playground', label: 'Playground', icon: 'mdi-flask-outline' },
+  { key: 'avatarSettings', label: 'AI 分身設定', icon: 'mdi-account-cog-outline' },
+  { key: 'avatarThreads', label: '對話紀錄', icon: 'mdi-forum-outline' },
+  { key: 'avatarLogs', label: '操作紀錄', icon: 'mdi-history' },
+  { key: 'avatarKnowledge', label: '公司知識', icon: 'mdi-book-open-variant-outline' },
 ];
 const adminLogs = ref([]);
 const alerts = ref([]);
@@ -99,8 +112,10 @@ onMounted(async () => { await refresh(); loadLogs(); });
 </script>
 
 <style scoped>
+/* 左上角是全站固定的選單鈕 */
+.ai-admin__head { padding-left: 46px; }
 .ai-admin__layout { display: grid; grid-template-columns: 200px 1fr; gap: 16px; align-items: start; }
-.ai-admin__layout--stack { grid-template-columns: 1fr; }
+.ai-admin__layout--stack { grid-template-columns: minmax(0, 1fr); }
 .ai-admin__nav { position: sticky; top: 72px; }
 .ai-admin__layout--stack .ai-admin__nav { position: static; }
 .ai-admin__content { min-height: 60vh; overflow-x: auto; }

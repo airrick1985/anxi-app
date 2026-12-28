@@ -1,6 +1,7 @@
-// 附件：圖片／PDF 存 Storage 並交給模型看；Excel／CSV 由前端解析成列後送上來，成為可統計、可批次修改的資料集
+// 附件：圖片／PDF 加密存 Storage 並交給模型看；Excel／CSV 由前端解析成列後送上來，成為可統計、可批次修改的資料集
 const { HttpsError } = require('firebase-functions/v2/https');
 const { getStorage } = require('firebase-admin/storage');
+const { encryptBuffer, decryptBuffer } = require('./vault');
 
 const MAX_FILES = 5;
 const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
@@ -35,15 +36,15 @@ function parse(list) {
 
 async function save(access, threadId, files) {
   const bucket = getStorage().bucket();
-  await Promise.all(files.map(f => {
+  await Promise.all(files.map(async f => {
     const file = bucket.file(pathOf(access, threadId, f.id));
     const body = f.kind === 'sheet' ? Buffer.from(JSON.stringify(f.sheets)) : Buffer.from(f.data, 'base64');
-    return file.save(body, { resumable: false, contentType: f.kind === 'sheet' ? 'application/json' : f.mimeType, metadata: { cacheControl: 'private, no-store' } });
+    await file.save(await encryptBuffer(body), { resumable: false, contentType: 'application/octet-stream', metadata: { cacheControl: 'private, no-store' } });
   }));
 }
 
 async function read(access, threadId, meta) {
-  const [buf] = await getStorage().bucket().file(pathOf(access, threadId, meta.id)).download();
+  const buf = await decryptBuffer((await getStorage().bucket().file(pathOf(access, threadId, meta.id)).download())[0]);
   return meta.kind === 'sheet' ? { ...meta, sheets: JSON.parse(buf.toString('utf8')) } : { ...meta, data: buf.toString('base64') };
 }
 

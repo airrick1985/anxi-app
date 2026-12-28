@@ -1,17 +1,20 @@
 // 對話串：aiAvatarThreads/{threadId}（＋messages 子集合）。全部經由後端讀寫，前端不直接碰 Firestore。
+// 標題與訊息內容加密存放（vault.js）。
 // 本人刪除只是從自己的清單移除，超級管理員仍可查閱（依設計決策：超管可看所有人的完整對話）。
 
 const { HttpsError } = require('firebase-functions/v2/https');
 const { FieldValue, Timestamp } = require('firebase-admin/firestore');
+const { seal, open } = require('./vault');
 
 const THREADS = 'aiAvatarThreads';
 const MAX_MESSAGE_BYTES = 700 * 1024;
 
 const iso = v => (v instanceof Timestamp || typeof v?.toDate === 'function' ? v.toDate().toISOString() : v || null);
-const threadPayload = d => {
+const titleAt = ref => `${ref.path}#title`;
+const threadPayload = async d => {
   const t = d.data();
   return {
-    id: d.id, title: t.title || '新對話', projectId: t.projectId || null, projectName: t.projectName || '',
+    id: d.id, title: (await open(titleAt(d.ref), t.titleEnc)) || '新對話', projectId: t.projectId || null, projectName: t.projectName || '',
     userKey: t.userKey, userName: t.userName || '', updatedAt: iso(t.updatedAt), createdAt: iso(t.createdAt),
     messageCount: t.messageCount || 0, deleted: t.deleted === true,
   };
@@ -28,25 +31,23 @@ async function loadOwned(db, access, threadId) {
 async function create(db, access, { title, projectId, projectName }) {
   const ref = db.collection(THREADS).doc();
   await ref.set({
-    userKey: access.userKey, userName: access.name, title: String(title || '新對話').replace(/\s+/g, ' ').slice(0, 30),
+    userKey: access.userKey, userName: access.name, titleEnc: await seal(titleAt(ref), String(title || '新對話').replace(/\s+/g, ' ').slice(0, 30)),
     projectId: projectId || null, projectName: projectName || '', messageCount: 0, deleted: false,
     createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
   });
   return ref;
 }
 
-/** payload 以 JSON 字串儲存：避開 Firestore 不支援巢狀陣列的限制，也方便控制大小 */
 async function append(db, ref, messages) {
   if (!messages.length) return [];
   const batch = db.batch();
   const base = Date.now();
-  const saved = messages.map((m, i) => {
+  const saved = await Promise.all(messages.map(async (m, i) => {
     const doc = ref.collection('messages').doc(m.id || ref.collection('messages').doc().id);
-    let payload = m.payload === undefined ? null : JSON.stringify(m.payload);
-    if (payload && Buffer.byteLength(payload) > MAX_MESSAGE_BYTES) payload = JSON.stringify(shrink(m.payload));
-    batch.set(doc, { role: m.role, type: m.type, text: m.text || '', payload, order: base + i, createdAt: FieldValue.serverTimestamp() });
+    const payload = Buffer.byteLength(JSON.stringify(m.payload ?? null)) > MAX_MESSAGE_BYTES ? shrink(m.payload) : m.payload ?? null;
+    batch.set(doc, { role: m.role, type: m.type, bodyEnc: await seal(doc.path, { text: m.text || '', payload }), order: base + i, createdAt: FieldValue.serverTimestamp() });
     return { ...m, id: doc.id, createdAt: base + i };
-  });
+  }));
   batch.set(ref, { updatedAt: FieldValue.serverTimestamp(), messageCount: FieldValue.increment(messages.length) }, { merge: true });
   await batch.commit();
   return saved;
@@ -60,16 +61,15 @@ function shrink(payload) {
   return { ...payload, rows, truncated: true };
 }
 
-const messagePayload = d => {
+const messagePayload = async d => {
   const m = d.data();
-  let payload = null;
-  try { payload = m.payload ? JSON.parse(m.payload) : null; } catch { payload = null; }
-  return { id: d.id, role: m.role, type: m.type, text: m.text || '', payload, createdAt: m.order || null };
+  const body = (await open(d.ref.path, m.bodyEnc)) || {};
+  return { id: d.id, role: m.role, type: m.type, text: body.text || '', payload: body.payload || null, createdAt: m.order || null };
 };
 
 async function readMessages(ref, limit = 200) {
   const snap = await ref.collection('messages').orderBy('order', 'desc').limit(limit).get();
-  return snap.docs.map(messagePayload).reverse();
+  return (await Promise.all(snap.docs.map(messagePayload))).reverse();
 }
 
 async function patchMessage(ref, messageId, patch) {
@@ -77,13 +77,13 @@ async function patchMessage(ref, messageId, patch) {
   const doc = ref.collection('messages').doc(messageId);
   const snap = await doc.get();
   if (!snap.exists) return;
-  const current = messagePayload(snap).payload || {};
-  await doc.set({ payload: JSON.stringify({ ...current, ...patch }) }, { merge: true });
+  const { text, payload } = await messagePayload(snap);
+  await doc.set({ bodyEnc: await seal(doc.path, { text, payload: { ...payload, ...patch } }) }, { merge: true });
 }
 
 async function list(db, access, { limit = 100 } = {}) {
   const snap = await db.collection(THREADS).where('userKey', '==', access.userKey).get();
-  return snap.docs.map(threadPayload).filter(t => !t.deleted)
+  return (await Promise.all(snap.docs.filter(d => !d.data().deleted).map(threadPayload)))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, limit);
 }
 
@@ -91,7 +91,7 @@ async function rename(db, access, threadId, title) {
   const t = String(title || '').trim().slice(0, 60);
   if (!t) throw new HttpsError('invalid-argument', '名稱不可空白');
   const { ref } = await loadOwned(db, access, threadId);
-  await ref.set({ title: t }, { merge: true });
+  await ref.set({ titleEnc: await seal(titleAt(ref), t) }, { merge: true });
 }
 
 async function remove(db, access, threadId) {

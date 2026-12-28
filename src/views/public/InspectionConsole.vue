@@ -496,7 +496,7 @@
 
     </v-card>
 
-    <InspectionRecordEditor v-model="showEditorDialog" :project-id="projectId" :project-name="projectName"
+    <InspectionRecordEditor ref="editorRef" v-model="showEditorDialog" :project-id="projectId" :project-name="projectName"
       :unit-id="recordBeingEdited ? recordBeingEdited.unitId : selectedUnit" :record-to-edit="recordBeingEdited"
       @saved="handleRecordSaved" fullscreen />
 
@@ -987,6 +987,7 @@
 
 <script setup>
 import { ref, onMounted, computed, reactive, watch, defineAsyncComponent } from 'vue';
+import { useAiContext } from '@/aiAvatar/context';
 import { useRoute, useRouter } from 'vue-router';
 import liff from '@line/liff';
 import { initializeLiff } from '@/utils/liffAuth';
@@ -1104,6 +1105,23 @@ const isLoadingRecords = ref(false);
 const projectStructure = ref({});
 const selectedBuilding = ref(null);
 const selectedUnit = ref(null);
+useAiContext(() => ({
+  projectId: props.projectId,
+  page: '驗屋紀錄',
+  details: {
+    ...(selectedBuilding.value ? { 目前棟別: selectedBuilding.value } : {}),
+    ...(selectedUnit.value ? { 目前戶別: selectedUnit.value } : {}),
+  },
+}), {
+  refresh: async ({ force }) => {
+    if (!isBound.value || !props.projectId) return true;
+    recordsCache.clear();
+    if ((await loadData(false, { silent: true })) === false) return false;
+    if (!showEditorDialog.value || !recordBeingEdited.value) return true;
+    const latest = allRecords.value.find(r => r.id === recordBeingEdited.value.id);
+    return latest && editorRef.value ? editorRef.value.applyLatest(latest, force) : false;
+  },
+});
 const standbyUsers = ref([]);
 
 // --- PDF 預覽與寄送相關狀態 ---
@@ -1123,6 +1141,7 @@ const selectedAttachments = ref([]);
 const allRecords = ref([]);
 const searchFilter = ref('');
 const showEditorDialog = ref(false);
+const editorRef = ref(null);
 const recordBeingEdited = ref(null);
 const showPreviewDialog = ref(false);
 const previewImageUrl = ref('');
@@ -1636,7 +1655,7 @@ onMounted(async () => {
 
 async function loadProjectStructure() { if (!props.projectId) return; isLoadingStructure.value = true; const result = await getProjectStructureFB(props.projectId); if (result.status === 'success') projectStructure.value = result.data; else console.error("載入建案結構失敗:", result.message); isLoadingStructure.value = false; }
 
-async function loadData(useCache = true) {
+async function loadData(useCache = true, { silent = false } = {}) {
   if (!props.projectId) {
     console.warn('[loadData] projectId is not yet available. Aborting load.');
     allRecords.value = [];
@@ -1645,9 +1664,11 @@ async function loadData(useCache = true) {
   }
 
   // 重置分頁狀態
-  hasMore.value = false;
-  lastDocId.value = null;
-  cardPageSize.value = 20;
+  if (!silent) {
+    hasMore.value = false;
+    lastDocId.value = null;
+    cardPageSize.value = 20;
+  }
 
   // 檢查快取
   const cacheKey = getCacheKey();
@@ -1660,8 +1681,10 @@ async function loadData(useCache = true) {
     return;
   }
 
-  isLoadingRecords.value = true;
-  allRecords.value = [];
+  if (!silent) {
+    isLoadingRecords.value = true;
+    allRecords.value = [];
+  }
   let result;
   try {
     if (showDeleted.value) {
@@ -1675,7 +1698,7 @@ async function loadData(useCache = true) {
         result = await getInspectionRecordsFB(props.projectId, selectedUnit.value, { limit: 200 });
       } else {
         // 全案模式：傳日期參數給後端篩選 + 分頁
-        const paginationOpts = { limit: PAGE_SIZE };
+        const paginationOpts = { limit: silent ? Math.max(PAGE_SIZE, allRecords.value.length) : PAGE_SIZE }; // 已載入更多的不縮回
         if (advancedFilters.dateFrom) paginationOpts.dateFrom = advancedFilters.dateFrom;
         if (advancedFilters.dateTo) paginationOpts.dateTo = advancedFilters.dateTo;
         console.log(`Loading ACTIVE records for Project: ${props.projectId} (limit: ${PAGE_SIZE}, date: ${advancedFilters.dateFrom || 'N/A'} ~ ${advancedFilters.dateTo || 'N/A'})`);
@@ -1694,13 +1717,16 @@ async function loadData(useCache = true) {
         hasMore: hasMore.value,
         lastDocId: lastDocId.value
       });
+      return true;
     } else {
       console.error("載入驗屋紀錄失敗:", result.message);
+      if (silent) return false;
       allRecords.value = [];
       console.warn(`載入紀錄失敗 (API Status Error): ${result.message}`);
     }
   } catch (error) {
     console.error("呼叫 API 載入紀錄時發生錯誤:", error);
+    if (silent) return false;
     allRecords.value = [];
     console.error(`載入紀錄時發生前端錯誤: ${error.message}`);
   } finally {

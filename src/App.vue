@@ -57,6 +57,9 @@
     </v-card>
   </v-dialog>
 
+  <!-- AI 分身：有權限的帳號在內部頁面的浮動助理 -->
+  <AvatarRoot v-if="showAvatar" />
+
   <!-- 系統問題回報（全域浮動按鈕，不顯示於對外頁面） -->
   <SystemBugReport v-if="showBugReport" />
   </template>
@@ -75,6 +78,8 @@ const SystemBugReport = defineAsyncComponent(() => import('@/components/SystemBu
 const UpdateDialog = defineAsyncComponent(() => import('@/components/UpdateDialog.vue'));
 import { useVersionCheck } from '@/composables/useVersionCheck';
 import { ACCOUNT_DISABLED_EVENT } from '@/utils/accountDisabled';
+import { useAvatarStore } from '@/aiAvatar/store';
+const AvatarRoot = defineAsyncComponent(() => import('@/aiAvatar/components/AvatarRoot.vue'));
 
 // ✓ 步驟二：建立 router 實例
 const router = useRouter(); // <--- 新增此行
@@ -139,6 +144,9 @@ const showBugReport = computed(() => !!route.name && !PAGES_WITHOUT_BUG_REPORT.i
 
 const layoutComponent = computed(() => route.meta.layout || DefaultLayout);
 const finishStartup = () => window.__anxiStartup?.finish();
+
+const avatarStore = useAvatarStore();
+const showAvatar = computed(() => avatarStore.enabled && !!route.name && route.name !== 'Login' && layoutComponent.value === DefaultLayout);
 
 // PWA 已停用：原本的 useRegisterSW / needRefresh 邏輯（stub no-op、永不觸發）已移除，
 // 版本更新改由上方 useVersionCheck 負責。

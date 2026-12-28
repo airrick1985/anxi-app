@@ -157,8 +157,6 @@
       <MortgageCalculator @close="mortgageDialog = false" />
     </v-dialog>
 
-   
-   <AiAssistant v-if="showAiAssistant" />
 
     <v-dialog v-model="standbyDialogVisible" max-width="400px" persistent>
       <v-card>
@@ -236,9 +234,6 @@ import { useAutoLogout } from '../composables/useAutoLogout';
 import { useHomeFeatures } from '@/composables/useHomeFeatures';
 import { useNewFeatureHighlight } from '@/composables/useNewFeatureHighlight';
 
-// 引入我們的新元件
-const AiAssistant = defineAsyncComponent(() => import('../components/AiAssistant.vue'));
-
 // 只要這行程式碼執行，就會開始監聽並計時
 const { showIdleWarning, remainingSeconds, keepAlive, performLogout } = useAutoLogout();
 
@@ -272,7 +267,6 @@ const router = useRouter();
 const route = useRoute();
 const { isFullscreen, toggleFullscreen } = useFullscreen();
 const contactDialog = ref(false);
-const showAiAssistant = ref(false); // AI助理false=隱藏
 const isLoggingOut = ref(false); // ✅ 新增此行
 
 // ✅ [新增] BY序 Dialog 相關狀態

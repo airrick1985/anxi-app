@@ -399,6 +399,14 @@ export async function loginUser(key, password, sessionId) {
   }
 }
 
+/** 寫入個人資料；呼叫前須已驗證本人密碼（個人資料頁比對原密碼，AI 分身由後端驗證） */
+export async function writeUserProfile(key, { name, email, newPassword }) {
+  const dataToUpdate = { name, email };
+  // 如果有提供新密碼，才將其加入待更新的資料中
+  if (newPassword && String(newPassword).trim() !== '') dataToUpdate.password = String(newPassword);
+  await updateDoc(doc(db, "users", key), dataToUpdate);
+}
+
 // 🔧 [Firestore 版] - 修改使用者個人資料
 export async function updateUserProfile(payload) {
   const { key, oldPassword, name, email, newPassword } = payload;
@@ -423,19 +431,8 @@ export async function updateUserProfile(payload) {
       return { status: 'error', message: '原密碼錯誤，無法更新資料' };
     }
 
-    // 步驟 3: 準備要更新的資料
-    const dataToUpdate = {
-      name: name,
-      email: email,
-    };
-
-    // 如果有提供新密碼，才將其加入待更新的資料中
-    if (newPassword && String(newPassword).trim() !== '') {
-      dataToUpdate.password = String(newPassword);
-    }
-
-    // 步驟 4: 執行更新
-    await updateDoc(userDocRef, dataToUpdate);
+    // 步驟 3、4: 準備並執行更新
+    await writeUserProfile(key, { name, email, newPassword });
 
     // 步驟 5: 回傳成功訊息
     //console.log(`[api.js] User profile for ${key} updated successfully.`);

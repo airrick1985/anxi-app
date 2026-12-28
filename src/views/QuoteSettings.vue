@@ -503,6 +503,7 @@
 </template>
 
 <script setup>
+import { useAiContext } from '@/aiAvatar/context.js';
 import { ref, onMounted, onUnmounted, computed, watch, nextTick, defineAsyncComponent } from 'vue';
 import { useToast, POSITION } from 'vue-toastification';
 import { useRoute, useRouter } from 'vue-router';
@@ -819,6 +820,18 @@ watch(projectId, (newId, oldId) => {
 });
 
 // ✅ [新增] 報價單備註編輯權限：系統/超級管理員或具該案「銷控系統」權限（與活動訊息管理相同標準）
+useAiContext(() => ({ projectId: projectId.value, page: '報價單設定' }), {
+  // 報價人員與所選戶別不動，只換價格與範本
+  refresh: async () => {
+    if (loading.value) return true;
+    const [templates, loanTemplates] = await Promise.all([fetchPaymentTermTemplates(projectId.value), fetchCompanyLoanTemplates(projectId.value)]);
+    remapQuoteItems(salesDataStore.getProjectData(projectId.value).households || []);
+    if (templates.status === 'success') paymentTemplates.value = templates.data;
+    if (loanTemplates.status === 'success') companyLoanTemplates.value = loanTemplates.data;
+    return templates.status === 'success' && loanTemplates.status === 'success';
+  },
+});
+
 const canEditQuoteRemark = computed(() => {
   const roles = userStore.user?.roles || [];
   if (roles.includes('超級管理員') || roles.includes('系統管理員')) return true;
@@ -1051,6 +1064,49 @@ const formatNumber = (val, frac = 2) => {
     if (isNaN(num)) return 'N/A';
     return num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: frac });
 };
+// 依最新戶別資料更新報價單內容
+function remapQuoteItems(households) {
+    const allUnitData = households;
+    pickerUnits.value = allUnitData;
+
+    // 更新 quoteStore 中每個 item 的 unitDetails（伺服器快照整包替換；議價由參數推導，無需重套）
+    const repricedUnits = [];
+    const missingUnits = [];
+    const lockedUnits = []; // ✅ 銷控議價開關已關閉但仍有議價 → 恢復表價
+    quoteStore.items.forEach(item => {
+        const matchedUnit = allUnitData.find(unit => unit.unitId === item.unitId);
+        if (matchedUnit) {
+            const prevList = Number(item.unitDetails?.price_list_house_total) || 0;
+            const mapped = toQuoteUnitData(matchedUnit, salesProject.value);
+            // 確保 price_package_deal 正確對應
+            // 整包以伺服器快照替換（不保留舊鍵），被「報價顯示」設定隱藏的欄位才不會殘留在報價單裡
+            item.unitDetails = {
+                ...mapped,
+                price_package_deal: mapped.price_package_deal || mapped['配套價格'] || mapped['配套價']
+            };
+            const nextList = Number(item.unitDetails?.price_list_house_total) || 0;
+            // ✅ [A2] 表價異動且有議價 → 告知使用者議價已依新表價重新計算
+            if (item.unitDetails.allowNegotiation === false && quoteStore.hasNegotiation(item.internalId)) {
+                quoteStore.resetNegotiationPrice(item.internalId);
+                lockedUnits.push(item.unitId);
+            } else if (prevList !== nextList && quoteStore.hasNegotiation(item.internalId)) {
+                repricedUnits.push(item.unitId);
+            }
+        } else if (!missingUnits.includes(item.unitId)) {
+            missingUnits.push(item.unitId);
+        }
+    });
+    if (lockedUnits.length > 0) {
+        toast.warning(`${lockedUnits.join('、')} 已由銷控設為不可議價，議價調整已恢復表價`);
+    }
+    if (repricedUnits.length > 0) {
+        toast.info(`${repricedUnits.join('、')} 表價已更新，議價已依新表價重新計算`);
+    }
+    if (missingUnits.length > 0) {
+        toast.warning(`${missingUnits.join('、')} 已不存在於銷控資料，請移除後重新加入`);
+    }
+}
+
 async function loadPageData() {
     loading.value = true;
 
@@ -1092,45 +1148,7 @@ async function loadPageData() {
         if (salesDataRes.status === 'rejected') {
             throw new Error(`載入戶別資料失敗: ${salesDataRes.reason?.message || salesDataRes.reason}`);
         }
-        const allUnitData = salesDataStore.getProjectData(actualProjectName).households || [];
-        pickerUnits.value = allUnitData;
-
-        // 更新 quoteStore 中每個 item 的 unitDetails（伺服器快照整包替換；議價由參數推導，無需重套）
-        const repricedUnits = [];
-        const missingUnits = [];
-        const lockedUnits = []; // ✅ 銷控議價開關已關閉但仍有議價 → 恢復表價
-        quoteStore.items.forEach(item => {
-            const matchedUnit = allUnitData.find(unit => unit.unitId === item.unitId);
-            if (matchedUnit) {
-                const prevList = Number(item.unitDetails?.price_list_house_total) || 0;
-                const mapped = toQuoteUnitData(matchedUnit, salesProject.value);
-                // 確保 price_package_deal 正確對應
-                // 整包以伺服器快照替換（不保留舊鍵），被「報價顯示」設定隱藏的欄位才不會殘留在報價單裡
-                item.unitDetails = {
-                    ...mapped,
-                    price_package_deal: mapped.price_package_deal || mapped['配套價格'] || mapped['配套價']
-                };
-                const nextList = Number(item.unitDetails?.price_list_house_total) || 0;
-                // ✅ [A2] 表價異動且有議價 → 告知使用者議價已依新表價重新計算
-                if (item.unitDetails.allowNegotiation === false && quoteStore.hasNegotiation(item.internalId)) {
-                    quoteStore.resetNegotiationPrice(item.internalId);
-                    lockedUnits.push(item.unitId);
-                } else if (prevList !== nextList && quoteStore.hasNegotiation(item.internalId)) {
-                    repricedUnits.push(item.unitId);
-                }
-            } else if (!missingUnits.includes(item.unitId)) {
-                missingUnits.push(item.unitId);
-            }
-        });
-        if (lockedUnits.length > 0) {
-            toast.warning(`${lockedUnits.join('、')} 已由銷控設為不可議價，議價調整已恢復表價`);
-        }
-        if (repricedUnits.length > 0) {
-            toast.info(`${repricedUnits.join('、')} 表價已更新，議價已依新表價重新計算`);
-        }
-        if (missingUnits.length > 0) {
-            toast.warning(`${missingUnits.join('、')} 已不存在於銷控資料，請移除後重新加入`);
-        }
+        remapQuoteItems(salesDataStore.getProjectData(actualProjectName).households || []);
 
         // 處理期款範本資料
         if (templatesRes.status === 'fulfilled' && templatesRes.value.status === 'success') {

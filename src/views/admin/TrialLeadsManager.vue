@@ -62,7 +62,7 @@
                 <div class="d-flex align-center flex-wrap ga-2 mt-2">
                   <span class="text-caption text-grey">共 {{ filteredLeads.length }} 筆</span>
                   <v-spacer />
-                  <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="loadingLeads" @click="loadLeads">重新整理</v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="loadingLeads" @click="loadLeads()">重新整理</v-btn>
                   <v-btn size="small" variant="outlined" prepend-icon="mdi-file-excel" :disabled="!filteredLeads.length" @click="exportExcel">匯出 Excel</v-btn>
                   <v-btn size="small" color="primary" variant="flat" prepend-icon="mdi-email-multiple" :disabled="!filteredLeads.length" @click="openComposer(filteredLeads)">群發 Email</v-btn>
                 </div>
@@ -533,6 +533,7 @@
 </template>
 
 <script setup>
+import { useAiContext } from '@/aiAvatar/context.js';
 import { ref, computed, watch, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { useDisplay } from 'vuetify';
@@ -713,20 +714,26 @@ const filteredLeads = computed(() => {
 
 const selectedLead = computed(() => (selectedLeadId.value ? leadsById.value[selectedLeadId.value] || null : null));
 const selectedLeads = computed(() => selectedIds.value.map((id) => leadsById.value[id]).filter(Boolean));
+useAiContext(() => ({
+  page: '試用留資管理',
+  details: selectedLead.value ? { 目前留資: `${selectedLead.value.name}（編號 ${selectedLead.value.id}）` } : {},
+}), { refresh: () => loadLeads({ silent: true }) });
 
 function rowProps({ item }) {
   return { class: item.id === selectedLeadId.value ? 'row-selected' : '' };
 }
 
-async function loadLeads() {
-  loadingLeads.value = true;
+async function loadLeads({ silent = false } = {}) {
+  if (!silent) loadingLeads.value = true;
   try {
     leads.value = await fetchTrialLeads();
     // 清掉已不存在的選取
     selectedIds.value = selectedIds.value.filter((id) => leadsById.value[id]);
+    return true;
   } catch (e) {
     console.error(e);
     uiStore.showSnackbar(`讀取留資失敗：${e.message || e}`, 'error');
+    return false;
   } finally {
     loadingLeads.value = false;
   }

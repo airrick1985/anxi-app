@@ -1476,6 +1476,7 @@
 import { COMMITMENT_TIER_OPTIONS, COMMITMENT_TIERS, inferCommitmentTier } from '@/utils/salesStatusGroups';
 import { ref, reactive, onMounted, onUnmounted, computed, watch, nextTick, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
 import { useToast } from 'vue-toastification';
 import {
   getProjectSettings, 
@@ -1505,7 +1506,8 @@ import {
 import { serverTimestamp, collection as fsCollection, query as fsQuery, orderBy as fsOrderBy, limit as fsLimit, getDocs as fsGetDocs } from 'firebase/firestore';
 import { db as fsDb } from '@/firebase';
 // ✅ [新增] 付款表產製設定：logo 上傳（Firebase Storage）與 QR 預覽
-import { getStorage, ref as fbStorageRef, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { getStorage, ref as fbStorageRef, deleteObject } from 'firebase/storage';
+import { convertImageToPng, uploadPaymentLogo } from '@/services/finance/paymentLogo';
 import QrcodeVue from 'qrcode.vue';
 import PaymentTermsSettings from './PaymentTermsSettings.vue';
 import PriceFormulaDialog from '@/components/PriceFormulaDialog.vue';
@@ -1532,7 +1534,40 @@ const toast = useToast();
 const projectId = ref(route.params.projectId);
 
 
-const tab = ref('settings');
+const tab = ref(route.query.tab || 'settings');
+watch(() => route.query.tab, value => { if (value) tab.value = value; });
+useAiContext(() => ({ projectId: projectId.value, page: '銷控設定', details: { 分頁: tab.value } }), {
+  // 參數、人員、圖面有即時監聽；建案設定與開著的編輯視窗在這裡更新
+  refresh: async ({ force }) => {
+    let clean = true;
+    if (personnelDialog.value && editingPersonnel.value?.id) {
+      const latest = personnelList.value.find(x => x.id === editingPersonnel.value.id);
+      if (latest && personnelBase) clean = mergeForm(editingPersonnel.value, personnelBase, cloneForm(latest), force);
+    }
+    if (parameterDialog.value && editingParameter.value?.id) {
+      const latest = salesParameters.value.find(x => x.id === editingParameter.value.id);
+      if (latest && parameterBase) clean = mergeForm(editingParameter.value, parameterBase, cloneForm({ commitmentTier: 'auto', ...latest }), force) && clean;
+    }
+    if (!projectBase?.project || !project.value) return clean;
+    const before = cloneForm(sheetForms());
+    const form = project.value;
+    const base = projectBase;
+    await loadProjectSettings({ silent: true });
+    await nextTick();
+    const latest = project.value;
+    project.value = form;
+    projectBase = base;
+    clean = mergeForm(form, base.project, latest, force) && clean;
+    // 網址欄：使用者打到一半的保留
+    for (const [target, key] of [[googleSheetForm, 'sheet'], [cancelledSheetForm, 'cancelled']]) {
+      for (const field of Object.keys(before[key])) {
+        if (!force && before[key][field] !== base[key][field]) target[field] = before[key][field];
+        else base[key][field] = target[field];
+      }
+    }
+    return clean;
+  },
+});
 
 // ✅ 6. 新增銷售人員管理的 State
 const personnelList = ref([]);
@@ -1591,43 +1626,6 @@ const paymentDocRemitNote = computed({
   set: (v) => { const s = ensurePaymentDocSettings(); if (s) s.remitNoteText = v; }
 });
 
-/**
- * 將任意圖檔（png/jpg/webp/svg/gif）轉為 PNG Blob，最長邊限制 maxDim
- * （pdfkit 僅支援 PNG/JPEG，統一轉存 PNG）
- */
-function convertImageToPng(file, maxDim = 1200) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        let { width, height } = img;
-        // SVG 可能沒有內建尺寸，給預設值
-        if (!width || !height) { width = 800; height = 400; }
-        const scale = Math.min(1, maxDim / Math.max(width, height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(width * scale);
-        canvas.height = Math.round(height * scale);
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob((blob) => {
-          URL.revokeObjectURL(url);
-          if (blob) resolve(blob);
-          else reject(new Error('圖片轉換失敗'));
-        }, 'image/png');
-      } catch (e) {
-        URL.revokeObjectURL(url);
-        reject(e);
-      }
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('無法讀取圖片檔案'));
-    };
-    img.src = url;
-  });
-}
-
 /** 上傳建案 logo：轉 PNG → Storage → 更新 Firestore paymentDocSettings */
 const handlePaymentLogoUpload = async (event) => {
   const file = event.target.files?.[0];
@@ -1640,19 +1638,14 @@ const handlePaymentLogoUpload = async (event) => {
   try {
     const pngBlob = await convertImageToPng(file);
     const settings = ensurePaymentDocSettings();
-    const storage = getStorage();
-    const newPath = `projects/${projectId.value}/paymentDoc/logo_${Date.now()}.png`;
-    const imageRef = fbStorageRef(storage, newPath);
-    await uploadBytes(imageRef, pngBlob, { contentType: 'image/png' });
-    const downloadURL = await getDownloadURL(imageRef);
+    const uploaded = await uploadPaymentLogo(projectId.value, pngBlob);
 
     // 刪除舊檔（失敗不阻斷）
     if (settings.logoPath) {
-      try { await deleteObject(fbStorageRef(storage, settings.logoPath)); } catch (e) { /* 舊檔可能已不存在 */ }
+      try { await deleteObject(fbStorageRef(getStorage(), settings.logoPath)); } catch (e) { /* 舊檔可能已不存在 */ }
     }
 
-    settings.logoUrl = downloadURL;
-    settings.logoPath = newPath;
+    Object.assign(settings, uploaded);
     // 立即持久化，避免已上傳檔案與 Firestore 不同步
     await updateProjectSalesSettings(project.value.id, { paymentDocSettings: { ...settings } });
     toast.success('建案 logo 已上傳');
@@ -1757,8 +1750,10 @@ const goBackToSalesControl = () => {
   }
 };
 
-const loadProjectSettings = async () => {
-  projectLoading.value = true;
+let projectBase = null;
+const sheetForms = () => ({ project: project.value, sheet: { ...googleSheetForm }, cancelled: { ...cancelledSheetForm } });
+const loadProjectSettings = async ({ silent = false } = {}) => {
+  if (!silent) projectLoading.value = true;
   try {
     project.value = await getProjectSettings(projectId.value);
 
@@ -1865,6 +1860,7 @@ const loadProjectSettings = async () => {
       }
     }
 
+    nextTick(() => { projectBase = cloneForm(sheetForms()); });
   } catch (error) {
     toast.error(`載入專案設定失敗: ${error.message}`);
   } finally {
@@ -2034,6 +2030,7 @@ const openParameterDialog = () => {
 
 const editParameter = (param) => {
   editingParameter.value = { commitmentTier: 'auto', ...param };
+  parameterBase = cloneForm(editingParameter.value);
   parameterDialog.value = true;
 };
 
@@ -2138,11 +2135,14 @@ const loadCommissionTeamGroups = async () => {
   }
 };
 
+let personnelBase = null;
+let parameterBase = null;
 const openPersonnelDialog = (person = null) => {
   loadCommissionTeamGroups();
   if (person) {
     // 編輯模式，深拷貝一份資料
     editingPersonnel.value = JSON.parse(JSON.stringify(person));
+    personnelBase = cloneForm(editingPersonnel.value);
   } else {
     // 新增模式，提供預設值
     editingPersonnel.value = {

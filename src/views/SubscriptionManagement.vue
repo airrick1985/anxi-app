@@ -458,8 +458,11 @@
 </template>
 
 <script setup>
+import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
+import { projectIdError as checkProjectId, projectIdSiblings } from '@/services/admin/subscriptionFlow.js';
 import { ref, onMounted, computed, nextTick, watch } from 'vue';
 import { useDisplay } from 'vuetify';
+import { useRoute } from 'vue-router';
 import { useUserStore } from '@/store/user';
 import {
   fetchAllSubscriptions,
@@ -501,7 +504,7 @@ const subscriptions = ref([]);
 // 專案服務：不需訂閱的客製服務，與訂閱共用報價單與請款流程
 const services = ref([]);
 const cases = computed(() => [...subscriptions.value, ...services.value]);
-const pageTab = ref('cases');
+const pageTab = ref(useRoute().query.tab === 'quotes' ? 'quotes' : 'cases');
 const masterData = ref({ projectNames: [], systemFunctions: [] });
 const projects = ref([]);
 const quoteSettings = ref(mergeQuoteSettings(null));
@@ -719,6 +722,18 @@ const drawerOpen = ref(false);
 const drawerSubId = ref(null);
 const drawerCycleNo = ref(null);
 const drawerSub = computed(() => rows.value.find(r => r.id === drawerSubId.value) || null);
+useAiContext(() => {
+  const sub = drawerOpen.value ? drawerSub.value : null;
+  return { page: '訂閱管理', details: sub?.kind === 'subscription' ? { 目前訂閱: `${sub.displayName}・${sub.systemFunction}（訂閱編號 ${sub.id}）` } : {} };
+}, {
+  refresh: async ({ force }) => {
+    if (!(await loadData())) return false;
+    if (serviceDialog.value) return force; // 專案服務視窗不併入，關閉後就是最新
+    if (!dialog.value || !isEditing.value || !editedBase) return true;
+    const latest = subscriptions.value.find(s => s.id === editedItem.value.id);
+    return latest ? mergeForm(editedItem.value, editedBase, toEditItem(latest), force) : false;
+  },
+});
 
 function openDrawer(item, cycleNo = null) {
   drawerSubId.value = item.id;
@@ -891,9 +906,11 @@ async function loadData() {
     quoteSettings.value = mergeQuoteSettings(settings);
 
     loadEarliestAppointments();
+    return true;
   } catch (error) {
     console.error('載入資料失敗:', error);
     alert('載入資料失敗: ' + error.message);
+    return false;
   } finally {
     loading.value = false;
   }
@@ -967,24 +984,11 @@ function knownProjectByName(name) {
   return pending ? { id: pending.projectId, iconUrl: pending.projectIconUrl || '' } : null;
 }
 
-// 新建案的建案 ID 檢核；未啟用前可留空 (required 用於系統啟用時)
-function projectIdError(id, projectName, selfId = null, required = false) {
-  if (!id) return required ? '請填寫建案 ID' : '';
-  if (!/^[a-zA-Z0-9]+$/.test(id)) return '建案 ID 僅能輸入半形英文及數字。';
-  const project = projects.value.find(p => p.id === id);
-  if (project && project.name !== projectName) return `此建案 ID 已被「${project.name}」使用。`;
-  if (subscriptions.value.some(s => s.id !== selfId && s.projectId === id && s.projectName !== projectName)) {
-    return '此建案 ID 已被其他建案使用。';
-  }
-  return '';
-}
+const projectIdError = (id, projectName, selfId = null, required = false) =>
+  checkProjectId(id, projectName, { projects: projects.value, subscriptions: subscriptions.value, selfId, required });
 
-// 同建案名稱、尚未啟用且未設定 (或沿用舊暫定) ID 的其他訂閱一起套用
 async function assignProjectId(sub, projectId, oldId = '') {
-  const siblings = subscriptions.value.filter(s => (
-    s.id !== sub.id && s.projectName === sub.projectName && !s.startDate
-    && (!s.projectId || (oldId && s.projectId === oldId))
-  ));
+  const siblings = projectIdSiblings(subscriptions.value, sub, oldId);
   await Promise.all(siblings.map(s => saveSubscriptionFields(s.id, { projectId }, adminKey.value)));
 }
 
@@ -1012,6 +1016,19 @@ watch(() => editedItem.value.projectName, (newName) => {
   editedItem.value.iconUrl = known ? known.iconUrl : '';
 });
 
+function toEditItem(item) {
+  const form = {
+    ...item,
+    billTo: { name: '', taxId: '', ...(item.billTo || {}) },
+    userLimitTiers: (item.userLimitTiers || []).map(t => ({ ...t })),
+    attachments: (item.attachments || []).map(att => ({ ...att })),
+  };
+  if (typeof form.systemFunction === 'string') form.systemFunction = [form.systemFunction];
+  form.iconUrl = knownProjectByName(item.projectName)?.iconUrl || item.projectIconUrl || '';
+  return form;
+}
+
+let editedBase = null;
 function openEditDialog(item) {
   if (item?.kind === 'service') {
     openServiceDialog(item);
@@ -1025,16 +1042,8 @@ function openEditDialog(item) {
   }
 
   if (item) {
-    editedItem.value = {
-      ...item,
-      billTo: { name: '', taxId: '', ...(item.billTo || {}) },
-      userLimitTiers: (item.userLimitTiers || []).map(t => ({ ...t })),
-      attachments: (item.attachments || []).map(att => ({ ...att })),
-    };
-    if (typeof editedItem.value.systemFunction === 'string') {
-      editedItem.value.systemFunction = [editedItem.value.systemFunction];
-    }
-    editedItem.value.iconUrl = knownProjectByName(item.projectName)?.iconUrl || item.projectIconUrl || '';
+    editedItem.value = toEditItem(item);
+    editedBase = cloneForm(editedItem.value);
     originalProjectId.value = item.projectId || '';
     originalActivated.value = !!item.startDate;
   } else {

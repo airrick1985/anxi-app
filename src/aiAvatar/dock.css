@@ -1,0 +1,39 @@
+/* AI 分身停靠時，把原畫面縮到左側。position: fixed 的元素不受 #app 寬度影響，要逐一讓開。
+   z-index：面板 1600（低於 Vuetify overlay 2000，面板自己的下拉選單才能蓋在上面） */
+html.ai-docked #app { width: calc(100% - var(--ai-dock-w)); }
+
+/* 對話框、提示條、全頁讀取遮罩縮到左側；下拉選單與提示框依觸發位置定位，不可縮 */
+html.ai-docked .v-overlay-container > .v-overlay:not(.v-menu, .v-tooltip),
+html.ai-docked .v-overlay-container > .v-overlay:not(.v-menu, .v-tooltip) > .v-overlay__scrim { right: var(--ai-dock-w) !important; }
+html.ai-docked .v-overlay-container > .v-dialog > .v-overlay__content { min-width: 0; }
+
+/* 版面元件（寬度由 Vuetify 以視窗計算） */
+html.ai-docked #app .v-app-bar.v-toolbar,
+html.ai-docked #app .v-bottom-navigation { width: calc(100% - var(--v-layout-left, 0px) - var(--ai-dock-w)) !important; }
+html.ai-docked #app .v-navigation-drawer--right { right: var(--ai-dock-w) !important; }
+
+/* 自製的全畫面遮罩 */
+html.ai-docked :is(.modal-overlay, .dialog-overlay, .tl-mask, .cps-mask, .cpk-mask, .cpp-mask, .cpv, .gf-lightbox, .care, .lb, .summary-footer) { right: var(--ai-dock-w) !important; }
+
+/* 靠右或置中的浮動元件 */
+/* 戶別整合資訊（可拖曳視窗）：限制在左側 */
+html.ai-docked .household-detail-modal:not(.hdm-mobile) {
+  max-width: calc(100vw - var(--ai-dock-w) - 16px);
+  left: max(8px, min(var(--hdm-x), calc(100vw - var(--ai-dock-w) - min(720px, 100vw - var(--ai-dock-w) - 16px) - 8px))) !important;
+}
+html.ai-docked .household-detail-modal.hdm-wide:not(.hdm-mobile) {
+  left: max(8px, min(var(--hdm-x), calc(100vw - var(--ai-dock-w) - min(1000px, 100vw - var(--ai-dock-w) - 16px) - 8px))) !important;
+}
+html.ai-docked .bug-report-tab { right: var(--ai-dock-w) !important; }
+html.ai-docked #app .fab { right: calc(var(--ai-dock-w) + 20px) !important; }
+html.ai-docked .vr-fab { right: calc(var(--ai-dock-w) + 18px) !important; }
+html.ai-docked .tour-fab { right: calc(var(--ai-dock-w) + 24px) !important; }
+html.ai-docked :is(.bottom-nav-wrapper, .floating-search-container, .mobile-fab, .ov-toast) { left: calc(50% - var(--ai-dock-w) / 2) !important; }
+html.ai-docked .bottom-nav-wrapper { width: calc(95% - var(--ai-dock-w)) !important; }
+html.ai-docked .floating-search-container { width: calc(90% - var(--ai-dock-w)) !important; }
+html.ai-docked .Vue-Toastification__container:is(.top-right, .bottom-right) { right: calc(var(--ai-dock-w) + 1em); }
+html.ai-docked .Vue-Toastification__container:is(.top-center, .bottom-center) { left: calc(50% - var(--ai-dock-w) / 2); }
+
+/* 全頁時，原本就開著的對話框退到面板下方；之後由面板開的仍在上面 */
+.v-overlay-container > .v-overlay[data-ai-under] { z-index: 1500 !important; }
+html.ai-full :is(.tl-mask, .cps-mask, .cpk-mask, .cpp-mask, .cpv, .gf-lightbox) { z-index: 1500 !important; }

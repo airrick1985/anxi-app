@@ -75,6 +75,7 @@
 </template>
 
 <script setup>
+import { useAiContext } from '@/aiAvatar/context';
 // LINE AI 助理工作台：對話清單 → 訊息 → AI 建議回覆／潤稿；右側（或彈窗）為記憶、客戶、成員
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -131,6 +132,12 @@ const subtitle = computed(() => {
     !c.active ? (c.type === 'user' ? '已封鎖' : '官方帳號已離開') : '',
   ].filter(Boolean).join('・');
 });
+
+useAiContext(() => ({
+  projectId: current.value?.projectId || null,
+  page: 'LINE AI 助理',
+  details: selectedId.value ? { 目前對話ID: selectedId.value, 對話對象: current.value?.name || '' } : {},
+}), { refresh: () => { reloadDetail(); } });
 
 async function loadList() {
   loadingList.value = true;

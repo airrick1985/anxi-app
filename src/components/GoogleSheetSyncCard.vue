@@ -106,29 +106,18 @@
 // 未綁定時以舊版欄位（記住的網址、上次同步的工作表）預填設定
 // 「立即同步」與自動同步都由後端同一支全量函式寫入，內容一致、不受畫面篩選影響
 import { ref, reactive, computed, watch } from 'vue';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { format } from 'date-fns';
 import { db } from '@/firebase';
 import { listGoogleSheets, syncBoundSheetNow } from '@/api';
+import { SHEET_FIELDS, saveSheetBinding, setSheetAutoSync } from '@/services/leads/sheetSync';
 
 const props = defineProps({
   projectId: { type: String, required: true },
   target: { type: String, required: true, validator: v => ['customers', 'leads'].includes(v) },
 });
 
-const FIELDS = {
-  customers: {
-    id: 'customerSheetId', tab: 'customerSheetTabName', title: 'customerSheetTitle', auto: 'customerSheetAutoSync',
-    last: 'customerSheetLastSyncAt', error: 'customerSheetLastError', legacyUrl: 'customerExportSheetUrl',
-    legacyId: 'customerExportSheetId', legacyTab: 'customerExportSheetTabName',
-  },
-  leads: {
-    id: 'leadsSheetId', tab: 'leadsSheetTabName', title: 'leadsSheetTitle', auto: 'leadsSheetAutoSync',
-    last: 'leadsSheetLastSyncAt', error: 'leadsSheetLastError', legacyUrl: 'googleSheetUrl',
-    legacyId: 'leadsExportSheetId', legacyTab: 'leadsExportSheetTabName',
-  },
-};
-const f = computed(() => FIELDS[props.target]);
+const f = computed(() => SHEET_FIELDS[props.target]);
 
 const isLoading = ref(true);
 const binding = reactive({ id: '', tab: '', title: '', auto: true, lastSyncAt: null, lastError: '' });
@@ -245,21 +234,11 @@ async function syncNow() {
 
 async function bindAndSync() {
   if (!form.tab || isSyncing.value) return;
-  const k = f.value;
   const spreadsheetId = form.spreadsheetId || parseSpreadsheetId(form.url);
   isSyncing.value = true;
   syncError.value = '';
   try {
-    await updateDoc(doc(db, 'projects', props.projectId), {
-      [k.id]: spreadsheetId,
-      [k.tab]: form.tab,
-      [k.title]: form.title || '',
-      [k.auto]: !!form.auto,
-      // 舊版「記住網址／上次同步的工作表」一併更新，與綁定保持一致
-      [k.legacyUrl]: form.url,
-      [k.legacyId]: spreadsheetId,
-      [k.legacyTab]: form.tab,
-    });
+    await saveSheetBinding(props.projectId, props.target, { spreadsheetId, tab: form.tab, title: form.title, auto: form.auto, url: form.url });
   } catch (e) {
     syncError.value = '儲存設定失敗：' + (e.message || e);
     isSyncing.value = false;
@@ -278,7 +257,7 @@ async function toggleAuto(val) {
   const prev = binding.auto;
   binding.auto = val;
   try {
-    await updateDoc(doc(db, 'projects', props.projectId), { [f.value.auto]: val });
+    await setSheetAutoSync(props.projectId, props.target, val);
   } catch (e) {
     binding.auto = prev;
     syncError.value = '儲存失敗：' + (e.message || e);

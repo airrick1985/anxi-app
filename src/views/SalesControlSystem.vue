@@ -2139,7 +2139,8 @@
     </v-dialog>
 
     <!-- ✅ 銷控 AI 智能助理：常駐浮動 ICON ＋ 浮動面板（docs/銷控AI智能助理-spec.md §3） -->
-    <template v-if="projectId && canUseSalesAi">
+    <!-- 有「AI 分身」權限的建案改由全站 AI 分身接手 -->
+    <template v-if="projectId && canUseSalesAi && !usesAvatar">
       <SalesAiFab />
       <SalesAiPanel :project-id="projectId" :project-name="projectName || ''" @open-unit="openUnitFromAi" />
     </template>
@@ -2354,6 +2355,8 @@ import { useSalesAiStore } from '@/store/salesAiStore';
 import SalesAiFab from '@/components/salesAi/SalesAiFab.vue';
 import AnnouncementBoard from '@/components/announcements/AnnouncementBoard.vue';
 import SalesAiPanel from '@/components/salesAi/SalesAiPanel.vue';
+import { useAvatarStore } from '@/aiAvatar/store';
+import { useAiContext } from '@/aiAvatar/context.js';
 import { useTextStyleStore } from '@/store/textStyleStore';
 import { useStatusColorStore } from '@/store/statusColorStore'; 
 import { mdiViewDashboardVariantOutline } from '@mdi/js';
@@ -2439,7 +2442,7 @@ const moreToolGroups = computed(() => {
       tools: [
         { icon: 'mdi-account-cancel', label: '退戶記錄', action: () => { isCancelledPurchaseDialogVisible.value = true; } },
         ...(canScheduleUpdates.value ? [{ icon: 'mdi-calendar-clock', label: '排程更新', action: openScheduledUpdate }] : []),
-        ...(canUseSalesAi.value ? [{ icon: 'mdi-robot-outline', label: 'AI 智能助理', action: () => { aiStore.open(); } }] : []),
+        ...(canUseSalesAi.value ? [{ icon: 'mdi-robot-outline', label: 'AI 智能助理', action: () => openAiAssistant() }] : []),
         { icon: 'mdi-cog-outline', label: '更多設定', action: navigateToSalesSettings },
       ],
     },
@@ -2504,7 +2507,7 @@ const desktopToolGroups = computed(() => {
   ];
   if (canScheduleUpdates.value) manageTools.push({ icon: 'mdi-calendar-clock', label: '排程更新', action: openScheduledUpdate });
   if (canManageAnnouncements.value) manageTools.push({ icon: 'mdi-bullhorn-variant-outline', label: '公告管理', action: openAnnouncementManager });
-  if (canUseSalesAi.value) manageTools.push({ icon: 'mdi-robot-outline', label: 'AI 智能助理', action: () => { aiStore.open(); } });
+  if (canUseSalesAi.value) manageTools.push({ icon: 'mdi-robot-outline', label: 'AI 智能助理', action: () => openAiAssistant() });
   if (canAccessCommission.value) {
     manageTools.push({ icon: 'mdi-cash-multiple', label: '請佣獎金', action: goToCommissionBonus });
   }
@@ -4906,6 +4909,12 @@ const canUseSalesAi = computed(() => {
   return userStore.hasProjectPermission('銷控系統', project.value?.name);
 });
 const aiStore = useSalesAiStore();
+const avatarStore = useAvatarStore();
+const usesAvatar = computed(() => avatarStore.covers(projectId.value));
+function openAiAssistant(unitId) {
+  if (usesAvatar.value) avatarStore.ask('', { unitId, projectId: projectId.value });
+  else aiStore.open();
+}
 watch(canUseSalesAi, ok => { if (!ok) aiStore.close(); });
 function openUnitFromAi(unitId) {
   const target = (salesHouseholds.value || []).find(u => String(u.unitId).toUpperCase() === String(unitId || '').toUpperCase());
@@ -6057,7 +6066,7 @@ const unitQuickActions = computed(() => {
       { key: 'divider-1', divider: true },
       { key: 'remarks', icon: 'mdi-comment-text-multiple-outline', label: '備註留言', subtitle: remarkCount > 0 ? `${remarkCount} 則留言` : '尚無留言，點此新增', badge: remarkCount > 0 ? String(remarkCount) : '', run: unit => openRemarkDialog(unit) },
       { key: 'payments', icon: 'mdi-cash-multiple', label: '繳款紀錄', subtitle: paymentSubtitle, caption: enriched?.next_expected_date ? `下次 ${formatMonthDay(enriched.next_expected_date)}` : '', badge: paymentBadge, badgeColor: enriched && enriched.payment_ratio >= 100 ? 'green' : 'deep-orange', run: unit => openPaymentRecordsPopup(enrichQuickMenuUnit(unit)) },
-      ...(canUseSalesAi.value ? [{ key: 'ai', icon: 'mdi-robot-outline', label: 'AI 助理', subtitle: '詢問此戶別相關問題', run: unit => openUnitDetail(unit, { tab: 'aiAssistant' }) }] : []),
+      ...(canUseSalesAi.value ? [{ key: 'ai', icon: 'mdi-robot-outline', label: 'AI 助理', subtitle: '詢問此戶別相關問題', run: unit => (usesAvatar.value ? openAiAssistant(unit.unitId) : openUnitDetail(unit, { tab: 'aiAssistant' })) }] : []),
       { key: 'divider-2', divider: true },
     );
   }
@@ -6115,6 +6124,18 @@ function handleOpenActivityMessage() {
   isActivityDialogVisible.value = true;
 }
 
+// AI 分身「開啟活動訊息」：?activity=1
+watch(
+  () => [projectId.value, route.query.activity],
+  ([id, wanted]) => {
+    if (!id || !wanted) return;
+    const { activity, ...rest } = route.query;
+    handleOpenActivityMessage();
+    router.replace({ query: rest });
+  },
+  { immediate: true }
+);
+
 function navigateToSalesSettings() {
   if (projectId.value) {
     router.push({
@@ -6161,6 +6182,24 @@ watch(
   { immediate: true }
 );
 
+// AI 分身「開啟戶別」：?unit=戶號，資料載入後打開該戶視窗再拿掉參數
+watch(
+  () => [route.query.unit, salesHouseholds.value],
+  ([wanted, list]) => {
+    if (!wanted || !list?.length) return;
+    const { unit, ...rest } = route.query;
+    const found = list.find(u => u.unitId === String(unit));
+    if (found && currentViewMode.value === 'sales') openUnitDetail(found);
+    router.replace({ query: rest });
+  },
+  { immediate: true }
+);
+
+useAiContext(() => ({
+  projectId: projectId.value,
+  page: currentViewMode.value === 'sales' ? '銷控系統' : '報價系統',
+  details: isModalVisible.value && selectedUnitData.value?.unitId ? { 目前戶別: selectedUnitData.value.unitId } : {},
+}));
 
 const handleUnitListUpdate = async (payload, onSuccess, onError) => {
   const { unitId, data } = payload;

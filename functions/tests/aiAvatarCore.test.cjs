@@ -1,7 +1,7 @@
 // AI 分身核心：權限、資料過濾、提案流程、第二道確認、復原
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createHarness, say, use } = require('./helpers/avatarHarness.cjs');
+const { createHarness, say, use, readLog } = require('./helpers/avatarHarness.cjs');
 const agent = require('../aiAvatar/agent');
 const proposals = require('../aiAvatar/core/proposals');
 const { analyze, rowsToItems, createStore } = require('../aiAvatar/core/datasets');
@@ -96,9 +96,9 @@ test('確認執行：重新檢查權限、只能執行一次、別人的卡不�
   h.user('rep', { permissions: { p1: ['AI 分身', '銷控系統'] } });
   await proposals.authorize(await h.context('rep'), { proposalId: proposal.proposalId, rows });
   await assert.rejects(proposals.authorize(await h.context('rep'), { proposalId: proposal.proposalId, rows }), /執行過/);
-  const log = h.store.get(`aiAvatarLogs/${proposal.proposalId}`);
+  const log = await readLog(h.store, proposal.proposalId);
   assert.equal(log.status, 'executing');
-  assert.equal(JSON.parse(log.rows)[0].fields[0].after, 1);
+  assert.equal(log.rows[0].fields[0].after, 1);
 });
 
 test('高風險與批次要登入密碼；前端不能調低風險；錯 5 次鎖定', async () => {
@@ -187,4 +187,16 @@ test('參數驗證與資料清理', () => {
 test('登記檢查：缺權限需求或缺中文標題會直接報錯', () => {
   assert.throws(() => build([{ id: 'x', operations: [{ id: 'x.a', label: 'a', description: 'b', requires: {}, params: { type: 'object', properties: { q: { type: 'string' } } } }] }]), /缺少 title/);
   assert.throws(() => build([{ id: 'x', tools: [{ name: 'x_a', label: 'a', description: 'b', handler() {} }] }]), /缺少/);
+});
+
+test('附件：只能引用這個對話上傳的圖片／PDF；頁面不可匯出的資料表格也不可下載', async () => {
+  const d = { id: 'sales', label: '銷售',
+    tools: [{ name: 'sales_locked', label: '查詢', description: 'd', requires: { systems: ['銷控系統'] }, handler: async () => ({ rows: [{ a: 1 }], noExport: true }) }],
+    operations: [{ id: 'sales.upload', label: '上傳', description: 'd', requires: { systems: ['銷控系統'] }, params: { type: 'object', properties: { file: { type: 'string', format: 'attachment', title: '檔案' } }, required: ['file'] } }] };
+  const h = createHarness({ domains: [d] }).user('rep', { permissions: { p1: ['AI 分身', '銷控系統'], p2: ['AI 分身', '銷控系統'] } });
+  assert.match((await h.propose('rep', 'sales.upload', [{ file: 'abcd' }], { projectId: 'p1' })).details[0].message, /請使用者先上傳/);
+  for (const projects of [['p1'], ['*']]) {
+    const r = await h.chat('rep', { message: '查', projectId: 'p1' }, [use(['sales_locked', { projects }]), use(['analyze_data', { datasetId: 'ds1', columns: ['a'] }]), use(['show_table', { datasetId: 'ds2', title: 't' }]), say('好')]);
+    assert.equal(r.messages.find(m => m.type === 'table').payload.noExport, true);
+  }
 });

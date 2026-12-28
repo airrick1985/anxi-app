@@ -295,7 +295,7 @@
 import { ref, computed, watch } from 'vue';
 import { resolveLeadStatusColor } from '@/utils/leadStatusColors';
 import { db } from '@/firebase';
-import { collection, doc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { submitLeadReport, REASON_REQUIRED_STATUSES, FIXED_REASONS } from '@/services/leads/leadReport';
 import { fetchLinkedLeads, fetchLeadLogs, mergeLeadLogs, logProjectText, linkedLeadLabel } from '@/utils/linkedLeads';
 import { useUserStore } from '@/store/user';
 import { useUiStore } from '@/store/uiStore';
@@ -375,28 +375,14 @@ const loadDetails = async (lead) => {
 };
 
 const showReasonField = computed(() => {
-  return ['還在討論', '空號', '未接', '不考慮'].includes(reportForm.value.status);
+  return REASON_REQUIRED_STATUSES.includes(reportForm.value.status);
 });
 
 watch(() => reportForm.value.status, (newStatus) => {
   isBookingCompleted.value = false;
 
-  if (newStatus === '還在討論') {
-    reportForm.value.reason = '家人討論';
-    isReasonReadonly.value = true;
-  } else if (newStatus === '空號') {
-    reportForm.value.reason = '號碼錯誤/空號';
-    isReasonReadonly.value = true;
-  } else if (newStatus === '未接') {
-    reportForm.value.reason = '未接電話';
-    isReasonReadonly.value = true;
-  } else if (newStatus === '不考慮') {
-    reportForm.value.reason = '';
-    isReasonReadonly.value = false;
-  } else {
-    reportForm.value.reason = '';
-    isReasonReadonly.value = false;
-  }
+  reportForm.value.reason = FIXED_REASONS[newStatus] || '';
+  isReasonReadonly.value = !!FIXED_REASONS[newStatus];
 });
 
 const openBookingDialog = () => {
@@ -438,36 +424,16 @@ const submitReport = async () => {
   }
   try {
     uiStore.setLoading(true);
-    const createdBy = userStore.user?.name || '系統人員';
     const report = { ...reportForm.value };
     const targets = linkedLeads.value.filter(item => syncIds.value.includes(item.id) && canSyncStatus(item));
-    const syncGroupId = targets.length ? crypto.randomUUID() : null;
-    const batch = writeBatch(db);
-    const write = (leadId, projectId, extra) => {
-      // lastReport：最新一筆回報的快照，供名單表格「最新回報」欄直接顯示（不必讀 contactLogs）
-      batch.update(doc(db, 'leads', leadId), {
-        status: report.status,
-        reason: report.reason,
-        lastReportedAt: serverTimestamp(),
-        lastReport: { ...report, createdBy, createdAt: serverTimestamp() }
-      });
-      // 存入 contactLogs 時務必帶 projectId，供 collectionGroup 統計使用
-      batch.set(doc(collection(db, `leads/${leadId}/contactLogs`)), {
-        ...report,
-        projectId,
-        createdBy,
-        createdByKey: userStore.user?.key || '',
-        createdAt: serverTimestamp(),
-        ...(syncGroupId ? { syncGroupId } : {}),
-        ...extra
-      });
-    };
-    write(props.lead.id, props.projectId, {});
-    targets.forEach(item => write(item.id, item.projectId, {
-      syncedFromLeadId: props.lead.id,
-      syncedFromProjectName: currentProjectName.value
-    }));
-    await batch.commit();
+    await submitLeadReport({
+      lead: props.lead,
+      projectId: props.projectId,
+      projectName: currentProjectName.value,
+      report,
+      targets,
+      user: userStore.user
+    });
 
     emit('notify', targets.length ? `回報成功，已同步 ${targets.length} 筆同客戶名單` : '回報成功', 'success');
     emit('saved');

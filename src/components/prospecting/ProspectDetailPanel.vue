@@ -233,6 +233,7 @@
 </template>
 
 <script setup>
+import { mergeForm } from '@/aiAvatar/context';
 import { ref, computed, watch } from 'vue';
 import { formatInTimeZone } from 'date-fns-tz';
 import { useUserStore } from '@/store/user';
@@ -338,12 +339,23 @@ const form = ref({});
 const savingBasic = ref(false);
 const editingBasic = ref(false);
 
-function syncForm() {
+function toForm() {
   const p = props.prospect || {};
   const f = {};
   BASIC_FIELDS.forEach((k) => { f[k] = p[k] ?? (k === 'companyId' ? null : ''); });
-  form.value = f;
+  return f;
 }
+let formBase = null;
+function syncForm() {
+  form.value = toForm();
+  formBase = toForm();
+}
+// 同一筆重新讀取（例如 AI 改過）：沒動過的欄位跟著更新
+watch(() => props.prospect, (p, old) => {
+  if (!p || p === old || p.id !== old?.id) return;
+  mergeForm(form.value, formBase, toForm());
+  if (memoInput.value === (old.memo || '')) memoInput.value = p.memo || '';
+});
 watch(() => props.prospect?.id, () => { syncForm(); editingBasic.value = false; }, { immediate: true });
 function cancelBasic() { syncForm(); editingBasic.value = false; }
 

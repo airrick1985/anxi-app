@@ -226,12 +226,13 @@
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue';
 import { db } from '@/firebase';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
+import { saveLeadSettings } from '@/services/leads/leadSettings';
 import { useUiStore } from '@/store/uiStore';
 import draggable from 'vuedraggable';
 import {
   LEAD_STATUS_UNPROCESSED, LEAD_STATUS_LEGACY, LEAD_STATUS_COLOR_PRESETS,
-  resolveLeadStatusColor, getDefaultLeadStatusColor, normalizeHexColor, hexToRgba, pruneLeadStatusColors,
+  resolveLeadStatusColor, getDefaultLeadStatusColor, normalizeHexColor, hexToRgba,
 } from '@/utils/leadStatusColors';
 
 const props = defineProps({
@@ -326,20 +327,8 @@ const moveItem = (listKey, index, delta) => {
 const saveSettings = async () => {
   try {
     uiStore.setLoading(true);
-    // statusColors 另行處理：merge:true 會深層合併 map，已刪除的顏色不會被移除，
-    // 故改用 updateDoc 整個欄位覆寫；非櫃台人員不碰此欄位
-    const { statusColors, ...rest } = settings.value;
-    const settingsRef = doc(db, 'projectSettings', props.projectId);
-    await setDoc(settingsRef, {
-      ...rest,
-      lastModifiedAt: new Date(),
-      lastModifiedBy: '櫃檯管理員'
-    }, { merge: true });
-    if (props.canEditColors) {
-      const pruned = pruneLeadStatusColors(statusColors, rest.statusOptions);
-      await updateDoc(settingsRef, { statusColors: pruned });
-      settings.value.statusColors = pruned;
-    }
+    const pruned = await saveLeadSettings(props.projectId, settings.value, { editColors: props.canEditColors });
+    if (pruned) settings.value.statusColors = pruned;
 
     uiStore.showSnackbar('設定儲存成功，定時任務已更新。', 'success');
     emit('settings-updated', settings.value);

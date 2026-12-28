@@ -42,14 +42,14 @@
               
               hide-details
               prepend-inner-icon="mdi-magnify"
-              @keydown.enter="performSearch"
+              @keydown.enter="performSearch()"
               class="flex-grow-1 mr-2"
               clearable
             ></v-text-field>
             <v-btn 
               color="primary" 
               height="40" 
-              @click="performSearch" 
+              @click="performSearch()" 
               :loading="isSearching"
             >
               查詢
@@ -150,6 +150,7 @@
 </template>
 
 <script setup>
+import { useAiContext } from '@/aiAvatar/context';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useProjectStore } from '@/store/projectStore';
@@ -174,6 +175,8 @@ const currentProjectName = computed(() => {
   return projectStore.idToNameMap[projectId.value] || projectId.value;
 });
 
+useAiContext(() => ({ projectId: projectId.value, page: '客戶查詢', details: searchQuery.value ? { 查詢條件: searchQuery.value } : {} }), { refresh: () => (hasSearched.value ? performSearch({ silent: true }) : true) });
+
 const availableProjects = computed(() => {
   // 從 userStore 篩選有權限的專案列表
   const perms = userStore.user?.permissions || {};
@@ -197,12 +200,14 @@ const switchProject = (newProjectId) => {
   router.push({ name: 'CustomerQuery', params: { projectId: newProjectId } });
 };
 
-const performSearch = async () => {
-  if (!searchQuery.value.trim()) return;
-  
-  isSearching.value = true;
-  hasSearched.value = true;
-  results.value = [];
+const performSearch = async ({ silent = false } = {}) => {
+  if (!searchQuery.value.trim()) return true;
+
+  if (!silent) {
+    isSearching.value = true;
+    hasSearched.value = true;
+    results.value = [];
+  }
 
   try {
     const queryFunc = httpsCallable(functions, 'queryCustomerData');
@@ -216,8 +221,10 @@ const performSearch = async () => {
     if (resp.data.status === 'success') {
       results.value = resp.data.data;
     }
+    return resp.data.status === 'success';
   } catch (error) {
     console.error('Search failed:', error);
+    if (silent) return false;
     // 顯示更友善的錯誤訊息
     const msg = error.message.includes('permission-denied') ? '權限不足' : error.message;
     alert('查詢失敗: ' + msg);

@@ -220,6 +220,48 @@ export function validateFormula(formula) {
   }
 }
 
+// ============ 文字公式解析（AI 分身以文字輸入，存檔仍是 token） ============
+const TEXT_REFS = REF_DEFINITIONS
+  .flatMap(r => [r.label, r.label.replace(/\s*\(結果\)/, '')].map(label => ({ label: label.replace(/\s/g, ''), key: r.key })))
+  .sort((a, b) => b.label.length - a.label.length);
+const TEXT_OPS = { '+': '+', '＋': '+', '-': '-', '－': '-', '−': '-', '*': '*', '×': '*', '＊': '*', '/': '/', '÷': '/', '／': '/' };
+const TEXT_PARENS = { '(': '(', '（': '(', ')': ')', '）': ')' };
+
+export function parseFormulaText(text) {
+  if (/\d\s+[\d.]/.test(String(text ?? ''))) throw new Error('公式裡的兩個數字之間缺少運算符號');
+  let rest = String(text ?? '').replace(/[\s\[\]]/g, '').replace(/\(結果\)/g, '');
+  const tokens = [];
+  while (rest) {
+    const ref = TEXT_REFS.find(r => rest.startsWith(r.label));
+    const number = !ref && rest.match(/^\d+(\.\d+)?/);
+    if (ref) tokens.push({ type: 'ref', key: ref.key });
+    else if (number) tokens.push({ type: 'number', value: Number(number[0]) });
+    else if (TEXT_OPS[rest[0]]) tokens.push({ type: 'op', op: TEXT_OPS[rest[0]] });
+    else if (TEXT_PARENS[rest[0]]) tokens.push({ type: 'paren', value: TEXT_PARENS[rest[0]] });
+    else throw new Error(`公式裡有無法辨識的內容「${rest.slice(0, 8)}」，可用：${REF_DEFINITIONS.map(r => r.label).join('、')}、數字與 + - × ÷ ( )`);
+    rest = rest.slice(ref ? ref.label.length : number ? number[0].length : 1);
+  }
+  return tokens;
+}
+
+/** 兩支公式一起檢查，回傳錯誤訊息（空字串＝可儲存） */
+export function checkPriceFormulas({ housePriceFormula: house, landPriceFormula: land }) {
+  for (const [name, formula, own] of [['房屋價款', house, 'housePrice'], ['土地價款', land, 'landPrice']]) {
+    const { valid, message } = validateFormula(formula);
+    if (!valid) return `${name}公式：${message}`;
+    if (usesRef(formula, own)) return `${name}公式不可參照自己`;
+  }
+  return usesRef(house, 'landPrice') && usesRef(land, 'housePrice') ? '房屋/土地公式互相參照，無法計算' : '';
+}
+
+/** 編輯視窗與 AI 預覽卡的試算範例：成交總價 1000 萬（房屋 850＋車位 150） */
+export const PRICE_FORMULA_SAMPLE = {
+  price_transaction_house: 850,
+  '持有車位': [{ '車位成交價': 150 }],
+  housePriceRatio: 59,
+  landPriceRatio: 41,
+};
+
 // ============ 高階 API：計算戶別的房屋/土地價款（萬） ============
 // unitData: 戶別資料（含 price_transaction_house / 持有車位 / housePriceRatio / landPriceRatio；成交總價見 transactionTotalOf）
 // formulaSettings: { housePriceFormula, landPriceFormula }（無則採預設）

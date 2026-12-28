@@ -642,13 +642,11 @@ import {
   getDocs,
   doc,
   deleteDoc,
-  addDoc,
-  serverTimestamp,
-  getFirestore,
   getDoc
 } from 'firebase/firestore'; // Assuming 'firebase/firestore' or local db instance
 import { db } from '@/firebase'; // Adjust based on your project structure, e.g., '@/firebase/config' or just 'firebase/firestore'
 import { useToast } from 'vue-toastification';
+import { createFormShareLink } from '@/services/leads/formResponses';
 import { listGoogleSheets, syncCustomFormSubmissionsToSheet, listReusableCustomFormTemplates } from '@/api';
 import { isCustomerDataCardForm } from '@/utils/customerCardImport';
 import { useUserStore } from '@/store/user';
@@ -968,21 +966,12 @@ const generateShareLink = async () => {
       expiresAt = now;
     }
 
-    // Create secure token doc
-    const token = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-    
-    await addDoc(collection(db, 'formShareLinks'), {
-      token,
+    generatedUrl.value = await createFormShareLink({
       projectId: props.projectId,
       formId: shareForm.value.id,
       unitId: shareType.value === 'locked' ? selectedUnitId.value : null,
-      expiresAt,
-      createdAt: serverTimestamp(),
-      createdBy: 'currentUser' // TODO: Get actual user ID
+      expiresAt
     });
-
-    const host = window.location.origin;
-    generatedUrl.value = `${host}/#/s/${token}`;
     
   } catch (err) {
     console.error(err);

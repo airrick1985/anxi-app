@@ -87,6 +87,7 @@ import { useRouter } from 'vue-router';
 import { useToast } from 'vue-toastification';
 import { useUserStore } from '@/store/user';
 import { useProjectStore } from '@/store/projectStore';
+import { useAiContext } from '@/aiAvatar/context.js';
 import { listenToSalesDrawings, createSalesDrawing, updateSalesDrawing, duplicateSalesDrawing, deleteSalesDrawing } from '@/api';
 import { createEmptyDrawing } from '@/utils/salesDrawing/drawingSchema';
 
@@ -102,6 +103,7 @@ const creating = ref(false);
 let unsub = null;
 
 const projectName = computed(() => projectStore.getProjectById(props.projectId)?.name || '');
+useAiContext(() => ({ projectId: props.projectId, page: '銷售圖面' }));
 const userInfo = computed(() => ({ userKey: userStore.user?.key || '', name: userStore.user?.name || '' }));
 
 onMounted(() => {

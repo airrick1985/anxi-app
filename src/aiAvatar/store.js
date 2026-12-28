@@ -1,10 +1,10 @@
 // AI 分身 store：面板、對話串、訊息、預覽卡生命週期。畫面元件只呼叫這裡，不直接打後端。
 import { defineStore } from 'pinia';
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { useUserStore } from '@/store/user';
 import router from '@/router';
 import { callAvatar, streamAvatar } from './api';
-import { screenContext } from './context';
+import { screenContext, refreshScreen } from './context';
 import { loadOperation } from './registry';
 import { resolvePage } from './pages';
 
@@ -24,14 +24,25 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
   const isOpen = computed(() => mode.value !== 'closed');
 
   // ---- 目前建案：畫面提供的優先，其次路由參數 ----
-  const manualProjectId = ref(null); // 使用者在面板上指定；'' 代表不限建案
-  const screenProjectId = computed(() => {
+  const manualProjectId = ref(null); // 使用者在面板上親手指定；'' 代表不限建案
+  const askProjectId = ref(null);    // 由其他頁面帶入，離開那個頁面就失效
+  const rawScreenId = computed(() => {
     const route = router.currentRoute.value;
-    const id = screenContext.value?.projectId || route.params.projectId || route.params.projectName || null;
-    return avatarProjects.value.some(p => p.id === id) ? id : null;
+    return screenContext.value?.projectId || route.params.projectId || route.params.projectName || null;
   });
-  const projectId = computed(() => (manualProjectId.value !== null ? manualProjectId.value || null : screenProjectId.value));
+  const screenProjectId = computed(() => (avatarProjects.value.some(p => p.id === rawScreenId.value) ? rawScreenId.value : null));
+  const projectId = computed(() => (manualProjectId.value !== null ? manualProjectId.value || null : askProjectId.value || screenProjectId.value));
+  /** 手動選的建案和畫面上的不同，面板要醒目提示，避免改錯建案 */
+  const projectMismatch = computed(() => manualProjectId.value !== null && !!rawScreenId.value && manualProjectId.value !== rawScreenId.value);
   const projectName = computed(() => avatarProjects.value.find(p => p.id === projectId.value)?.name || '');
+  /** 該建案是否由 AI 分身接手（舊的銷控 AI 入口改開分身） */
+  const covers = id => enabled.value && avatarProjects.value.some(p => p.id === id);
+
+  // ---- 指定對象：從戶別選單開啟時帶入，沒有開著戶別視窗也說得出「這戶」 ----
+  const focus = ref(null); // { label, details }
+  const contextLabel = computed(() => focus.value?.label || screenContext.value?.details?.['目前戶別'] || '');
+  const clearCarried = () => { focus.value = null; askProjectId.value = null; };
+  watch(() => router.currentRoute.value.path, clearCarried);
 
   // ---- 對話 ----
   const threads = ref([]);
@@ -55,9 +66,10 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
   function reset() {
     generation += 1;
     abort.value?.abort();
+    fileCache.clear();
     threads.value = []; threadsLoaded.value = false; threadId.value = null; messages.value = [];
     quota.value = null; quickPrompts.value = []; error.value = ''; busy.value = false; progress.value = '';
-    manualProjectId.value = null;
+    manualProjectId.value = null; clearCarried();
   }
   function ensureOwner() {
     const key = userStore.user?.key || null;
@@ -69,8 +81,13 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
     mode.value = nextMode;
     if (!threadsLoaded.value) await Promise.all([loadThreads(), bootstrap()]);
   }
-  function close() { mode.value = 'closed'; }
+  function close() { mode.value = 'closed'; clearCarried(); }
   function toggleFull() { mode.value = mode.value === 'full' ? 'dock' : 'full'; }
+
+  // 登出或換人：不留上一個帳號的內容
+  watch(() => userStore.user?.key, () => { close(); ensureOwner(); });
+  // 額度依建案不同
+  watch(projectId, () => { if (isOpen.value) bootstrap(); });
 
   async function bootstrap() {
     try {
@@ -121,6 +138,7 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
     const g = generation;
     const local = { id: `local-${Date.now()}`, role: 'user', type: auto ? 'system' : 'text', text: message, payload: attachments.length ? { attachments: attachments.map(({ data, sheets, ...meta }) => meta) } : null };
     if (!auto) messages.value.push(local);
+    for (const f of attachments) if (f.kind !== 'sheet') fileCache.set(f.id, f);
     busy.value = true; progress.value = '思考中';
     abort.value = new AbortController();
     const route = router.currentRoute.value;
@@ -128,7 +146,7 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
     try {
       const r = await streamAvatar('chat', {
         message, attachments, auto, threadId: threadId.value, projectId: projectId.value,
-        screen: { page: screen?.page || route.meta?.title || String(route.name || ''), details: clone(screen?.details) },
+        screen: { page: screen?.page || route.meta?.title || String(route.name || ''), details: focus.value ? { ...clone(screen?.details), ...focus.value.details } : clone(screen?.details) },
       }, { signal: abort.value.signal, onProgress: p => { if (g === generation) progress.value = p; } });
       if (g !== generation) { loadThreads(); return true; }
       if (!threadId.value) { threadId.value = r.threadId; loadThreads(); } else { const t = threads.value.find(x => x.id === threadId.value); if (t) t.updatedAt = new Date().toISOString(); }
@@ -141,7 +159,14 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
       return true;
     } catch (e) {
       if (g !== generation) return false;
-      if (e.code !== 'cancelled') { error.value = e.message; return false; }
+      if (e.code !== 'cancelled') {
+        error.value = e.message;
+        const i = messages.value.findIndex(m => m.id === local.id); // 訊息退回輸入框，不留在清單
+        if (i >= 0) messages.value.splice(i, 1);
+        return false;
+      }
+      messages.value.push({ id: `local-stop-${Date.now()}`, role: 'model', type: 'text', text: '（已停止）', payload: null });
+      if (!threadId.value) loadThreads();
       return true;
     } finally { if (g === generation) { busy.value = false; progress.value = ''; abort.value = null; } }
   }
@@ -156,7 +181,18 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
 
   // ---- 預覽卡 ----
   const live = message => messages.value.find(m => m.id === message.id) || message; // 取得響應式物件
-  const contextOf = p => ({ items: clone(p.items), projectId: p.projectId, projectName: p.projectName, user: { key: userStore.user?.key, name: userStore.user?.name, roles: [...userStore.currentUserRoles] } });
+  /** 對話中上傳的圖片／PDF：剛上傳的用本機暫存，重新整理後向後端取回 */
+  const fileCache = new Map();
+  async function loadFile(id) {
+    let f = fileCache.get(id);
+    if (!f) {
+      f = await callAvatar('attachment', { threadId: threadId.value, attachmentId: id });
+      fileCache.set(id, f);
+    }
+    const bytes = Uint8Array.from(atob(f.data), c => c.charCodeAt(0));
+    return new File([bytes], f.name, { type: f.mimeType });
+  }
+  const contextOf = p => ({ loadFile, items: clone(p.items), projectId: p.projectId, projectName: p.projectName, user: { key: userStore.user?.key, name: userStore.user?.name, roles: [...userStore.currentUserRoles] }, sessionId: userStore.sessionId });
 
   async function prepare(message, { mayRetry = false } = {}) {
     const card = live(message).payload;
@@ -188,6 +224,13 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
     return selectedRows(card).flatMap(r => (r.fields || []).filter(f => f.required && (f.after === null || f.after === undefined || f.after === '' || (Array.isArray(f.after) && !f.after.length))).map(f => `${r.title}：${f.label}`));
   }
 
+  /** 寫入後讓左側畫面跟上；有未儲存的內容時不動它，卡片上顯示「更新畫面」（按下時 force） */
+  async function syncScreen(target, { force = false } = {}) {
+    const card = target.payload ? live(target).payload : target;
+    const state = await refreshScreen({ projectId: card.projectId, force });
+    card.ui.screenStale = state === 'stale';
+  }
+
   /** @returns {Promise<{ ok: boolean, reason?: string, message?: string }>} reason 以 password- 開頭時，畫面留在密碼步驟 */
   async function confirm(message, { password = '' } = {}) {
     const card = live(message).payload;
@@ -215,9 +258,10 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
         card.result = saved.result;
       }
       card.status = 'done';
+      syncScreen(card);
       return { ok: true };
     } catch (e) {
-      if (authorized && card.result) { card.status = 'done'; card.result.canUndo = false; card.ui.error = '已執行，但紀錄儲存失敗'; return { ok: true }; }
+      if (authorized && card.result) { syncScreen(card); card.status = 'done'; card.result.canUndo = false; card.ui.error = '已執行，但紀錄儲存失敗'; return { ok: true }; }
       if (!String(e.reason || '').startsWith('password-')) card.ui.error = e.message;
       return { ok: false, reason: e.reason, message: e.message };
     } finally { card.ui.busy = ''; }
@@ -245,6 +289,7 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
         try { done = await operation.undo({ ...contextOf(card), undo: r.undo }); } catch (e) { done = { ok: false, message: e?.message }; }
         outcome = await callAvatar('undoDone', { proposalId: card.proposalId, ok: done?.ok !== false, message: done?.message });
       }
+      syncScreen(card);
       if (outcome.undone) card.undone = true; else card.ui.error = outcome.message || '無法復原';
     } catch (e) { card.ui.error = e.message; } finally { card.ui.busy = ''; }
   }
@@ -258,16 +303,19 @@ export const useAvatarStore = defineStore('aiAvatar', () => {
   }
 
   /** 由其他頁面開啟並帶入內容，例如戶別視窗的「詢問 AI」 */
-  async function ask(text = '', { newConversation = false } = {}) {
-    await open(mode.value === 'closed' ? 'dock' : mode.value);
+  async function ask(text = '', { newConversation = false, unitId = '', projectId: target = '' } = {}) {
+    const opening = open(mode.value === 'closed' ? 'dock' : mode.value);
+    if (target) { manualProjectId.value = null; askProjectId.value = target; }
+    if (unitId) focus.value = { label: String(unitId), details: { 目前戶別: String(unitId) } };
+    await opening;
     if (newConversation) newThread();
     if (text) send(text);
   }
 
   return {
-    enabled, avatarProjects, mode, isOpen, projectId, projectName, screenProjectId, manualProjectId,
+    enabled, avatarProjects, covers, focus, contextLabel, mode, isOpen, projectId, projectName, screenProjectId, manualProjectId, projectMismatch,
     threads, threadsLoaded, threadId, messages, quota, quickPrompts, busy, progress, loadingThread, error, pendingCount, quotaExhausted,
     open, close, toggleFull, loadThreads, newThread, openThread, renameThread, deleteThread, send, stop, ask, answerQuestion,
-    prepare, selectedRows, needsPassword, missingFields, confirm, cancel, renew, undo, go, reset,
+    prepare, selectedRows, needsPassword, missingFields, confirm, cancel, renew, undo, syncScreen, go, reset,
   };
 });

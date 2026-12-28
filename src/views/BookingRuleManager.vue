@@ -3179,6 +3179,7 @@
 
 <script setup>
 import { ref, shallowRef, reactive, computed, onMounted, watch } from 'vue';
+import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
 import RichTextEditor from '@/components/RichTextEditor.vue';
 import DynamicFieldEditor from '@/components/DynamicFieldEditor.vue';
 import CustomerMessageConfigDialog from '@/components/CustomerMessageConfigDialog.vue';
@@ -5711,6 +5712,51 @@ const defaultBatch = {
   sharedScope: 'sameItem', // 共用範圍：'sameItem' 相同預約項目分批（免設定）| 'crossItem' 跨不同預約項目（需群組）
 };
 const editedBatch = ref({ ...defaultBatch });
+
+useAiContext(() => ({
+  projectId: projectId.value,
+  page: '批次及系統管理',
+  details: {
+    分頁: { batches: '批次管理', settings: '預約系統狀態設定' }[activeTab.value] || activeTab.value,
+    ...(isBatchDialogVisible.value && editedBatch.value?.batchCode
+      ? { 目前批次: `${editedBatch.value.bookingType} ${editedBatch.value.batchCode}`, 目前批次編號: editedBatch.value.id } : {}),
+  },
+}), {
+  refresh: async ({ force }) => {
+    let clean = true;
+    if (settingsBase) {
+      const form = projectSettings.value;
+      const base = settingsBase;
+      projectSettings.value = { ...form }; // 載入函式直接改這個物件，先用複本承接
+      try {
+        const letterChanged = force || (await fetchProjectConfig(projectId.value))?.authLetterTemplate !== (base.authLetterTemplate || undefined);
+        await loadDataForProject({ silent: true, parseLetter: letterChanged });
+        await nextTick();
+      } catch (error) {
+        console.warn('[BookingRuleManager] 更新失敗:', error);
+        projectSettings.value = form;
+        settingsBase = base;
+        return false;
+      }
+      const latest = cloneForm(projectSettings.value);
+      for (const key of ['publishStartTime', 'publishEndTime']) latest[key] = projectSettings.value[key];
+      projectSettings.value = form;
+      settingsBase = base;
+      clean = mergeForm(form, base, latest, force);
+    }
+    // 開著的批次視窗：沒改過就換成最新內容
+    const openId = isBatchDialogVisible.value ? editedBatch.value?.id : null;
+    if (openId) {
+      const before = batchAtOpen;
+      const latest = bookingBatches.value.find(b => b.id === openId);
+      if (!latest) return false;
+      const untouched = JSON.stringify(editedBatch.value) === batchFormAtOpen;
+      if (force || untouched) await openBatchDialog(latest);
+      else if (JSON.stringify(latest) !== before) clean = false;
+    }
+    return clean;
+  },
+});
 const validSubOptionTotalLimit = value => value === '' || value == null ||
   (Number.isSafeInteger(Number(value)) && Number(value) >= 0) || '請輸入 0 以上的整數，或留空不限';
 function getSubOptionTotalLimit(method, subOption) {
@@ -6080,14 +6126,17 @@ async function saveDialogFieldInline(fieldName) {
 
 
 // --- Data Loading & Main Logic ---
-async function loadDataForProject() {
-  isLoading.value = true;
+let settingsBase = null;
+async function loadDataForProject({ silent = false, parseLetter = true } = {}) {
+  if (!silent) isLoading.value = true;
   await projectStore.fetchProjects();
   if (projectName.value) {
     // ✓ START: 將載入設定的邏輯提前
     // 使用 Promise.all 同時執行兩項載入任務，效率更高
-    isBatchLoading.value = true;
-    isSettingsLoading.value = true; // 也觸發設定的載入狀態
+    if (!silent) {
+      isBatchLoading.value = true;
+      isSettingsLoading.value = true; // 也觸發設定的載入狀態
+    }
     try {
       const [batches, settings] = await Promise.all([
         fetchBookingBatches(projectId.value),
@@ -6127,7 +6176,7 @@ async function loadDataForProject() {
         projectSettings.value.customerMessageConfigs = settings.customerMessageConfigs || []; // [新增] 客戶回傳功能
         projectSettings.value.authLetterTemplate = settings.authLetterTemplate || ''; // [新增] 授權書範本
         // 載入完範本後，從 HTML 反解析回表單欄位，避免初始進入表單模式時被預設值覆蓋
-        if (projectSettings.value.authLetterTemplate) {
+        if (projectSettings.value.authLetterTemplate && parseLetter) {
           parseAuthLetterFieldsFromTemplate();
           autoResizeAllAuthTextareas();
         }
@@ -6286,7 +6335,9 @@ async function loadDataForProject() {
         projectSettings.value.fieldLabels = ensureFieldLabelsShape();
       }
 
+      nextTick(() => { settingsBase = cloneForm(projectSettings.value); });
     } catch (error) {
+      if (silent) throw error; // 背景更新失敗不可把畫面換成預設值
       showSnackbar(`載入頁面資料失敗: ${error.message}`, 'error');
       // 載入失敗時也使用預設值，確保頁面可以基本運作
       projectSettings.value = JSON.parse(JSON.stringify(defaultSettings.value));
@@ -6309,7 +6360,10 @@ async function loadDataForProject() {
 
 
 // --- Dialog Open/Close Functions ---
+let batchAtOpen = '';
+let batchFormAtOpen = '';
 async function openBatchDialog(item = null) {
+  batchAtOpen = JSON.stringify(item);
   isLoadingBatchData.value = true;
   customBookingType.value = '';
   if (item) {
@@ -6387,6 +6441,8 @@ async function openBatchDialog(item = null) {
   // 等 DOM 更新完畢後才解除 flag，避免 watcher 誤清空
   await nextTick();
   isLoadingBatchData.value = false;
+  await nextTick();
+  batchFormAtOpen = JSON.stringify(editedBatch.value);
 }
 
 // --- 新增批次兩步驟：第一步選預約項目＋批次代號 ---
@@ -7314,7 +7370,7 @@ watch(menuPublishEnd, (val) => {
 });
 
 // --- Lifecycle & Watchers ---
-onMounted(loadDataForProject);
+onMounted(() => loadDataForProject());
 
 // ✅ 新增：權限檢查 - 防止非管理員通過滑動切換進入受保護TAB
 watch(activeTab, (newTab) => {

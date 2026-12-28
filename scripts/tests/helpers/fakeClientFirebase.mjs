@@ -48,7 +48,7 @@ const groupDocs = async ref => {
   return { docs, empty: !docs.length, size: docs.length, forEach: fn => docs.forEach(fn), metadata: { fromCache: false } };
 };
 export const setDoc = (ref, data, options) => env().db.doc(ref.path).set(data, options);
-const pairs = (data, rest) => (rest.length ? Object.fromEntries([[data, rest[0]], ...Array.from({ length: (rest.length - 1) / 2 }, (_, i) => [rest[1 + i * 2], rest[2 + i * 2]])]) : data);
+const pairs = (data, rest) => (data instanceof FieldPath ? { [data.segments.join('.')]: rest[0] } : rest.length ? Object.fromEntries([[data, rest[0]], ...Array.from({ length: (rest.length - 1) / 2 }, (_, i) => [rest[1 + i * 2], rest[2 + i * 2]])]) : data);
 const nest = (current, data) => {
   // updateDoc 的 'a.b' 代表巢狀路徑
   const out = {};
@@ -89,11 +89,21 @@ export const increment = n => FieldValue.increment(n);
 export const arrayUnion = (...v) => FieldValue.arrayUnion(...v);
 export const arrayRemove = (...v) => FieldValue.arrayRemove(...v);
 
-export const httpsCallable = (_, name) => async data => {
-  const fn = env().callables[name];
-  if (!fn) throw new Error(`測試沒有模擬 Cloud Function：${name}`);
-  env().calls.push({ name, data });
-  return { data: await fn(data) };
+export const httpsCallable = (_, name) => {
+  const run = async (data, response) => {
+    const fn = env().callables[name];
+    if (!fn) throw new Error(`測試沒有模擬 Cloud Function：${name}`);
+    env().calls.push({ name, data });
+    return fn(data, response);
+  };
+  const call = async data => ({ data: await run(data) });
+  call.stream = async data => {
+    const chunks = [];
+    const result = run(data, { sendChunk: async c => { chunks.push(c); } });
+    await result.catch(() => {});
+    return { data: result, stream: (async function* () { yield* chunks; }()) };
+  };
+  return call;
 };
 export const getFunctions = () => functions;
 export const getAnalytics = () => ({});
@@ -102,6 +112,11 @@ export const getAnalytics = () => ({});
 const unsupported = name => () => { throw new Error(`假 SDK 未支援 ${name}`); };
 export const initializeApp = () => app; export const getFirestore = () => db; export const initializeFirestore = () => db; export const persistentLocalCache = () => ({}); export const persistentMultipleTabManager = () => ({}); export const persistentSingleTabManager = () => ({});
 export const getStorage = () => storage; export const getDatabase = () => rtdb; export const getAuth = () => auth;
-export const ref = (_, path) => ({ path }); export const uploadBytes = unsupported('uploadBytes'); export const uploadBytesResumable = unsupported('uploadBytesResumable'); export const uploadString = unsupported('uploadString'); export const getDownloadURL = unsupported('getDownloadURL'); export const deleteObject = unsupported('deleteObject'); export const getBlob = unsupported('getBlob'); export const getBytes = unsupported('getBytes'); export const listAll = unsupported('listAll'); export const getMetadata = unsupported('getMetadata');
+export const ref = (_, path) => ({ path }); export const uploadBytesResumable = unsupported('uploadBytesResumable'); export const uploadString = unsupported('uploadString'); export const getBlob = unsupported('getBlob'); export const getBytes = unsupported('getBytes'); export const listAll = unsupported('listAll'); export const getMetadata = unsupported('getMetadata');
+// Storage：測試在 callables 提供 uploadBytes／deleteObject 才可用
+const storageHook = async (name, data) => { const fn = env().callables[name]; if (!fn) throw new Error(`假 SDK 未支援 ${name}`); await fn(data); };
+export const uploadBytes = async (r, file) => { await storageHook('uploadBytes', { path: r.path, file }); return { ref: { ...r, fullPath: r.path } }; };
+export const getDownloadURL = async r => `https://fake.storage/${r.path}`;
+export const deleteObject = async r => storageHook('deleteObject', { path: r.path });
 export const onValue = () => () => {}; export const onDisconnect = () => ({ remove: async () => {}, set: async () => {} }); export const set = async () => {}; export const update = async () => {}; export const remove = async () => {}; export const push = () => ({ key: 'k' }); export const get = async () => ({ exists: () => false, val: () => null }); export const child = () => ({}); export const off = () => {};
 export const enableIndexedDbPersistence = async () => {}; export const connectFunctionsEmulator = () => {};

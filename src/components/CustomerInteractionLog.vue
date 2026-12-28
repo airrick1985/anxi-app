@@ -1050,7 +1050,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted, watch, computed } from 'vue';
+import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
+import { ref, onMounted, watch, computed, nextTick } from 'vue';
 import { useUserStore } from '@/store/user';
 import { useProjectStore } from '@/store/projectStore'; // 新增這一行
 import {
@@ -1981,12 +1982,12 @@ const handleUnlinkProject = async () => {
         isUnlinking.value = false;
     }
 };
-const loadData = async () => {
+const loadData = async ({ silent = false } = {}) => {
     if (!props.docId) {
-        return;
+        return true;
     }
 
-    isLoading.value = true;
+    if (!silent) isLoading.value = true;
 
     try {
         const result = await fetchCustomerInteractionDetails(
@@ -2034,8 +2035,10 @@ const loadData = async () => {
 
             guestData.value.interactionLogs.sort((a, b) => new Date(a.date) - new Date(b.date));
         }
+        return result.status === 'success';
     } catch (error) {
         console.error('載入失敗:', error);
+        if (silent) return false;
         toast.error(`載入失敗: ${error.message}`);
         emit('update:show', false);
     } finally {
@@ -2070,9 +2073,49 @@ const getSalesPersonChipOptions = () => {
 };
 
 const startEditProfile = () => {
+    editingData.value = buildProfileForm();
+    profileBase = cloneForm(editingData.value);
+    syncOccupation();
+    isEditingProfile.value = true;
+};
+
+let profileBase = null;
+// AI 寫入後：編輯中的資料只換掉沒動過的欄位
+useAiContext(() => null, {
+    refresh: async ({ force }) => {
+        if (!props.show || !props.docId) return true;
+        if (!(await loadData({ silent: true }))) return false;
+        if (!isEditingProfile.value) return true;
+        const { profile, ...rest } = buildProfileForm();
+        const { profile: baseProfile, ...baseRest } = profileBase;
+        const occupationBefore = editingData.value.profile['職業'];
+        let clean = mergeForm(editingData.value.profile, baseProfile, profile, force);
+        const district = editingData.value.profile['居住鄉鎮市區'];
+        clean = mergeForm(editingData.value, baseRest, rest, force) && clean;
+        profileBase = { ...baseRest, profile: baseProfile };
+        if (editingData.value.profile['職業'] !== occupationBefore) syncOccupation();
+        await nextTick(); // 換城市的監聽會清掉鄉鎮市區
+        editingData.value.profile['居住鄉鎮市區'] = district;
+        return clean;
+    },
+});
+
+function syncOccupation() {
+    const currentOccupation = editingData.value.profile['職業'] || '';
+    const occupationOpts = fieldSettings.value['occupation']?.options || [];
+    if (currentOccupation && !occupationOpts.includes(currentOccupation)) {
+        occupationSelection.value = '其他';
+        customOccupation.value = currentOccupation;
+    } else {
+        occupationSelection.value = currentOccupation || null;
+        customOccupation.value = '';
+    }
+}
+
+function buildProfileForm() {
     const rawData = JSON.parse(JSON.stringify(guestData.value));
 
-    editingData.value = {
+    const form = {
         latestName: rawData.latestName,
         otherPhones: rawData.otherPhones || [],
         profile: rawData.profile || {},
@@ -2104,49 +2147,38 @@ const startEditProfile = () => {
             })
             .filter(phone => phone !== null);
 
-        editingData.value.selectedSalesPersons = selectedPhones;
+        form.selectedSalesPersons = selectedPhones;
     }
 
     const getSingleValue = (key) => {
-        const val = editingData.value.profile[key];
+        const val = form.profile[key];
         return Array.isArray(val) ? (val.length > 0 ? val[val.length - 1] : '') : (val || '');
     };
 
     const fieldsToFlatten = ['職業', '任職公司', '居住城市', '居住鄉鎮市區', '居住詳細地址', '性別', '年齡'];
 
     fieldsToFlatten.forEach(key => {
-        editingData.value.profile[key] = getSingleValue(key);
+        form.profile[key] = getSingleValue(key);
     });
 
     // 初始化 VIP 詳細需求欄位（根據 selectionMode 決定保留陣列或取單值）
     const vipFields = props.settings.vipFormFields || {};
     Object.entries(vipFields).forEach(([key, config]) => {
         const label = config.label;
-        const val = editingData.value.profile[label];
+        const val = form.profile[label];
         if (config.selectionMode === 'multiple') {
             // 複選：保持陣列格式
-            editingData.value.profile[label] = Array.isArray(val) ? [...val] : (val ? [val] : []);
+            form.profile[label] = Array.isArray(val) ? [...val] : (val ? [val] : []);
         } else {
             // 單選：取最新的單一值
-            editingData.value.profile[label] = Array.isArray(val)
+            form.profile[label] = Array.isArray(val)
                 ? (val.length > 0 ? val[val.length - 1] : null)
                 : (val || null);
         }
     });
 
-    // 初始化職業選擇狀態：若現有值不在選項中，視為「其他」
-    const currentOccupation = editingData.value.profile['職業'] || '';
-    const occupationOpts = fieldSettings.value['occupation']?.options || [];
-    if (currentOccupation && !occupationOpts.includes(currentOccupation)) {
-        occupationSelection.value = '其他';
-        customOccupation.value = currentOccupation;
-    } else {
-        occupationSelection.value = currentOccupation || null;
-        customOccupation.value = '';
-    }
-
-    isEditingProfile.value = true;
-};
+    return form;
+}
 
 const cancelEditProfile = () => {
     isEditingProfile.value = false;

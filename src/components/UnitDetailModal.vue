@@ -1493,6 +1493,7 @@ import PanoramaDialog from './panorama/PanoramaDialog.vue';
 import { panoramaTypeOf } from '@/utils/panorama';
 import UnitImageGallery from './salesImages/UnitImageGallery.vue';
 import { ref, reactive, watch, computed, defineProps, defineEmits, onUnmounted, onMounted, nextTick, defineAsyncComponent } from 'vue';
+import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
 import { useDisplay } from 'vuetify';
 import { useUserStore } from '@/store/user';
 import { IMAGE_PROXY_BASE_URL, updateSalesData, cancelPurchase, updateParkingLot, unitDocumentApi, getCancelledPurchasesCached, scheduledUpdateApi } from '@/api';
@@ -1502,6 +1503,7 @@ import { getUnitTags, collectTagSuggestions, getContrastTextColor } from '@/util
 import { unitEffectLabel, unitEffectClass, unitEffectStyle } from '@/utils/unitEffects';
 import { useStatusColorStore } from '@/store/statusColorStore';
 import SalesAiChat from './salesAi/SalesAiChat.vue';
+import { useAvatarStore } from '@/aiAvatar/store';
 import LandParcelsPanel from './LandParcelsPanel.vue';
 import PaymentRecordsPanel from './PaymentRecordsPanel.vue';
 import { formatMonthDay, isValidYmd, summarizePaymentRecords } from '@/utils/paymentRecordStatus';
@@ -2059,6 +2061,13 @@ const currentImage = computed(() => {
 
 
 const tab = ref('info');
+// 有「AI 分身」權限的建案：AI助理分頁改為開啟分身並帶入本戶，畫面留在原分頁
+const avatarStore = useAvatarStore();
+watch(tab, (value, previous) => {
+  if (value !== 'aiAssistant' || !avatarStore.covers(props.projectId)) return;
+  tab.value = previous || 'info';
+  avatarStore.ask('', { unitId: props.unitData?.unitId, projectId: props.projectId });
+});
 // 退戶紀錄分頁筆數（由 UnitCancelledHistoryPanel 載入後回報）
 const unitCancelledCount = ref(0);
 // 於退戶紀錄分頁復原退戶：銷售資料已回寫本戶，比照辦理退戶後關閉並刷新
@@ -2834,8 +2843,32 @@ function startEditing(sectionArg = null) {
 }
 
 // 建立編輯用的資料複本（「修改銷控」與區塊編輯對話框共用）
+let editingBase = null; // 進入編輯時的內容，AI 寫入後用來判斷哪些欄位使用者改過
 function prepareEditingData() {
   isPriceEditable.value = false; // ✅ 每次進入編輯模式時，重置為預設不可編輯狀態
+  buildEditingData();
+  resetPaymentRecordsBaseline(editingData.value.paymentRecords);
+  clearPriceRemarkLocalState();
+  editingBase = cloneForm(editingData.value);
+  nextTick(() => { if (editingData.value) editingBase = cloneForm(editingData.value); }); // 併入欄位自動計算的結果
+}
+
+// AI 寫入後：編輯中的表單只換掉沒動過的欄位，避免儲存時把剛寫入的值蓋回去
+useAiContext(() => null, {
+  refresh: ({ force }) => {
+    const form = editingData.value;
+    if (!props.show || !form || !(isEditing.value || sectionEditDialog.value.show)) return true;
+    const recordsUntouched = JSON.stringify(form.paymentRecords) === JSON.stringify(editingBase.paymentRecords);
+    buildEditingData();
+    const latest = editingData.value;
+    editingData.value = form;
+    const clean = mergeForm(form, editingBase, latest, force);
+    if (recordsUntouched || force) resetPaymentRecordsBaseline(latest.paymentRecords);
+    return clean;
+  },
+});
+
+function buildEditingData() {
   editingData.value = JSON.parse(JSON.stringify(props.unitData || {}));
   if (!editingData.value) {
     editingData.value = {};
@@ -2852,13 +2885,11 @@ function prepareEditingData() {
   if (!Array.isArray(editingData.value.priceRemarkImages)) {
     editingData.value.priceRemarkImages = [];
   }
-  clearPriceRemarkLocalState();
 
   // ✅ [上傳文件] 同樣以檢視模式本地列表為準，避免整包儲存時把剛上傳的文件覆蓋掉
   editingData.value.unitDocuments = JSON.parse(JSON.stringify(viewUnitDocuments.value || []));
   // ✅ [戶別繳款紀錄] 以檢視模式本地列表為準（可能含剛快速新增、父層尚未重新載入的紀錄）+ 快照原始欄位
   editingData.value.paymentRecords = JSON.parse(JSON.stringify(viewPaymentRecords.value || []));
-  resetPaymentRecordsBaseline(editingData.value.paymentRecords);
 
   // ✅ START: 新增 - 將 Timestamp 欄位轉換為 JavaScript Date 物件
   if (props.unitData) {
