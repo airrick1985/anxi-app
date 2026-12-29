@@ -497,7 +497,7 @@
                   <div
                     v-for="event in slot.events"
                     :key="event.id"
-                    :class="['event-item', 'mobile-event-card', { 'cancelled-event': event.status === '取消' }]"
+                    :class="['event-item', 'mobile-event-card', { 'cancelled-event': event.status === '取消', 'ic-focused': event.id === focusedBookingId }]" :data-booking="event.id"
                     :style="getEventStyle(event)"
                     @click="handleCustomEventClick(event)"
                   >
@@ -585,7 +585,7 @@
                     <div
                       v-for="event in slot.events"
                       :key="event.id"
-                      :class="['event-item', 'mobile-event-card', { 'cancelled-event': event.status === '取消' }]"
+                      :class="['event-item', 'mobile-event-card', { 'cancelled-event': event.status === '取消', 'ic-focused': event.id === focusedBookingId }]" :data-booking="event.id"
                       :style="getEventStyle(event)"
                       @click="handleCustomEventClick(event)"
                     >
@@ -854,7 +854,7 @@
                         <div
                           v-for="event in groupedEvents[day.fullDate][timeSlot]"
                           :key="event.id"
-                          :class="['event-item', { 'cancelled-event': event.status === '取消' }]"
+                          :class="['event-item', { 'cancelled-event': event.status === '取消', 'ic-focused': event.id === focusedBookingId }]" :data-booking="event.id"
                           :style="getEventStyle(event)"
                           @click="handleCustomEventClick(event)"
                         >
@@ -3167,10 +3167,12 @@ function processAppointments(rawAppointments) {
 
 
 // ✅ 6. 修改 filteredAppointments Computed 屬性
+// 由 LINE「查看預約」定位的那一筆：即使被目前的篩選隱藏也顯示，直到改篩選或點開其他預約
+const focusedBookingId = ref('');
 const filteredAppointments = computed(() => {
   // 1. 先過濾 appointments
-  const filteredAppts = allAppointments.value.filter(appt =>
-    matchesOptionFilter(appt.status, selectedStatuses.value, STATUS_OPTIONS) && matchesTypeMethodFilters(appt)
+  const filteredAppts = allAppointments.value.filter(appt => appt.id === focusedBookingId.value
+    || (matchesOptionFilter(appt.status, selectedStatuses.value, STATUS_OPTIONS) && matchesTypeMethodFilters(appt))
   );
 
   // 2. 合併戶別資料並處理顯示
@@ -3178,7 +3180,7 @@ const filteredAppointments = computed(() => {
 
   // 3. 進階篩選（關鍵字/星期/時段/來源/報到狀態/人員等；需合併戶別資料後才過濾）
   if (advFilterCount.value === 0) return processed;
-  return processed.filter(matchesAdvFilters);
+  return processed.filter(appt => appt.id === focusedBookingId.value || matchesAdvFilters(appt));
 });
 
 // --- 提醒列：有預約被篩選隱藏 → 全部顯示；目前範圍沒有未取消的預約 → 前往最近一筆 ---
@@ -3890,6 +3892,7 @@ async function handleUpdateInspectorsFromDialog(payload) {
 
 // (handleCustomEventClick 函數保持不變)
 function handleCustomEventClick(event) {
+  if (event.id !== focusedBookingId.value) focusedBookingId.value = '';
   selectedEvent.value = event;
   calendarData.value = []; 
   
@@ -3900,7 +3903,7 @@ function handleCustomEventClick(event) {
   isDialogVisible.value = true;
 }
 
-// LINE 通知的「查看預約」：跳到該預約的日期並開啟詳細資訊
+// LINE 通知的「查看預約」：跳到該預約的日期，捲動到那一筆並標示出來
 async function openBookingById(id) {
   try {
     const snap = await getDocFromServer(doc(db, 'appointments', id));
@@ -3909,16 +3912,36 @@ async function openBookingById(id) {
       return;
     }
     mergeAppointments([{ id, ...snap.data() }]);
-    const [event] = processAppointments([allAppointments.value.find(appt => appt.id === id)]).filter(Boolean);
-    const slot = appointmentSlotKey(event);
-    if (slot) jumpToSlot(slot);
-    handleCustomEventClick(event);
+    const appointment = allAppointments.value.find(appt => appt.id === id);
+    const slot = appointmentSlotKey(appointment);
+    focusedBookingId.value = id;
+    if (slot) {
+      jumpToSlot(slot);
+      pendingJumpCell.value = ''; // 改為捲動到那一筆，不是整格
+      if (await scrollToBooking(id)) return;
+    }
+    // 時間表上找不到位置（例如沒有日期）才直接開詳細資訊
+    handleCustomEventClick(processAppointments([appointment])[0]);
   } catch (err) {
     console.error('開啟預約失敗:', err);
     showSnackbar('無法開啟這筆預約，請從時間表查看', 'error');
   }
 }
-// 等時間表與戶別資料都載入再開，詳細資訊才完整
+// 換範圍時要等資料載入、版面穩定後再捲動
+async function scrollToBooking(id) {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const find = () => [...document.querySelectorAll(`[data-booking="${CSS.escape(id)}"]`)].find(el => el.offsetParent);
+  const until = Date.now() + 8000;
+  while (Date.now() < until) {
+    await wait(200);
+    if (loadedRangeKey.value === currentRangeKey.value && find()) break;
+  }
+  const el = find();
+  el?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+  return !!el;
+}
+watch(() => JSON.stringify([selectedStatuses.value, selectedTypes.value, selectedMethods.value, advFilters]), () => { focusedBookingId.value = ''; });
+// 等時間表與戶別資料都載入再定位
 if (props.openBookingId) {
   const stop = watch(() => !isLoading.value && householdsReady.value && appointmentsReady.value, (ready) => {
     if (!ready) return;
@@ -5489,6 +5512,14 @@ function navigateToHouseholdGrid() {
   color: #0D47A1;
 }
 /* 提醒列跳轉後短暫標示目標格 */
+.ic-focused {
+  outline: 3px solid #0071e3;
+  outline-offset: 1px;
+  animation: ic-focused-pulse 0.9s ease-in-out 3;
+}
+@keyframes ic-focused-pulse {
+  50% { box-shadow: 0 0 0 9px rgba(0, 113, 227, 0.28); }
+}
 .event-cell.ic-jump-flash {
   animation: ic-jump-flash 2s ease-out;
 }
