@@ -463,15 +463,19 @@ test('同批請佣各戶採用個別佣金比例，未指定者沿用方案預�
 
 test('獎金可先獨立送出，再請佣100%，兩者額度及明細互不混用', async () => {
   const h = harness();
-  const bonus = await h.call('submitCommissionEntries', { planId: 'package', submissionType: 'bonus', entries: [{ ...h.entry, commPct: 99, keepPct: 88, partyAFee: 12345 }] });
+  const bonus = await h.call('submitCommissionEntries', { planId: 'package', submissionType: 'bonus', entries: [{ ...h.entry, commPct: 99, keepPct: 88, partyAFee: 12345, partyBFee: 6789 }] });
   assert.equal(h.ledger('package'), undefined);
   assert.equal([...h.rows.keys()].filter(k => k.startsWith('commissionRecords/')).length, 0);
   const source = h.rows.get(`bonusEntries/${bonus.results[0].recordId}`);
   assert.equal(source.commPct, 3, 'bonus input cannot override commission rate');
-  assert.equal(source.partyAFee, 0, 'bonus input cannot override commission fees');
+  assert.equal(source.keepPct, 10, 'bonus input cannot override commission keep rate');
+  assert.equal(source.partyBFee, 0, 'bonus input cannot override commission fee B');
+  // 介紹費 A 計入獎金折數，獎金編輯可逐戶修改（v1.0.766 起）
+  assert.equal(source.partyAFee, 12345, 'bonus input may set fee A');
   const before = [...h.rows.entries()].filter(([k]) => k.startsWith('bonusRecords/'));
-  await h.call('submitCommissionEntries', { planId: 'package', submissionType: 'claim', entries: [h.entry] });
+  const claim = await h.call('submitCommissionEntries', { planId: 'package', submissionType: 'claim', entries: [h.entry] });
   assert.equal(h.ledger('package'), 100);
+  assert.equal(h.rows.get(`commissionRecords/${claim.results[0].recordId}`).partyAFee, 0, 'bonus fee A does not leak into the claim');
   assert.deepEqual([...h.rows.entries()].filter(([k]) => k.startsWith('bonusRecords/')), before);
   await assert.rejects(h.call('submitCommissionEntries', { planId: 'package', submissionType: 'bonus', entries: [h.entry] }), /超過 100%/);
   const notes = Array.from({ length: 75 }, (_, i) => `備註 ${i + 1}`);
@@ -480,6 +484,16 @@ test('獎金可先獨立送出，再請佣100%，兩者額度及明細互不混�
   assert.equal(h.rows.get(`bonusEntries/${bonus.results[0].recordId}`).status, 'voided');
   assert.equal([...h.rows.values()].filter(v => v.commissionRecordId === bonus.results[0].recordId && v.status === 'active').length, 0);
   assert.deepEqual(h.rows.get(`commissionSettings/${projectId}__bonusNotes_1_p1`).notes, notes);
+});
+
+test('獎金未傳介紹費 A 時沿用請佣紀錄；有傳值（含 0）即採用，且不改寫請佣紀錄', async () => {
+  for (const [fee, expected] of [[{}, 5000], [{ partyAFee: '' }, 5000], [{ partyAFee: 0 }, 0], [{ partyAFee: 800 }, 800]]) {
+    const h = harness();
+    const claim = await h.call('submitCommissionEntries', { planId: 'package', submissionType: 'claim', entries: [{ ...h.entry, partyAFee: 5000 }] });
+    const bonus = await h.call('submitCommissionEntries', { planId: 'package', submissionType: 'bonus', entries: [{ ...h.entry, ...fee }] });
+    assert.equal(h.rows.get(`bonusEntries/${bonus.results[0].recordId}`).partyAFee, expected);
+    assert.equal(h.rows.get(`commissionRecords/${claim.results[0].recordId}`).partyAFee, 5000);
+  }
 });
 
 test('獨立修改舊獎金不作廢原請佣；獨立修改舊請佣保留原獎金', async () => {

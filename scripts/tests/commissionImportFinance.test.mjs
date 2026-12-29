@@ -63,12 +63,27 @@ test('歷史金額彼此加總不一致僅警告，不阻擋匯入', () => {
   assert.deepEqual(pkg.errors, []);
   assert.ok(pkg.warnings.some(w => w.includes('金額不一致')));
   assert.equal(pkg.totalFloor, 80);
-  const f = parse({ 價格來源: '配套房屋總價', '請佣總價(含車)': 3750, 房屋成交價: 3750, 房屋底價: 3300 }, 'house');
+  const f = parse({ 價格來源: '原成交總價', '請佣總價(含車)': 3849, 房屋成交價: 3600, 總底價: 3580 }, 'house');
   assert.deepEqual(f.errors, []);
   assert.ok(f.warnings.some(w => w.includes('請佣總價') && w.includes('不一致')));
-  assert.equal(f.dealTotal, 3750);
-  assert.equal(f.houseDeal, 3750);
+  assert.equal(f.dealTotal, 3849);
+  assert.equal(f.houseDeal, 3600);
   assert.equal(f.parkDeal, 200);
+});
+test('配套房屋總價來源：房屋成交價為原成交價，只計入成交總價，不與請佣總價比對', () => {
+  const row = { 價格來源: '配套房屋總價', '請佣總價(含車)': 3750, 房屋成交價: 3649, 房屋底價: 3300 };
+  const f = parse(row, 'house');
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.warnings, []);
+  assert.equal(f.dealTotal, 3750);
+  assert.equal(f.houseDeal, 3550);
+  assert.equal(f.parkDeal, 200);
+  assert.equal(f.transactionTotal, 3849);
+  const mismatch = parse({ ...row, 成交總價: 3900 }, 'house');
+  assert.deepEqual(mismatch.errors, []);
+  assert.ok(mismatch.warnings.some(w => w.includes('成交總價') && w.includes('不一致')));
+  assert.equal(mismatch.transactionTotal, 3900);
+  assert.equal(mismatch.dealTotal, 3750);
 });
 test('歷史請佣總價與目前銷控不同僅提醒，仍以檔案金額計算', () => {
   const f = parse({ '成交總價(含車)': 3700, 總底價: 3580 }, 'house');
@@ -92,7 +107,7 @@ test('新房屋／配套範本放錯方案時阻擋，不悄悄改用銷控金�
 });
 
 test('退佣列：負值金額整列反向為正數計算，正值亦可；非退佣列負值仍阻擋', () => {
-  const neg = parse({ '請佣總價(含車)': '-3,845', 房屋成交價: -3660, 車位成交總價: -200, 房屋底價: -3400, 車位底價: -180, 總底價: -3580, 溢差價: -265 }, 'house', {}, { refund: true });
+  const neg = parse({ 價格來源: '原成交總價', '請佣總價(含車)': '-3,845', 房屋成交價: -3660, 車位成交總價: -200, 房屋底價: -3400, 車位底價: -180, 總底價: -3580, 溢差價: -265 }, 'house', {}, { refund: true });
   assert.deepEqual(neg.errors, []);
   assert.equal(neg.dealTotal, 3845);
   assert.equal(neg.parkDeal, 200);
