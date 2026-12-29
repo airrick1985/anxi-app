@@ -687,6 +687,22 @@
             <li>比對戶別資料總表的「<b>買方身分證(驗證碼)</b>」，英文大小寫要一致</li>
             <li>一戶有多位買方：用「/」分隔填多組，任一組都能通過</li>
           </ul>
+
+          <h3>預約異動用 LINE 通知同仁</h3>
+          <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>LINE 通知</span></div>
+          <ol class="g-steps">
+            <li>每個預約項目一張卡，打開要通知的項目。</li>
+            <li>勾選「通知時機」：客戶預約、客戶取消、後台修改、後台取消、後台新增。</li>
+            <li>按「<b>加入</b>」選通知人員，可「<b>複製到其他項目</b>」。</li>
+            <li>按「<b>測試</b>」，勾選要發給誰（自己或這個項目的通知人員），確認收得到。</li>
+          </ol>
+          <ul class="g-list">
+            <li>改了立即儲存，不用按「儲存設定」</li>
+            <li>只能選有這個建案驗屋相關權限的人。標示「未綁定」要先綁定 LINE；「未加好友」要先加建案的 LINE 官方帳號或「ANXI銷售系統」為好友</li>
+            <li>「後台修改」只有日期、時段、預約項目、選擇方式變更，或取消後恢復預約才通知；改電話、備註、驗屋人員不通知</li>
+            <li>晚上 10 點到早上 8 點照常送達，但手機不會響</li>
+            <li>LINE 訊息上的「<b>查看預約</b>」會直接打開那筆預約</li>
+          </ul>
         </section>
 
         <!-- ═════════ 6. 預約時間表 ═════════ -->
@@ -1060,7 +1076,7 @@ import { useRoute, useRouter } from 'vue-router';
 import GuideFigure from './GuideFigure.vue';
 import { bookingGuideShotSrc as shot } from './bookingGuideShots';
 
-const UPDATED_AT = '2026-12-24';
+const UPDATED_AT = '2026-12-29';
 
 const sections = [
   { id: 'start', no: '', title: '開始之前' },

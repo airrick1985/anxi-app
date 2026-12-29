@@ -83,7 +83,7 @@ function setup() {
   return { client, state, doc, list };
 }
 
-const load = async env => (await env.client.load('src/aiAvatar/operations/booking.js')).default;
+const load = async env => (await env.client.load('scripts/tests/helpers/bookingOpsEntry.mjs')).default;
 async function run(ops, id, items, { edit } = {}) {
   const args = { items, projectId: 'p1', projectName: '測試一', user };
   const card = await ops[id].prepare(args);
@@ -303,11 +303,14 @@ test('額外欄位、客戶回傳、欄位標籤、選單改名與永久刪除',
   assert.deepEqual(await labels.undo(), { ok: true });
   assert.equal(env.doc('projects/p1').fieldLabels.unit.label, '');
 
+  const moved = [];
+  env.client.callables.bookingLineNotifyApi = ({ action, projectId, from, to }) => { moved.push([action, projectId, from, to]); return { ok: true }; };
   const rename = await run(ops, 'booking.update_menu', [{ action: '改名項目', bookingType: '初驗', newName: '第一次驗屋' }]);
   ok(rename.result);
   assert.ok(env.doc('projects/p1').pageSettingsByItem['第一次驗屋']);
   assert.deepEqual(await rename.undo(), { ok: true });
   assert.ok(env.doc('projects/p1').pageSettingsByItem.初驗);
+  assert.deepEqual(moved, [['rename', 'p1', '初驗', '第一次驗屋'], ['rename', 'p1', '第一次驗屋', '初驗']]); // LINE 通知設定跟著改名、復原
 
   const gone = await run(ops, 'booking.update_menu', [
     { action: '刪除方式', bookingType: '初驗', method: '代驗' }, { action: '永久刪除方式', bookingType: '初驗', method: '代驗' },

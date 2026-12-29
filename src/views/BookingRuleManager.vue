@@ -282,6 +282,7 @@
                 <v-tab value="rules">預約選單與人員</v-tab>
                 <v-tab value="report-settings">驗屋報告上傳設定</v-tab>
                 <v-tab value="customer-messages">客戶回傳功能設定</v-tab>
+                <v-tab value="line-notify">LINE 通知</v-tab>
               </v-tabs>
 
               <v-form>
@@ -2004,11 +2005,17 @@
                       @save="onCustomerMessageDialogSave" />
                   </v-window-item>
 
+                  <v-window-item value="line-notify" transition="fade-transition" reverse-transition="fade-transition">
+                    <BookingLineNotifySettings :key="lineNotifyKey" :project-id="projectId"
+                      :titles="activeBookingMenu.map(item => item.title)" @message="showSnackbar" />
+                  </v-window-item>
+
                 </v-window>
               </v-form>
             </div>
 
-            <v-card-actions class="sticky-actions pa-4">
+            <!-- LINE 通知改了立即儲存，不需要「儲存設定」 -->
+            <v-card-actions v-if="settingsSubTab !== 'line-notify'" class="sticky-actions pa-4">
               <v-spacer></v-spacer>
               <v-btn color="primary" variant="elevated" @click="saveSettings" :loading="isSavingSettings" size="large">
                 儲存設定
@@ -3190,6 +3197,8 @@ import BatchQuotaAlertDialog from '@/components/BatchQuotaAlertDialog.vue';
 import BatchQuotaTable from '@/components/booking/BatchQuotaTable.vue';
 import { planSave } from '@/utils/batchQuotaTable';
 import BookingSystemDialog from '@/components/booking/BookingSystemDialog.vue';
+import BookingLineNotifySettings from '@/components/booking/BookingLineNotifySettings.vue';
+import { notifyCall } from '@/utils/bookingLineNotify';
 import { batchOpenAt, blockedBatchesReason, systemClosedReason } from '@/utils/bookingSystemStatus';
 import { batchIssues, checkBatchQuota, countAssignedUnits } from '@/utils/batchQuotaHealth';
 import InspProjectSettings from '@/views/admin/InspProjectSettings.vue';
@@ -3622,6 +3631,7 @@ const GUIDE_SECTION_BY_SUBTAB = {
   rules: 'menu',
   'report-settings': 'reports',
   'customer-messages': 'feedback',
+  'line-notify': 'open',
 };
 const guideSection = computed(() => {
   if (activeTab.value === 'batches') return 'batches';
@@ -5188,6 +5198,7 @@ const ensurePageSettingsForItem = (title) => {
 const saveBookingItem = async () => {
   if (!editedBookingItemTitle.value.trim()) return;
 
+  let renamedFrom = '';
   if (!projectSettings.value.bookingMenu) {
     projectSettings.value.bookingMenu = [];
   }
@@ -5207,6 +5218,7 @@ const saveBookingItem = async () => {
     const realIndex = getRealBookingMenuIndex(editedBookingItemIndex.value);
     if (realIndex !== -1) {
       const oldTitle = projectSettings.value.bookingMenu[realIndex].title;
+      if (oldTitle !== newTitle) renamedFrom = oldTitle;
       projectSettings.value.bookingMenu[realIndex].title = newTitle;
       // 改名時把 pageSettingsByItem 的設定跟著搬到新名稱，避免原設定遺失
       if (oldTitle !== newTitle && projectSettings.value.pageSettingsByItem?.[oldTitle]) {
@@ -5223,7 +5235,20 @@ const saveBookingItem = async () => {
 
   isBookingItemDialogVisible.value = false;
   await saveSettings();
+  if (renamedFrom) await renameLineNotify(renamedFrom, newTitle);
 };
+
+// 項目改名時，LINE 通知設定跟著搬到新名稱
+const lineNotifyKey = ref(0);
+async function renameLineNotify(from, to) {
+  try {
+    await notifyCall('rename', projectId.value, { from, to });
+  } catch (error) {
+    console.error('LINE 通知設定改名失敗:', error);
+    showSnackbar(`「${to}」的 LINE 通知設定沒有搬過來，請重新設定`, 'warning');
+  }
+  lineNotifyKey.value += 1;
+}
 
 const deleteBookingItem = async (index) => {
   if (!confirm('確定要刪除此預約項目嗎？（項目將被標記為已刪除，可隨時復原）')) return;

@@ -2023,6 +2023,8 @@ import { collectCalendarCustomFields, getCalendarCustomFieldValue } from '@/util
 // （LIFF 預約時間表 LiffInspectionCalendar.vue 以薄包裝方式共用本元件，兩處介面與功能永遠一致）
 const props = defineProps({
   projectId: { type: String, default: null },
+  // 進頁後直接開啟的預約（LINE 通知的「查看預約」）
+  openBookingId: { type: String, default: '' },
 });
 const route = useRoute();
 const router = useRouter(); // 驗屋預約管理 【新增】獲取 router 實例
@@ -3898,6 +3900,33 @@ function handleCustomEventClick(event) {
   isDialogVisible.value = true;
 }
 
+// LINE 通知的「查看預約」：跳到該預約的日期並開啟詳細資訊
+async function openBookingById(id) {
+  try {
+    const snap = await getDocFromServer(doc(db, 'appointments', id));
+    if (!snap.exists() || snap.data().projectId !== projectId.value) {
+      showSnackbar('找不到這筆預約，可能已被刪除', 'warning');
+      return;
+    }
+    mergeAppointments([{ id, ...snap.data() }]);
+    const [event] = processAppointments([allAppointments.value.find(appt => appt.id === id)]).filter(Boolean);
+    const slot = appointmentSlotKey(event);
+    if (slot) jumpToSlot(slot);
+    handleCustomEventClick(event);
+  } catch (err) {
+    console.error('開啟預約失敗:', err);
+    showSnackbar('無法開啟這筆預約，請從時間表查看', 'error');
+  }
+}
+// 等時間表與戶別資料都載入再開，詳細資訊才完整
+if (props.openBookingId) {
+  const stop = watch(() => !isLoading.value && householdsReady.value && appointmentsReady.value, (ready) => {
+    if (!ready) return;
+    nextTick(() => stop());
+    openBookingById(props.openBookingId);
+  });
+}
+
 // 開啟新增預約；由時間表的日期、時段點入時帶入
 function openAddBooking(date = '', time = '') {
   if (!canEdit.value) return;
@@ -4256,7 +4285,8 @@ async function handleConfirmCancelBooking() {
             projectId,
             unitId,
             bookingType,
-            notify: { toBooker: cancelNotifySelection.value.toBooker, cc: cancelNotifySelection.value.cc }
+            notify: { toBooker: cancelNotifySelection.value.toBooker, cc: cancelNotifySelection.value.cc },
+            operatorName: userStore.user?.name || null
         });
         
         snackbarText.value = '預約已成功取消！';

@@ -53,12 +53,15 @@
         <div class="mt-2"><v-btn color="primary" size="small" :href="applyUrl" variant="tonal">申請權限</v-btn></div>
       </v-alert>
 
+      <v-alert v-else-if="targetDenied" type="warning" variant="tonal" class="ma-4" text="您沒有這筆預約所屬建案的時間表權限。" />
+
       <!-- 與主版本「驗屋預約／預約時間表」完全共用的元件：
            樣式、介面、功能一律相同，之後修改主版本即自動同步到 LIFF -->
       <InspectionCalendar
         v-if="selectedProject"
         :key="selectedProject"
         :project-id="selectedProject"
+        :open-booking-id="selectedProject === target.projectId ? target.bookingId : ''"
       />
 
       <div class="text-caption text-grey text-center my-4 d-flex align-center justify-center flex-wrap">
@@ -75,14 +78,15 @@
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useStorage } from '@vueuse/core';
 import liff from '@line/liff';
 import { initializeLiff } from '@/utils/liffAuth';
-import { accountApplyUrl, LIFF_IDS } from '@/utils/liffApps';
+import { accountApplyUrl, bookingCalendarLoginRedirectUri, LIFF_IDS } from '@/utils/liffApps';
 import { useUserStore } from '@/store/user';
 import InspectionCalendar from '@/views/public/InspectionCalendar.vue';
 
+const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
 
@@ -90,6 +94,8 @@ const isLoading = ref(true);
 const loadingText = ref('正在初始化...');
 const isBound = ref(false);
 const selectedProject = ref(null);
+// LINE 通知「查看預約」帶來的建案與預約
+const target = { projectId: String(route.query.project || ''), bookingId: String(route.query.booking || '') };
 
 // 沒帶建案：由後端以加了哪些建案帳號的好友判斷
 const applyUrl = accountApplyUrl({ kind: 'inspection' });
@@ -105,6 +111,8 @@ const authorizedProjects = computed(() => {
     .sort((a, b) => a.projectName.localeCompare(b.projectName, 'zh-Hant'));
 });
 
+const targetDenied = computed(() => !!target.projectId && !authorizedProjects.value.some(p => p.projectId === target.projectId));
+
 // 記住此裝置上次選擇的建案，下次開啟直接沿用
 const lastProjectId = useStorage('liff_inspection_calendar_last_project', '');
 watch(selectedProject, (v) => {
@@ -118,7 +126,7 @@ onMounted(async () => {
     await initializeLiff(LIFF_IDS.inspectionCalendar);
 
     if (!liff.isLoggedIn()) {
-      liff.login();
+      liff.login(target.projectId ? { redirectUri: bookingCalendarLoginRedirectUri(window.location.origin, target) } : undefined);
       return;
     }
 
@@ -130,7 +138,8 @@ onMounted(async () => {
     isBound.value = !!bound;
 
     if (isBound.value && authorizedProjects.value.length > 0) {
-      const remembered = authorizedProjects.value.find(p => p.projectId === lastProjectId.value);
+      const remembered = authorizedProjects.value.find(p => p.projectId === target.projectId)
+        || authorizedProjects.value.find(p => p.projectId === lastProjectId.value);
       selectedProject.value = remembered ? remembered.projectId : authorizedProjects.value[0].projectId;
     }
   } catch (error) {

@@ -3112,7 +3112,8 @@ export async function cancelAppointment(appointmentId, projectId, unitId, bookin
         unitId,
         bookingType,
         // notify（可選）: { toBooker: boolean, cc: [email] } — 後台勾選的取消通知信收件對象；不帶則沿用舊行為
-        ...(notify ? { notify } : {})
+        ...(notify ? { notify } : {}),
+        operatorName: (() => { try { return useUserStore().user?.name || null; } catch { return null; } })(), // 取消人，顯示在 LINE 通知
       }
     });
     return result.data;
@@ -10083,6 +10084,13 @@ export async function customerCareApi(payload) {
 /** 帳號申請與審核（functions/accountRequests）：請用 utils/accountRequest.js 的 applyCall、reviewCall */
 export async function accountRequestApi(payload) {
   const fn = httpsCallable(functions, 'accountRequestApi', { timeout: 65000 });
+  const result = await fn(payload);
+  return result.data;
+}
+
+/** 預約異動 LINE 通知設定（functions/bookingLineNotify）：請用 utils/bookingLineNotify.js 的 notifyCall */
+export async function bookingLineNotifyApi(payload) {
+  const fn = httpsCallable(functions, 'bookingLineNotifyApi', { timeout: 65000 });
   const result = await fn(payload);
   return result.data;
 }

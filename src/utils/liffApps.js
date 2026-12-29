@@ -47,6 +47,9 @@ const MY_HOME_PARAM = 'myHome';
 const APPLY_KIND_PARAM = 'applyKind';
 const APPLY_PROJECT_PARAM = 'applyProject';
 const REVIEW_PARAM = 'accountReview';
+// 預約異動通知的「查看預約」：liff.line.me/{inspectionCalendar}?bookingProject=…&booking=…（functions/bookingLineNotify/message.js 產生）
+const BOOKING_PROJECT_PARAM = 'bookingProject';
+const BOOKING_PARAM = 'booking';
 
 const withQuery = (path, query) => {
   const search = new URLSearchParams(Object.entries(query).filter(([, v]) => v)).toString();
@@ -77,6 +80,8 @@ export function findLiffLaunch(href) {
   if (review) return { liffId: LIFF_IDS.lineBinding, route: `/account-review/${encodeURIComponent(review.get(REVIEW_PARAM))}` };
   const apply = layerWith(layers, APPLY_KIND_PARAM);
   if (apply) return { liffId: LIFF_IDS.lineBinding, route: withQuery('/account-apply', { project: apply.get(APPLY_PROJECT_PARAM), kind: apply.get(APPLY_KIND_PARAM) }) };
+  const booking = layerWith(layers, BOOKING_PROJECT_PARAM);
+  if (booking) return { liffId: LIFF_IDS.inspectionCalendar, route: withQuery('/liffinspection-calendar', { project: booking.get(BOOKING_PROJECT_PARAM), booking: booking.get(BOOKING_PARAM) }) };
   const home = layerWith(layers, MY_HOME_PARAM);
   if (home) return { liffId: LIFF_IDS.form, route: withQuery(`/my-home/${encodeURIComponent(home.get(MY_HOME_PARAM))}`, { tab: home.get('tab'), unit: home.get('unit') }) };
   for (const url of layers) {
@@ -120,6 +125,9 @@ export const accountApplyUrl = ({ projectId, kind }) => withParams(new URL(`http
 export const accountApplyLoginRedirectUri = (origin, { projectId, kind }) => withParams(new URL('/?liff_path=line-binding', origin), { [APPLY_PROJECT_PARAM]: projectId, [APPLY_KIND_PARAM]: kind });
 export const accountReviewLoginRedirectUri = (origin, requestId) => withParams(new URL('/?liff_path=line-binding', origin), { [REVIEW_PARAM]: requestId });
 
+// 預約時間表的登入回跳網址
+export const bookingCalendarLoginRedirectUri = (origin, { projectId, bookingId }) => withParams(new URL('/?liff_path=liffinspection-calendar', origin), { [BOOKING_PROJECT_PARAM]: projectId, [BOOKING_PARAM]: bookingId });
+
 // App.vue 掛載時會依 liff_path 導頁；與目標不同（如共用 LIFF 的 Endpoint）時要改成目標路由，否則會被導回 Endpoint 頁
 const normalizeLiffPath = value => String(value || '').split('?')[0].replace(/^\/+|\/+$/g, '');
 
@@ -129,8 +137,9 @@ export function liffLaunchUrl(href, route) {
   const current = url.hash.replace(/^#/, '').split('?')[0];
   if (current.startsWith('/') && current !== '/') return null;
   url.hash = route;
+  // 路徑相同但目標帶 query（例如要開啟的預約）時也要改，否則 App.vue 導頁後 query 會不見
   if (url.searchParams.has('liff_path')
-    && normalizeLiffPath(url.searchParams.get('liff_path')) !== normalizeLiffPath(route)) {
+    && (route.includes('?') || normalizeLiffPath(url.searchParams.get('liff_path')) !== normalizeLiffPath(route))) {
     url.searchParams.set('liff_path', route.replace(/^\/+/, ''));
   }
   return url.toString();

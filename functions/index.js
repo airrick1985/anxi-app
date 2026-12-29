@@ -47,6 +47,7 @@ const LIGHT_MODULES = {
   './aiAvatar': ['aiAvatarAgent', 'aiAvatarAdmin'],
   './keepWarm': ['keepWarm'],
   './accountRequests': ['accountRequestApi'],
+  './bookingLineNotify': ['bookingLineNotify', 'bookingLineNotifyApi'],
 };
 const lightModule = Object.keys(LIGHT_MODULES).find(path => LIGHT_MODULES[path].includes(process.env.FUNCTION_TARGET));
 if (lightModule) {
@@ -16339,7 +16340,9 @@ async function _handleCancelBooking(data) {
     await db.runTransaction(async (transaction) => {
       transaction.update(docToCancel.ref, {
         status: "取消",
-        cancelledAt: Timestamp.now()
+        cancelledAt: Timestamp.now(),
+        cancelledSource: "customer", // 誰取消的（LINE 通知與後台查詢用）
+        cancelledByName: null
       });
     });
 
@@ -17910,7 +17913,7 @@ async function _handleAddAppointmentAdmin(data) {
           .where("bookingCode", "==", cancelBookingCode).where("projectId", "==", projectId).where("status", "==", "預約中");
         const oldSnapshot = await transaction.get(oldAppointmentsQuery);
         if (!oldSnapshot.empty) {
-          batchForTx.update(oldSnapshot.docs[0].ref, { status: "取消", cancelledAt: Timestamp.now() });
+          batchForTx.update(oldSnapshot.docs[0].ref, { status: "取消", cancelledAt: Timestamp.now(), cancelledSource: "admin", cancelledByName: newBookingData.createdByName || null });
           console.log(`[${functionName}] Transaction: Marked old booking ${cancelBookingCode} as cancelled.`);
         } else {
           console.warn(`[${functionName}] Transaction: Old booking code ${cancelBookingCode} not found or already cancelled.`);
@@ -18578,7 +18581,7 @@ async function _handleGetCancelNotifyRecipients(data) {
 async function _handleCancelAppointmentByAdmin(data) {
   // notify（可選）: { toBooker: boolean, cc: [email] } — 後台勾選的通知信收件對象。
   // 未帶 notify 時（如客戶端預約查詢頁）沿用舊行為：寄給預約人並副本給全部「驗屋系統信件副本」人員。
-  const { appointmentId, projectId, unitId, bookingType, notify } = data;
+  const { appointmentId, projectId, unitId, bookingType, notify, operatorName } = data;
   const functionName = `_handleCancelAppointmentByAdmin (ID: ${appointmentId})`;
 
   if (!appointmentId || !projectId || !unitId || !bookingType) {
@@ -18602,7 +18605,9 @@ async function _handleCancelAppointmentByAdmin(data) {
 
       transaction.update(appointmentRef, {
         status: "取消",
-        cancelledAt: Timestamp.now()
+        cancelledAt: Timestamp.now(),
+        cancelledSource: "admin",
+        cancelledByName: operatorName || null
       });
 
       const householdUpdatePayload = {};
@@ -29796,6 +29801,7 @@ const APPOINTMENT_EXCLUDED_KEYS = new Set([
   '_docId', 'id',
   'bookingMethodDetails',         // map with UUID keys; 由 display 版本展開
   'bookingMethodDetailsDisplay',  // 已展開為 _dynamic_*
+  'cancelledSource', 'cancelledByName', // 供 LINE 通知判斷取消人，不在同仁的表格增加欄位
 ]);
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31971,6 +31977,11 @@ exports.openScheduledBookingItems = bookingVisibility.openScheduledBookingItems;
 
 // 批次開放前一天與開放當下，預約總開關仍關閉時發 LINE 提醒。
 exports.bookingClosedReminder = require('./bookingClosedReminder').bookingClosedReminder;
+
+// 客戶預約、取消與後台修改時，依預約項目的設定以 LINE 通知同仁。
+const bookingLineNotify = require('./bookingLineNotify');
+exports.bookingLineNotify = bookingLineNotify.bookingLineNotify;
+exports.bookingLineNotifyApi = bookingLineNotify.bookingLineNotifyApi;
 
 // 常用函式暖機：減少登入、車位圖、驗屋預約的冷啟動等待
 exports.keepWarm = require('./keepWarm').keepWarm;

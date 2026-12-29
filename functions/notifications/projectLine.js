@@ -16,11 +16,11 @@ async function isFriend(token, lineId) {
   }
 }
 
-/** 發給一位收件人，回傳使用的帳號：'project' 建案帳號、'system' 系統通知帳號、'none' 兩邊都沒加好友，沒有發送 */
-async function sendTo(lineId, message, { projectToken, token, seed, push = pushLine, checkFriend = isFriend }) {
+/** 發給一位收件人，回傳使用的帳號：'project' 建案帳號、'system' 系統通知帳號、'none' 兩邊都沒加好友，沒有發送；silent：送達但手機不響 */
+async function sendTo(lineId, message, { projectToken, token, seed, silent = false, push = pushLine, checkFriend = isFriend }) {
   if (projectToken && await checkFriend(projectToken, lineId)) {
     try {
-      await push(projectToken, lineId, message, { retryKey: lineRetryKey(`${seed}|project|${lineId}`) });
+      await push(projectToken, lineId, message, { retryKey: lineRetryKey(`${seed}|project|${lineId}`), silent });
       return 'project';
     } catch (error) {
       // 沒有回應時可能其實已送達，不換帳號重發；LINE 明確拒絕（例如當月則數用完）才改用系統通知帳號
@@ -29,7 +29,7 @@ async function sendTo(lineId, message, { projectToken, token, seed, push = pushL
     }
   }
   if (await checkFriend(token, lineId) === false) return 'none';
-  await push(token, lineId, message, { retryKey: lineRetryKey(`${seed}|${lineId}`) });
+  await push(token, lineId, message, { retryKey: lineRetryKey(`${seed}|${lineId}`), silent });
   return 'system';
 }
 

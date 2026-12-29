@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
 import { isLeadLiffLaunch, readLeadReportId, legacyLeadReportRedirect, pendingLeadReportCallback } from '../../src/utils/leadReportLink.js';
-import { accountApplyLoginRedirectUri, accountApplyUrl, accountReviewLoginRedirectUri, careLoginRedirectUri, findLiffLaunch, liffLaunchUrl, myHomeLoginRedirectUri, paymentDueLoginRedirectUri, LIFF_IDS } from '../../src/utils/liffApps.js';
+import { accountApplyLoginRedirectUri, accountApplyUrl, accountReviewLoginRedirectUri, bookingCalendarLoginRedirectUri, careLoginRedirectUri, findLiffLaunch, liffLaunchUrl, myHomeLoginRedirectUri, paymentDueLoginRedirectUri, LIFF_IDS } from '../../src/utils/liffApps.js';
 
 // LINE 內開啟賞屋預約：實際 Endpoint + LIFF 放在 hash 的登入憑證（假值）
 const inClientLaunch = 'https://anxismart.com/?liff_path=viewing-reservation-entry#access_token=fake&context_token=fake&feature_token=fake&id_token=fake&client_id=2008257338';
@@ -50,6 +51,27 @@ test('外部瀏覽器、登入回跳、通知連結帶建案也能對到 LIFF ID
   ]) {
     assert.deepEqual(findLiffLaunch(href), { liffId, route }, href);
   }
+});
+
+test('預約異動通知的「查看預約」：各種開啟方式都帶到時間表，導頁後仍保留要開啟的預約', async () => {
+  const { bookingUrl } = createRequire(import.meta.url)('../../functions/bookingLineNotify/message.js');
+  const id = 'p1_261229-10-00-00_A1-12F+甲';
+  const link = new URL(bookingUrl('p1', id));
+  assert.equal(link.pathname.slice(1), '2008257338-o8grV0ZD'); // 正式的預約時間表 LIFF
+  const endpoint = 'https://anxismart.com/?liff_path=liffinspection-calendar';
+  const route = `/liffinspection-calendar?${new URLSearchParams({ project: 'p1', booking: id })}`;
+  for (const href of [
+    `${endpoint}&liff.state=${encodeURIComponent(link.search)}#access_token=fake&context_token=fake`, // LINE 內
+    `${endpoint}&${link.searchParams}`, // 二次轉址
+    `${bookingCalendarLoginRedirectUri('https://anxismart.com', { projectId: 'p1', bookingId: id })}&code=c&state=s`, // 外部瀏覽器登入後
+  ]) {
+    assert.deepEqual(findLiffLaunch(href), { liffId: LIFF_IDS.inspectionCalendar, route }, href);
+    const launched = new URL(liffLaunchUrl(href, route));
+    assert.equal(launched.hash, `#${route}`);
+    assert.equal(`/${launched.searchParams.get('liff_path')}`, route); // App.vue 依 liff_path 導頁
+  }
+  // 沒帶預約的一般開啟不變
+  assert.equal(new URL(liffLaunchUrl(`${endpoint}#access_token=x`, '/liffinspection-calendar')).searchParams.get('liff_path'), 'liffinspection-calendar');
 });
 
 test('非 LIFF 開啟、名單回報、未登記路由不在啟動時載入 SDK', () => {

@@ -290,12 +290,12 @@ function buildEmailHtml({ projectId, projectName, items, isTest = false }) {
 
 const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function pushLine(token, to, message, { retryKey, sleep = defaultSleep } = {}) {
+async function pushLine(token, to, message, { retryKey, silent = false, sleep = defaultSleep } = {}) {
   const headers = { Authorization: `Bearer ${token}` };
   if (retryKey) headers['X-Line-Retry-Key'] = retryKey;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await axios.post(LINE_PUSH_URL, { to, messages: [message] }, { headers, timeout: 10000 });
+      return await axios.post(LINE_PUSH_URL, { to, messages: [message], ...(silent ? { notificationDisabled: true } : {}) }, { headers, timeout: 10000 });
     } catch (error) {
       const status = error.response?.status;
       // 409：同一把金鑰先前已被接受，代表訊息已送達

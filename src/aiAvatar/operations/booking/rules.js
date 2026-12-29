@@ -8,6 +8,7 @@ import { runRows, sameValue, describeRow } from '@/aiAvatar/registry';
 import { MODE, tableColumns, slotToRow, newRow, rowToSlot, autoCapacity, normalizeSlots, planSave, datesBetween, weekdayOf } from '@/utils/batchQuotaTable';
 import { batchIssues, checkBatchQuota, countAssignedUnits } from '@/utils/batchQuotaHealth';
 import { systemClosedReason, toMs } from '@/utils/bookingSystemStatus';
+import { notifyCall } from '@/utils/bookingLineNotify';
 import {
   field, getField, after, changed, clone, listBy, readDoc, readProject, slotKey, toTaipeiDateStr,
   toMinute, fromMinute, findItem, activeItems, activeMethods, batchCodeOf,
@@ -723,6 +724,15 @@ function movePage(pages, [from, to]) {
   return next;
 }
 
+/** 項目改名時 LINE 通知設定跟著搬；失敗的回傳說明文字 */
+async function moveLineNotify(projectId, renames) {
+  const problems = [];
+  for (const [from, to] of renames) {
+    try { await notifyCall('rename', projectId, { from, to }); } catch (e) { problems.push(`「${to}」的 LINE 通知設定沒有搬過來：${e.message}`); }
+  }
+  return problems;
+}
+
 const menuOp = {
   async prepare({ items, projectId }) {
     const project = await readProject(projectId);
@@ -753,12 +763,14 @@ const menuOp = {
     let pages = project.pageSettingsByItem;
     const added = [];
     const renames = [];
+    const itemRenames = [];
     const applied = []; const failed = [];
     for (const row of rows) {
       const result = applyMenu(menu, row.data.item);
       if (result.blocked) { failed.push(`${row.title}：${result.blocked}`); continue; }
       menu = result.menu;
       added.push(...result.added);
+      if (result.rename) itemRenames.push(result.rename);
       if (result.rename && pages?.[result.rename[0]]) { renames.push(result.rename); pages = movePage(pages, result.rename); }
       applied.push(row.title);
     }
@@ -768,8 +780,9 @@ const menuOp = {
       const res = await markNewBookingItemsUnopened(projectId, { methods: [], subOptions: added });
       if (res.status !== 'success') failed.push(`新子項目同步到現有時段失敗：${res.message}`);
     }
+    failed.push(...await moveLineNotify(projectId, itemRenames));
     const permanent = rows.some(r => r.data.item.action.startsWith('永久'));
-    return { applied, failed, undo: permanent ? undefined : { before: original, after: menu, renames } };
+    return { applied, failed, undo: permanent ? undefined : { before: original, after: menu, renames, itemRenames } };
   },
   async undo({ undo, projectId }) {
     const project = await readProject(projectId);
@@ -777,7 +790,7 @@ const menuOp = {
     let pages = project.pageSettingsByItem;
     for (const [from, to] of [...undo.renames].reverse()) pages = movePage(pages, [to, from]);
     must(await updateProjectSettings(projectId, { bookingMenu: undo.before, ...(undo.renames.length ? { pageSettingsByItem: pages } : {}) }));
-    return { ok: true };
+    return report(await moveLineNotify(projectId, (undo.itemRenames || []).map(([from, to]) => [to, from]).reverse()));
   },
 };
 

@@ -1372,6 +1372,8 @@ const submitAdminBooking = async () => {
                   .filter(cf => dynamicFormData[cf.id])
                   .map(cf => ({ label: cf.label, value: dynamicFormData[cf.id] })),
                 appointmentDate: formStep2.appointmentDate ? format(formStep2.appointmentDate, 'yyyy-MM-dd') : null,
+                createdByName: userStore.user?.name || null,
+                lastModifiedByName: userStore.user?.name || null,
             },
            force: isAdminForcing.value, // ✓ 使用 isAdminForcing 的值
         };
