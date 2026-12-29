@@ -874,7 +874,7 @@
               </div>
             </div>
 
-            <div class="um-edit-main">
+            <div class="um-edit-main um-edit-main--list">
               <div class="mac-form-label um-label-first">
                 <span class="um-step">3</span><span>人員</span>
                 <span v-if="batchSelectedUsers.length > 0" class="um-label-note">已選 {{ batchSelectedUsers.length }}</span>
@@ -933,6 +933,22 @@
                 </label>
                 <div v-if="batchUserList.length === 0" class="mac-list-empty">找不到符合條件的人員</div>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 已選人員：放在名單外，勾選時名單不會跳動，也不受搜尋與篩選影響 -->
+        <div v-if="!batchResult && batchSelectedByCompany.length > 0" class="um-picked">
+          <div class="mac-sheet-label">已選人員 {{ batchSelectedUsers.length }}</div>
+          <div class="um-picked-list">
+            <div v-for="group in batchSelectedByCompany" :key="group.company" class="um-picked-row">
+              <span class="um-picked-company">{{ group.company }}</span>
+              <span class="um-picked-names">
+                <span v-for="u in group.users" :key="u.phone" class="um-picked-chip">
+                  {{ u.name }}
+                  <button type="button" :title="`移除 ${u.name}`" :aria-label="`移除 ${u.name}`" :disabled="batchSaving" @click="removeBatchUser(u.phone)"><v-icon size="14">mdi-close</v-icon></button>
+                </span>
+              </span>
             </div>
           </div>
         </div>
@@ -2798,6 +2814,27 @@ const selectAllBatchUsers = () => {
   batchSelectedUsers.value = Array.from(new Set([...batchSelectedUsers.value, ...selectable]));
 };
 
+// 已選人員依公司分組；沒設定公司的排最後
+const batchSelectedByCompany = computed(() => {
+  const picked = new Set(batchSelectedUsers.value);
+  const byCompany = new Map();
+  usersWithProjectData.value.filter(u => picked.has(u.phone)).forEach(u => {
+    const company = u.companyName || '';
+    if (!byCompany.has(company)) byCompany.set(company, []);
+    byCompany.get(company).push({ phone: u.phone, name: u.name || u.phone });
+  });
+  return [...byCompany]
+    .sort(([a], [b]) => (!a - !b) || a.localeCompare(b, 'zh-Hant'))
+    .map(([company, users]) => ({
+      company: company || '未設定公司',
+      users: users.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')),
+    }));
+});
+
+const removeBatchUser = (phone) => {
+  batchSelectedUsers.value = batchSelectedUsers.value.filter(p => p !== phone);
+};
+
 const handleBatchGrant = async () => {
   // 僅處理有勾選權限的建案；未勾任何權限的建案自動略過
   const projectTargets = batchProjects.value
@@ -3285,13 +3322,16 @@ const handleSendEmail = async () => {
 
 /* ----- 視窗 ----- */
 .um-sheet { display: flex; flex-direction: column; }
-.um-sheet--tall { height: min(86vh, 860px); }
+/* Vuetify 對話框卡片是 flex: 1 1 100%，會蓋掉 height 而變成由內容撐高；用 flex-basis 指定高度才有效（選擇器權重要高過 Vuetify） */
+.mac-sheet.um-sheet.um-sheet--tall { flex: 0 1 min(86vh, 860px); }
 .um-sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .um-sheet-pad { padding: 14px 16px 16px; }
 .um-sheet .mac-sheet-head .mac-sheet-close:disabled { opacity: 0.4; cursor: default; }
-.um-sheet--tall .um-sheet-body { overflow: hidden; }
+/* 內容區用 flex 撐滿，兩欄各自捲動（height: 100% 在這裡會變成內容高度而被裁掉） */
+.um-sheet--tall .um-sheet-body { display: flex; flex-direction: column; overflow: hidden; }
+.um-sheet--tall .um-edit { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
 
-.um-edit { display: grid; grid-template-columns: 340px minmax(0, 1fr); height: 100%; }
+.um-edit { display: grid; grid-template-columns: 340px minmax(0, 1fr); }
 .um-edit--even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .um-edit--single { grid-template-columns: minmax(0, 520px); justify-content: center; }
 .um-edit-side,
@@ -3351,6 +3391,31 @@ const handleSendEmail = async () => {
 .um-perm-grid--2 { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 
 /* 批次授權 */
+.um-edit-main--list { display: flex; flex-direction: column; overflow: hidden; }
+.um-edit-main--list > * { flex-shrink: 0; }
+.um-edit-main--list > .um-batch-users { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.um-picked { flex-shrink: 0; padding: 10px 16px; background: #fff; border-top: 1px solid rgba(0, 0, 0, 0.08); }
+.um-picked-list { max-height: 112px; overflow-y: auto; overscroll-behavior: contain; }
+.um-picked-row { display: flex; align-items: flex-start; gap: 10px; }
+.um-picked-row + .um-picked-row { margin-top: 6px; }
+.um-picked-company { flex: 0 0 150px; padding-top: 3px; font-size: 12.5px; color: #6e6e73; overflow-wrap: anywhere; }
+.um-picked-names { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.um-picked-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 24px;
+  padding: 2px 4px 2px 9px;
+  border-radius: 6px;
+  background: rgba(0, 113, 227, 0.1);
+  color: #0058b0;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.um-picked-chip button { display: inline-grid; place-content: center; width: 20px; height: 20px; border: 0; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
+.um-picked-chip button:hover:not(:disabled) { background: rgba(0, 113, 227, 0.16); }
+.um-picked-chip button:disabled { opacity: 0.4; cursor: default; }
 .um-batch-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 10px; }
 .um-batch-user { display: flex; align-items: center; gap: 10px; padding: 8px 14px; cursor: pointer; }
 .um-batch-user + .um-batch-user { border-top: 1px solid #ececf0; }
@@ -3426,7 +3491,7 @@ const handleSendEmail = async () => {
   .um-sheet--full .mac-sheet-head { min-height: 56px; padding-left: 58px; }
   .um-sheet--full .mac-sheet-foot { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
   .um-edit,
-  .um-edit--even { display: block; height: auto; }
+  .um-edit--even { display: block; }
   .um-edit-side,
   .um-edit-main { padding: 14px 12px 6px; overflow: visible; }
   .um-edit-side { border-right: 0; }
@@ -3439,6 +3504,12 @@ const handleSendEmail = async () => {
   .um-panel-head .mac-check { width: 20px; height: 20px; border-radius: 5px; }
   .um-panel-head { min-height: 48px; }
   .um-panel-name { font-size: 15px; }
+  .um-edit-main--list > .um-batch-users { overflow: hidden; overscroll-behavior: auto; }
+  .um-picked { padding: 10px 12px; }
+  .um-picked-list { max-height: 124px; }
+  .um-picked-company { flex-basis: 96px; }
+  .um-picked-chip { min-height: 30px; font-size: 14px; }
+  .um-picked-chip button { width: 26px; height: 26px; }
   .um-batch-user { padding: 10px 12px; }
   .um-batch-user-name { font-size: 15px; }
   .um-mail-grid { grid-template-columns: minmax(0, 1fr); }
