@@ -1,6 +1,6 @@
 <!-- 預約頁附件對照表：每列一個檔案、每欄一個預約項目，勾選＝客戶看得到；所有操作立即生效 -->
 <template>
-  <div class="bat" :class="{ 'is-dragging': dragging }" @dragenter.prevent="dragging = true" @dragover.prevent="dragging = true"
+  <div ref="rootEl" class="bat" :class="{ 'is-dragging': dragging }" @dragenter.prevent="dragging = true" @dragover.prevent="dragging = true"
     @dragleave="leaveDrag" @drop.prevent="dropFiles">
     <div class="bat-head">
       <span class="bat-title">附件</span>
@@ -136,8 +136,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, shallowRef } from 'vue';
-import { useDisplay } from 'vuetify';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue';
 import { fileTypeStyle, formatFileSize, isImageAttachment } from '@/utils/attachmentFile';
 import { ATTACHMENT_ACCEPT, attachmentState, nameError, splitName, uniqueName } from '@/utils/bookingAttachments';
 import { deleteBookingAttachment, editBookingAttachment, showBookingAttachment, uploadBookingAttachments } from '@/services/bookingAttachmentService';
@@ -149,8 +148,13 @@ const props = defineProps({
 });
 const emit = defineEmits(['change', 'message']); // change：最新的附件狀態；message：(文字, 顏色)
 
-const { width } = useDisplay();
-const narrow = computed(() => width.value < 760);
+// 可用寬度放不下整張表時改用卡片（左側選單會佔掉寬度，不能只看螢幕）；桌機項目太多時表格可橫向捲動
+const rootEl = ref(null);
+const width = ref(1000);
+const narrow = computed(() => width.value < Math.min(860, 300 + 84 * props.items.length));
+const observer = new ResizeObserver(([entry]) => { width.value = entry.contentRect.width; });
+onMounted(() => observer.observe(rootEl.value));
+onBeforeUnmount(() => observer.disconnect());
 
 const state = computed(() => attachmentState(props.settings));
 const library = computed(() => state.value.library);

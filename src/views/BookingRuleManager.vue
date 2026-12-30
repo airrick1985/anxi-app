@@ -1,12 +1,12 @@
 <template>
   <v-container fluid style="background-color: #f5f5f7;">
     <v-card>
-      <v-toolbar color="primary" density="compact">
+      <v-toolbar color="primary" density="compact" class="brm-bar">
 
-        <v-card-title class="d-flex align-center text-h5">
+        <v-card-title class="d-flex align-center text-h5 brm-title">
 
           <v-icon start>mdi-cogs</v-icon>
-          <span>驗屋預約系統管理：{{ projectName || '讀取中...' }}</span>
+          <span class="brm-title-text"><span>驗屋預約系統管理<i>：</i></span><span>{{ projectName || '讀取中...' }}</span></span>
           <v-spacer></v-spacer>
 
         </v-card-title>
@@ -269,1449 +269,363 @@
             </div>
           </v-window-item>
 
-          <v-window-item value="settings" class="settings-tab-content">
-            <div v-if="isSettingsLoading" class="d-flex justify-center align-center flex-grow-1 pa-10">
+          <v-window-item value="settings">
+            <div v-if="isSettingsLoading" class="d-flex justify-center pa-10">
               <v-progress-circular indeterminate color="primary"></v-progress-circular>
             </div>
 
-            <div v-else class="settings-form-container pa-4">
-              <v-tabs v-model="settingsSubTab" color="primary" class="mb-4">
-                <v-tab value="general">一般與狀態設定</v-tab>
-                <v-tab value="shared-page-settings">頁面LOGO及授權書設定</v-tab>
-                <v-tab value="content">預約頁面設定</v-tab>
-                <v-tab value="rules">預約選單與人員</v-tab>
-                <v-tab value="report-settings">驗屋報告上傳設定</v-tab>
-                <v-tab value="customer-messages">客戶回傳功能設定</v-tab>
-                <v-tab value="line-notify">LINE 通知</v-tab>
-              </v-tabs>
+            <div v-else class="mac-form bset">
+              <BookingSettingsNav v-model:section="settingsSection" :entries="settingsNav" />
+              <div class="bset-pane">
+                <main :key="settingsSection" class="bset-main">
+                  <BookingGeneralSettings v-if="settingsSection === 'general'" v-model:settings="projectSettings"
+                    :booking-url="bookingPageUrl" :is-admin="isAdmin" :system-saving="bookingSystemSaving"
+                    @toggle-system="toggleBookingSystem" @show-qr="showQrDialog = true" />
 
-              <v-form>
-                <v-window v-model="settingsSubTab" :touch="false">
-                  <!-- Tab 1: 一般與狀態設定 -->
-                  <v-window-item value="general" transition="fade-transition" reverse-transition="fade-transition">
-                    <!-- 預約頁面路徑顯示 -->
-                    <v-card variant="outlined" class="mb-6">
-                      <v-card-text>
-                        <div class="text-subtitle-2 font-weight-bold mb-2">{{ projectName }}-預約系統網址</div>
-                        <div class="d-flex align-center ga-2">
-                          <v-text-field :model-value="bookingPageUrl" variant="outlined" density="compact" readonly
-                            hide-details prepend-inner-icon="mdi-link-variant" bg-color="grey-lighten-4"
-                            class="flex-grow-1"></v-text-field>
-                          <v-btn color="primary" variant="tonal" prepend-icon="mdi-qrcode" @click="showQrDialog = true">
-                            產生網址 QR Code
-                          </v-btn>
-                        </div>
-                      </v-card-text>
-                    </v-card>
+                  <BookingLogoSettings v-else-if="settingsSection === 'logo'" v-model:settings="projectSettings" @upload="handleLogoUpload" />
 
-                    <v-card variant="outlined" class="mb-6">
-                      <v-card-text>
-                        <div class="d-flex align-center mb-4">
-                          <div class="flex-grow-1">
-                            <v-switch v-model="projectSettings.validateId" label="啟用驗證碼機制(身分證、手機末碼..驗證碼)" true-value="ON"
-                              false-value="OFF" color="primary" inset hide-details></v-switch>
-                            <div class="text-caption text-grey-darken-1 ml-4 mt-n2">
-                              啟用後，客戶在預約時需輸入與產權人相符的驗證碼，以免預約時戶別及產權人不符</div>
-                          </div>
-                        </div>
-                        <div class="d-flex align-center mb-6">
-                          <div class="flex-grow-1">
-                            <v-switch v-if="isAdmin" v-model="projectSettings.checkDuplicate" true-value="ON"
-                              false-value="OFF" color="primary" inset hide-details>
-                              <template v-slot:label>
-                                <v-icon color="amber-darken-2" class="mr-2">mdi-shield-crown-outline</v-icon>
-                                <span>檢查重複預約</span>
-                              </template>
-                            </v-switch>
-                            <div v-if="isAdmin" class="text-caption text-grey-darken-1 ml-4 mt-n2">
-                              啟用後，系統會檢查同一戶別、同一預約項目是否已有有效預約
-                            </div>
-                          </div>
-                        </div>
-
-                        <v-divider class="my-4"></v-divider>
-
-                        <div class="d-flex align-center">
-                          <div>
-                            <div class="text-h6 font-weight-bold">系統開放狀態</div>
-                            <div class="text-caption text-grey-darken-1">總開關必須開啟，排程設定才會生效</div>
-                          </div>
-                          <v-switch :model-value="projectSettings.isPublished"
-                            :label="projectSettings.isPublished ? '預約系統啟用中' : '預約系統已關閉'" color="success" hide-details
-                            inset :loading="bookingSystemSaving ? 'success' : false" :disabled="bookingSystemSaving"
-                            @update:model-value="toggleBookingSystem"></v-switch>
-                        </div>
-
-                        <v-divider class="my-4"></v-divider>
-
-                        <v-checkbox v-model="projectSettings.enableScheduledPublish" label="啟用定時開關預約系統" color="primary"
-                          hide-details class="mb-2" :disabled="!projectSettings.isPublished"></v-checkbox>
-
-                        <v-expand-transition>
-                          <div v-if="projectSettings.enableScheduledPublish">
-                            <v-row class="mt-2">
-                              <v-col cols="12" sm="6">
-                                <v-menu v-model="menuPublishStart" :close-on-content-click="false" location="bottom">
-                                  <template v-slot:activator="{ props }">
-                                    <v-text-field :model-value="formatDisplayDateTime(projectSettings.publishStartTime)"
-                                      label="自動開啟時間" prepend-inner-icon="mdi-calendar-clock" readonly v-bind="props"
-                                      variant="outlined" density="compact" clearable
-                                      @click:clear="projectSettings.publishStartTime = null"></v-text-field>
-                                  </template>
-                                  <v-card min-width="300">
-                                    <v-tabs v-model="activePickerTabPubStart" grow density="compact">
-                                      <v-tab :value="0">日期</v-tab>
-                                      <v-tab :value="1">時間</v-tab>
-                                    </v-tabs>
-                                    <v-window v-model="activePickerTabPubStart">
-                                      <v-window-item :value="0">
-                                        <v-date-picker v-model="tempPubStartDate" hide-header
-                                          @update:model-value="activePickerTabPubStart = 1"></v-date-picker>
-                                      </v-window-item>
-                                      <v-window-item :value="1">
-                                        <v-time-picker v-model="tempPubStartTime" format="24hr"></v-time-picker>
-                                      </v-window-item>
-                                    </v-window>
-                                    <v-card-actions>
-                                      <v-spacer></v-spacer>
-                                      <v-btn variant="text" @click="menuPublishStart = false">取消</v-btn>
-                                      <v-btn color="primary" @click="savePublishStartTime">確定</v-btn>
-                                    </v-card-actions>
-                                  </v-card>
-                                </v-menu>
-                              </v-col>
-
-                              <v-col cols="12" sm="6">
-                                <v-menu v-model="menuPublishEnd" :close-on-content-click="false" location="bottom">
-                                  <template v-slot:activator="{ props }">
-                                    <v-text-field :model-value="formatDisplayDateTime(projectSettings.publishEndTime)"
-                                      label="自動關閉時間" prepend-inner-icon="mdi-calendar-clock" readonly v-bind="props"
-                                      variant="outlined" density="compact" clearable
-                                      @click:clear="projectSettings.publishEndTime = null"></v-text-field>
-                                  </template>
-                                  <v-card min-width="300">
-                                    <v-tabs v-model="activePickerTabPubEnd" grow density="compact">
-                                      <v-tab :value="0">日期</v-tab>
-                                      <v-tab :value="1">時間</v-tab>
-                                    </v-tabs>
-                                    <v-window v-model="activePickerTabPubEnd">
-                                      <v-window-item :value="0">
-                                        <v-date-picker v-model="tempPubEndDate" hide-header
-                                          @update:model-value="activePickerTabPubEnd = 1"
-                                          :min="projectSettings.publishStartTime"></v-date-picker>
-                                      </v-window-item>
-                                      <v-window-item :value="1">
-                                        <v-time-picker v-model="tempPubEndTime" format="24hr"></v-time-picker>
-                                      </v-window-item>
-                                    </v-window>
-                                    <v-card-actions>
-                                      <v-spacer></v-spacer>
-                                      <v-btn variant="text" @click="menuPublishEnd = false">取消</v-btn>
-                                      <v-btn color="primary" @click="savePublishEndTime">確定</v-btn>
-                                    </v-card-actions>
-                                  </v-card>
-                                </v-menu>
-                              </v-col>
-                            </v-row>
-                            <div class="text-caption text-info mt-1">
-                              <v-icon icon="mdi-information-outline" size="x-small"></v-icon>
-                              若未設定時間，則以手動開關為主。
-                            </div>
-                          </div>
-                        </v-expand-transition>
-                      </v-card-text>
-                    </v-card>
-                    <div class="mb-4"></div>
-                  </v-window-item>
-
-                  <!-- Tab 2: 預約規則與人員 -->
-                  <v-window-item value="rules" transition="fade-transition" reverse-transition="fade-transition">
-
-                    <!-- NEW: Booking Menu Configuration (Parent-Child Structure) -->
-                    <div class="mb-4">
-                      <div class="d-flex align-center justify-space-between">
-                        <div>
-                          <p class="text-subtitle-1 font-weight-bold mb-2">預約選單設定 (項目 > 方式)</p>
-                        </div>
-                        <div class="d-flex align-center ga-2">
-                          <v-btn color="primary" size="small" prepend-icon="mdi-plus"
-                            @click="openEditBookingItemDialog()">新增預約項目</v-btn>
-                        </div>
+                  <template v-else-if="settingsSection === 'auth-letter'">
+                    <div class="bps-head">
+                      <span class="bps-title">驗屋授權書</span><span v-if="!isAdmin" class="mac-tag">僅供預覽</span><span class="bps-grow" />
+                      <div v-if="isAdmin" class="mac-form-seg" role="group" aria-label="編輯方式">
+                        <button v-for="mode in AUTH_LETTER_MODES" :key="mode.value" type="button" class="mac-form-seg-btn"
+                          :class="{ 'is-active': authLetterEditMode === mode.value }" :aria-pressed="authLetterEditMode === mode.value"
+                          @click="authLetterEditMode = mode.value">{{ mode.label }}</button>
                       </div>
                     </div>
-
-                    <div v-if="activeBookingMenu.length === 0 && deletedBookingMenu.length === 0"
-                      class="text-center text-grey pa-6 border rounded border-dashed mb-6">
-                      <v-icon size="48" color="grey-lighten-1" class="mb-2">mdi-file-tree</v-icon>
-                      <p>尚未建立預約選單結構，請點擊上方按鈕新增。</p>
-                    </div>
-
-                    <draggable v-if="activeBookingMenu.length > 0" v-model="activeBookingMenu" item-key="title"
-                      handle=".drag-handle" tag="v-expansion-panels"
-                      :component-data="{ variant: 'accordion', class: 'mb-6', modelValue: openBookingMenuPanel, 'onUpdate:modelValue': setOpenBookingMenuPanel }">
-                      <template #item="{ element: item, index: itemIndex }">
-                        <v-expansion-panel :value="item.title">
-                          <v-expansion-panel-title>
-                            <div class="d-flex align-center flex-grow-1">
-                              <!-- Drag Handle for item -->
-                              <v-icon class="drag-handle mr-3 cursor-move"
-                                color="grey">mdi-drag-horizontal-variant</v-icon>
-
-                              <v-icon color="primary" class="mr-3">mdi-folder-outline</v-icon>
-                              <span class="font-weight-bold mr-2">{{ item.title }}</span>
-                              <v-chip size="x-small" color="grey" variant="outlined" class="mr-2">{{item.methods ?
-                                item.methods.filter(m => !m.deleted).length : 0}} 種方式</v-chip>
-                              <v-btn icon variant="text" size="small" color="primary"
-                                @click.stop="openEditBookingItemDialog(item, itemIndex)" title="編輯項目名稱">
-                                <v-icon>mdi-pencil</v-icon>
-                              </v-btn>
-                              <v-btn icon variant="text" size="small" color="error"
-                                @click.stop="deleteBookingItem(itemIndex)" title="刪除項目">
-                                <v-icon>mdi-delete</v-icon>
-                              </v-btn>
-                            </div>
-                            <template v-slot:actions="{ expanded }">
-                              <v-icon :icon="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"></v-icon>
-                            </template>
-                          </v-expansion-panel-title>
-                          <v-expansion-panel-text>
-                            <div class="d-flex justify-start mb-2">
-                              <v-btn size="small" variant="tonal" color="secondary" prepend-icon="mdi-plus"
-                                @click="openEditMethodDialog(itemIndex)">新增選擇方式</v-btn>
-                            </div>
-
-                            <div v-if="!item.methods || item.methods.filter(m => !m.deleted).length === 0"
-                              class="text-center text-grey-darken-1 text-caption pa-4 bg-grey-lighten-5 rounded">
-                              此項目下尚未設定選擇方式
-                            </div>
-
-                            <draggable v-if="item.methods && item.methods.filter(m => !m.deleted).length > 0"
-                              :model-value="item.methods.filter(m => !m.deleted)"
-                              @update:model-value="(newVal) => { const deletedMethods = (item.methods || []).filter(m => m.deleted); item.methods = [...newVal, ...deletedMethods]; }"
-                              item-key="title" handle=".method-drag-handle" tag="v-list"
-                              :component-data="{ density: 'compact', class: 'bg-grey-lighten-5 rounded' }">
-                              <template #item="{ element: method, index: methodIndex }">
-                                <div>
-                                  <v-list-item class="py-0">
-                                    <div class="d-flex flex-column w-100 py-2">
-                                      <div class="d-flex align-center">
-                                        <!-- Method Drag Handle -->
-                                        <v-icon class="method-drag-handle mr-2 cursor-move" size="small"
-                                          color="grey">mdi-drag</v-icon>
-                                        <v-icon size="small" color="secondary"
-                                          class="mr-2">mdi-subdirectory-arrow-right</v-icon>
-
-                                        <span class="font-weight-medium mr-4 text-subtitle-2">{{ method.title }}</span>
-
-                                        <!-- Info Chips -->
-                                        <v-chip v-if="method.triggerAuthFlow" size="x-small" color="warning" class="mr-2"
-                                          variant="outlined">
-                                          需授權
-                                        </v-chip>
-                                        <v-chip v-if="method.customFields && method.customFields.length > 0"
-                                          size="x-small" color="info" class="mr-2" variant="tonal">
-                                          {{ method.customFields.length }} 欄位
-                                        </v-chip>
-                                        <v-chip v-if="method.subOptions && method.subOptions.length > 0"
-                                          size="x-small" color="success" variant="tonal">
-                                          {{ method.subOptions.length }} 子選項
-                                        </v-chip>
-
-                                        <!-- Action Buttons -->
-                                        <v-btn icon variant="text" size="x-small" color="primary" class="mr-1"
-                                          @click="openDynamicFieldsDialog(method, itemIndex, methodIndex)" title="設定額外欄位">
-                                          <v-icon>mdi-cog</v-icon>
-                                        </v-btn>
-                                        <v-btn icon variant="text" size="x-small" color="grey-darken-1" class="mr-1"
-                                          @click="openEditMethodDialog(itemIndex, method, methodIndex)" title="編輯方式名稱">
-                                          <v-icon>mdi-pencil</v-icon>
-                                        </v-btn>
-                                        <v-btn icon variant="text" size="x-small" color="error"
-                                          @click="deleteMethod(itemIndex, methodIndex)" title="刪除方式">
-                                          <v-icon>mdi-close</v-icon>
-                                        </v-btn>
-
-                                        <v-spacer></v-spacer>
-                                      </div>
-                                      <!-- Sub Options Display -->
-                                      <div v-if="method.subOptions && method.subOptions.length > 0" class="mt-2 ml-8">
-                                        <div class="text-caption text-grey-darken-1">
-                                          {{ method.subOptions.join(', ') }}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </v-list-item>
-                                  <v-divider v-if="methodIndex < item.methods.filter(m => !m.deleted).length - 1"
-                                    inset></v-divider>
-                                </div>
-                              </template>
-                            </draggable>
-
-                            <!-- 已刪除的方式列表 -->
-                            <div v-if="item.methods && item.methods.filter(m => m.deleted).length > 0" class="mt-3">
-                              <v-expansion-panels variant="accordion">
-                                <v-expansion-panel>
-                                  <v-expansion-panel-title class="py-2" style="min-height: auto;">
-                                    <v-icon size="small" color="grey" class="mr-2">mdi-delete-clock-outline</v-icon>
-                                    <span class="text-caption text-grey-darken-1">已刪除的方式 ({{item.methods.filter(m =>
-                                      m.deleted).length}})</span>
-                                  </v-expansion-panel-title>
-                                  <v-expansion-panel-text>
-                                    <v-list density="compact" class="bg-red-lighten-5 rounded">
-                                      <v-list-item v-for="(method, delMethodIdx) in item.methods.filter(m => m.deleted)"
-                                        :key="'del-' + method.title" class="py-1">
-                                        <div class="d-flex align-center w-100">
-                                          <v-icon size="small" color="grey"
-                                            class="mr-2">mdi-subdirectory-arrow-right</v-icon>
-                                          <span
-                                            class="text-decoration-line-through text-grey-darken-1 text-subtitle-2 mr-2">{{
-                                              method.title }}</span>
-                                          <v-chip size="x-small" color="grey" variant="tonal" class="mr-auto">
-                                            {{ method.deletedAt ? new Date(method.deletedAt).toLocaleDateString('zh-TW')
-                                              + ' 刪除' :
-                                              '已刪除' }}
-                                          </v-chip>
-                                          <v-btn icon variant="text" size="x-small" color="success"
-                                            @click="restoreMethod(itemIndex, delMethodIdx)" title="復原">
-                                            <v-icon>mdi-restore</v-icon>
-                                          </v-btn>
-                                          <v-btn icon variant="text" size="x-small" color="error"
-                                            @click="permanentlyDeleteMethod(itemIndex, delMethodIdx)" title="永久刪除">
-                                            <v-icon>mdi-delete-forever</v-icon>
-                                          </v-btn>
-                                        </div>
-                                      </v-list-item>
-                                    </v-list>
-                                  </v-expansion-panel-text>
-                                </v-expansion-panel>
-                              </v-expansion-panels>
-                            </div>
-                          </v-expansion-panel-text>
-                        </v-expansion-panel>
-                      </template>
-                    </draggable>
-
-                    <!-- 已刪除的預約項目區塊 -->
+                    <!-- ====== 模式 1：表單編輯（對一般用戶友善） ====== -->
                     <v-expand-transition>
-                      <div v-if="deletedBookingMenu.length > 0" class="mb-6">
-                        <v-card variant="outlined" color="error" class="border-dashed">
-                          <v-card-title class="d-flex align-center py-2 px-4 bg-red-lighten-5 cursor-pointer"
-                            @click="showDeletedItems = !showDeletedItems">
-                            <v-icon size="small" color="error" class="mr-2">mdi-delete-clock-outline</v-icon>
-                            <span class="text-subtitle-2 text-error">已刪除的預約項目 ({{ deletedBookingMenu.length }})</span>
-                            <v-spacer></v-spacer>
-                            <v-icon :icon="showDeletedItems ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="small"
-                              color="error"></v-icon>
-                          </v-card-title>
-                          <v-expand-transition>
-                            <v-card-text v-if="showDeletedItems" class="pa-2">
-                              <v-list density="compact">
-                                <v-list-item v-for="(item, delIdx) in deletedBookingMenu" :key="'deleted-' + item.title"
-                                  class="mb-1 rounded bg-red-lighten-5">
-                                  <div class="d-flex align-center w-100 py-1">
-                                    <v-icon color="grey" class="mr-2">mdi-folder-remove-outline</v-icon>
-                                    <div class="flex-grow-1">
-                                      <span class="text-decoration-line-through font-weight-bold text-grey-darken-1">{{
-                                        item.title
-                                        }}</span>
-                                      <div class="text-caption text-grey">
-                                        {{ item.methods ? item.methods.length : 0 }} 種方式
-                                        <span v-if="item.deletedAt"> · {{ new
-                                          Date(item.deletedAt).toLocaleDateString('zh-TW') }}
-                                          刪除</span>
-                                      </div>
-                                    </div>
-                                    <v-btn variant="tonal" size="small" color="success" prepend-icon="mdi-restore"
-                                      class="mr-2" @click="restoreBookingItem(delIdx)">復原</v-btn>
-                                    <v-btn variant="tonal" size="small" color="error" prepend-icon="mdi-delete-forever"
-                                      @click="permanentlyDeleteBookingItem(delIdx)">永久刪除</v-btn>
-                                  </div>
-                                </v-list-item>
-                              </v-list>
-                            </v-card-text>
-                          </v-expand-transition>
-                        </v-card>
+                      <div v-if="isAdmin && authLetterEditMode === 'form'">
+                        <div class="bps-note bset-auth-note"><strong class="auth-var-inline">黃底</strong>為自動帶入的資料，其餘文字直接點按修改</div>
+
+                        <!-- 可點按插入的變數工具列 -->
+                        <div class="bset-vars">
+                          <span class="bps-group-label">{{ activeAuthFieldPath ? '點選插入到游標位置' : '先點選欄位，再點選要插入的資料' }}</span>
+                          <button v-for="item in AUTH_LETTER_VARIABLES" :key="item.v" type="button" class="mac-btn mac-btn--sm" @mousedown.prevent
+                            @click="insertAuthVariable(item.v)">{{ item.v }}</button>
+                        </div>
+
+                        <!-- ========== WYSIWYG 文件樣式編輯器 ========== -->
+                        <!-- 以實際輸出寬度（794px）排版再等比縮放，讓編輯時的換行與最終輸出一致 -->
+                        <div class="auth-preview-stage">
+                        <FixedWidthScaler :width="AUTH_LETTER_OUTPUT_WIDTH">
+                        <div class="auth-letter-doc-editor">
+                          <!-- 頁首：Logo + 主標題 -->
+                          <header class="auth-doc-header">
+                            <img v-if="projectSettings.logoUrl" :src="projectSettings.logoUrl" class="auth-doc-logo" alt="Logo"
+                              :style="{ height: getAuthLogoHeightPx(projectSettings.logoSize) + 'px' }">
+                            <div v-else class="auth-doc-logo-placeholder">[ 建案 Logo ]</div>
+                            <h1 class="auth-doc-h1">驗屋授權書</h1>
+                          </header>
+
+                          <!-- 宣告文 -->
+                          <div class="auth-doc-section">
+                            <span class="auth-edit-tag">宣告文</span>
+                            <textarea v-model="authLetterFields.declaration"
+                              class="auth-doc-input auth-doc-textarea auth-doc-body"
+                              rows="3"
+                              placeholder="茲因本人 (委託人) {委託人姓名} 不克親自辦理..."
+                              @focus="(e) => handleAuthFieldFocus('declaration', e)"
+                              @input="autoResizeTextarea"></textarea>
+                          </div>
+
+                          <!-- 授權標的 -->
+                          <div class="auth-doc-section">
+                            <h3 class="auth-doc-h3">
+                              <span class="auth-edit-tag">標題</span>
+                              <input v-model="authLetterFields.subjectTitle"
+                                class="auth-doc-input auth-doc-h3-input"
+                                placeholder="授權標的"
+                                @focus="(e) => handleAuthFieldFocus('subjectTitle', e)" />
+                            </h3>
+                            <p class="auth-doc-p">建案：<strong class="auth-var-inline">{{ projectName || '測試建案' }}</strong></p>
+                            <p class="auth-doc-p">戶別：<strong class="auth-var-inline">A1-1</strong></p>
+                          </div>
+
+                          <!-- 授權範圍 -->
+                          <div class="auth-doc-section">
+                            <h3 class="auth-doc-h3">
+                              <span class="auth-edit-tag">標題</span>
+                              <input v-model="authLetterFields.scopeTitle"
+                                class="auth-doc-input auth-doc-h3-input"
+                                placeholder="授權範圍"
+                                @focus="(e) => handleAuthFieldFocus('scopeTitle', e)" />
+                            </h3>
+                            <span class="auth-edit-tag">內文</span>
+                            <textarea v-model="authLetterFields.scope"
+                              class="auth-doc-input auth-doc-textarea auth-doc-body"
+                              rows="3"
+                              placeholder="受託人得代理委託人全權處理上述房地產之驗屋、點交相關作業..."
+                              @focus="(e) => handleAuthFieldFocus('scope', e)"
+                              @input="autoResizeTextarea"></textarea>
+                          </div>
+
+                          <!-- 委託人 / 受託人 雙欄表格 -->
+                          <table class="auth-doc-table">
+                            <tbody>
+                            <tr>
+                              <!-- 委託人 (立書人) -->
+                              <td>
+                                <div class="auth-doc-cell-title">
+                                  <span class="auth-edit-tag">標題</span>
+                                  <input v-model="authLetterFields.principalTitle"
+                                    class="auth-doc-input auth-doc-cell-title-input"
+                                    placeholder="委託人 (立書人)"
+                                    @focus="(e) => handleAuthFieldFocus('principalTitle', e)" />
+                                </div>
+                                <!-- 可加入/移除的資料欄位：每列右側「移除」，移除後顯示於下方可加回 -->
+                                <template v-for="def in PRINCIPAL_FIELD_DEFS" :key="'p-' + def.key">
+                                  <p v-if="authLetterFields.principalFields[def.key] !== false" class="auth-doc-p auth-doc-row">
+                                    <input v-model="authLetterFields.principalLabels[def.key]"
+                                      class="auth-doc-input auth-doc-label-input"
+                                      :placeholder="def.label"
+                                      @focus="(e) => handleAuthFieldFocus('principalLabels.' + def.key, e)" />：<span class="auth-var-inline">{{ def.sample }}</span>
+                                    <v-btn icon="mdi-minus-circle-outline" size="x-small" variant="text" color="error"
+                                      class="auth-doc-row-remove" title="移除此欄位"
+                                      @click="toggleAuthLetterField('principalFields', def.key, false)"></v-btn>
+                                  </p>
+                                </template>
+                                <p class="auth-doc-p">
+                                  <input v-model="authLetterFields.principalLabels.signature"
+                                    class="auth-doc-input auth-doc-label-input"
+                                    placeholder="簽名"
+                                    @focus="(e) => handleAuthFieldFocus('principalLabels.signature', e)" />：
+                                </p>
+                                <div class="auth-doc-signature-box">[ 委託人簽名圖檔 ]</div>
+                                <div v-if="removedAuthFields('principalFields', PRINCIPAL_FIELD_DEFS).length" class="auth-doc-removed">
+                                  <span class="text-caption text-grey">已移除欄位（點選加回）：</span>
+                                  <v-chip v-for="def in removedAuthFields('principalFields', PRINCIPAL_FIELD_DEFS)" :key="'pr-' + def.key"
+                                    size="x-small" variant="tonal" color="primary" class="ma-1 cursor-pointer"
+                                    prepend-icon="mdi-plus" @click="toggleAuthLetterField('principalFields', def.key, true)">
+                                    {{ authLetterFields.principalLabels[def.key] || def.label }}
+                                  </v-chip>
+                                </div>
+                              </td>
+                              <!-- 受託人 -->
+                              <td>
+                                <div class="auth-doc-cell-title">
+                                  <span class="auth-edit-tag">標題</span>
+                                  <input v-model="authLetterFields.trusteeTitle"
+                                    class="auth-doc-input auth-doc-cell-title-input"
+                                    placeholder="受託人"
+                                    @focus="(e) => handleAuthFieldFocus('trusteeTitle', e)" />
+                                </div>
+                                <template v-for="def in TRUSTEE_FIELD_DEFS" :key="'t-' + def.key">
+                                  <p v-if="authLetterFields.trusteeFields[def.key] !== false" class="auth-doc-p auth-doc-row">
+                                    <input v-model="authLetterFields.trusteeLabels[def.key]"
+                                      class="auth-doc-input auth-doc-label-input"
+                                      :placeholder="def.label"
+                                      @focus="(e) => handleAuthFieldFocus('trusteeLabels.' + def.key, e)" />：<span class="auth-var-inline">{{ def.sample }}</span>
+                                    <v-btn icon="mdi-minus-circle-outline" size="x-small" variant="text" color="error"
+                                      class="auth-doc-row-remove" title="移除此欄位"
+                                      @click="toggleAuthLetterField('trusteeFields', def.key, false)"></v-btn>
+                                  </p>
+                                </template>
+                                <p class="auth-doc-p">
+                                  <input v-model="authLetterFields.trusteeLabels.signature"
+                                    class="auth-doc-input auth-doc-label-input"
+                                    placeholder="簽名"
+                                    @focus="(e) => handleAuthFieldFocus('trusteeLabels.signature', e)" />：
+                                </p>
+                                <div class="auth-doc-signature-box">[ 受託人簽名圖檔 ]</div>
+                                <div v-if="removedAuthFields('trusteeFields', TRUSTEE_FIELD_DEFS).length" class="auth-doc-removed">
+                                  <span class="text-caption text-grey">已移除欄位（點選加回）：</span>
+                                  <v-chip v-for="def in removedAuthFields('trusteeFields', TRUSTEE_FIELD_DEFS)" :key="'tr-' + def.key"
+                                    size="x-small" variant="tonal" color="primary" class="ma-1 cursor-pointer"
+                                    prepend-icon="mdi-plus" @click="toggleAuthLetterField('trusteeFields', def.key, true)">
+                                    {{ authLetterFields.trusteeLabels[def.key] || def.label }}
+                                  </v-chip>
+                                </div>
+                              </td>
+                            </tr>
+                            </tbody>
+                          </table>
+
+                          <!-- 結語 -->
+                          <footer class="auth-doc-footer">
+                            <p class="auth-doc-p">
+                              <input v-model="authLetterFields.closingPrefix"
+                                class="auth-doc-input auth-doc-footer-input"
+                                placeholder="此致"
+                                @focus="(e) => handleAuthFieldFocus('closingPrefix', e)" />
+                            </p>
+                            <p class="auth-doc-p">
+                              <strong>
+                                <input v-model="authLetterFields.closing"
+                                  class="auth-doc-input auth-doc-footer-input"
+                                  placeholder="{建案名稱} 專案團隊"
+                                  style="font-weight: bold;"
+                                  @focus="(e) => handleAuthFieldFocus('closing', e)" />
+                              </strong>
+                            </p>
+                            <p class="auth-doc-p">
+                              <input v-model="authLetterFields.dateLabel"
+                                class="auth-doc-input auth-doc-footer-input"
+                                placeholder="日期"
+                                style="max-width: 80px;"
+                                @focus="(e) => handleAuthFieldFocus('dateLabel', e)" />：<span class="auth-var-inline">{{ todayMinguoSample }}</span>
+                            </p>
+                          </footer>
+                        </div>
+                        </FixedWidthScaler>
+                        </div>
+
+
+                        <div class="bset-actions mt-3"><button type="button" class="mac-btn" @click="loadDefaultAuthLetterTemplate">還原系統預設範本</button></div>
                       </div>
                     </v-expand-transition>
 
-                    <div v-if="false">
-                      <!-- Hidden Legacy Fields (Keep for logic safety until full migration confirmed) -->
-                      <v-combobox v-model="projectSettings.bookingTypes" label="預約項目 (Legacy)" multiple
-                        chips></v-combobox>
-                      <v-combobox v-model="projectSettings.bookingMethodOptions" label="選擇方式 (Legacy)" multiple
-                        chips></v-combobox>
-                    </div>
+                    <!-- ====== 模式 2：HTML 原始碼編輯（進階使用者） ====== -->
+                    <v-expand-transition>
+                      <div v-if="isAdmin && authLetterEditMode === 'html'">
 
-                    <!-- Dialog: Add/Edit Booking Item -->
-                    <v-dialog v-model="isBookingItemDialogVisible" max-width="400px">
-                      <v-card>
-                        <v-card-title class="bg-primary text-white">
-                          {{ editedBookingItemIndex === -1 ? '新增預約項目' : '編輯預約項目' }}
-                        </v-card-title>
-                        <v-card-text class="pa-4">
-                          <v-text-field v-model="editedBookingItemTitle" label="項目名稱" placeholder="例如：初驗、複驗"
-                            variant="outlined" autofocus @keyup.enter="saveBookingItem"></v-text-field>
-                        </v-card-text>
-                        <v-card-actions class="pa-4">
-                          <v-spacer></v-spacer>
-                          <v-btn variant="text" @click="isBookingItemDialogVisible = false">取消</v-btn>
-                          <v-btn color="primary" variant="elevated" @click="saveBookingItem"
-                            :disabled="!editedBookingItemTitle">確認</v-btn>
-                        </v-card-actions>
-                      </v-card>
-                    </v-dialog>
-
-                    <!-- Dialog: Add/Edit Method -->
-                    <v-dialog v-model="isMethodDialogVisible" max-width="400px">
-                      <v-card>
-                        <v-card-title class="bg-secondary text-white d-flex align-center">
-                          <v-icon start size="small">mdi-folder-outline</v-icon>
-                          <span class="mr-1">{{ editedMethodParentTitle }}</span>
-                          <span class="text-body-2 opacity-80">› {{ editedMethodIndex === -1 ? '新增選擇方式' : '編輯選擇方式' }}</span>
-                        </v-card-title>
-                        <v-card-text class="pa-4">
-                          <v-text-field v-model="editedMethodTitle" label="方式名稱"
-                            variant="outlined"></v-text-field>
-
-
-
-                          <div class="mt-4">
-                            <div class="text-caption text-grey-darken-1 mb-2">常用建議 (點擊帶入)：</div>
-                            <v-chip-group column>
-                              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '屋主自驗'">屋主自驗</v-chip>
-                              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '委託代驗'">委託代驗</v-chip>
-                              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '授權驗屋'">授權驗屋</v-chip>
-                              <v-chip size="small" variant="outlined"
-                                @click="editedMethodTitle = '設計師陪驗'">設計師陪驗</v-chip>
-                              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '不貸款'">不貸款</v-chip>
-                              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '自覓銀行'">自覓銀行</v-chip>
-                            </v-chip-group>
-                          </div>
-                          <v-switch v-model="editedMethodTriggerAuth" label="啟用授權/委託流程" color="warning" hide-details
-                            density="compact" class="mb-2" inset>
-                            <template v-slot:label>
-                              <div>
-                                <div class="font-weight-bold">啟用授權/委託流程</div>
-                                <div class="text-caption">使用者選擇此方式時將觸發「授權委託書」簽署流程。</div>
-                              </div>
-                            </template>
-                          </v-switch>
-
-                          <v-expand-transition>
-                            <div v-if="editedMethodTriggerAuth" class="pl-4 border-s-md" style="border-color: #eee;">
-                              <v-switch v-model="editedMethodAskPresence" label="詢問客戶本人是否到場 (選「否」才觸發)" color="info"
-                                hide-details density="compact" class="mt-0 mb-2" inset>
-                                <template v-slot:label>
-                                  <div>
-                                    <div class="font-weight-bold">詢問客戶本人是否到場</div>
-                                    <div class="text-caption">
-                                      開啟時，詢問本人是否到場，不到場才進行授權流程
-                                      關閉時，不詢問本人是否到場，直接進行授權流程
-                                    </div>
-                                  </div>
-                                </template>
-                              </v-switch>
-                            </div>
-                          </v-expand-transition>
-
-                          <!-- 新增：子選項設定 -->
-                          <v-divider class="my-4"></v-divider>
-                          <div class="text-subtitle-2 font-weight-bold mb-2">子選項設定 (選填)</div>
-                          <div class="text-caption text-grey-darken-1 mb-2">
-                            若需讓客戶在選擇此方式後進一步選擇項目（例如：填寫需貸款後，需進一步選擇台灣銀行、土地銀行等），請在此設定。輸入項目後按下 Enter 新增。
-                          </div>
-                          <v-combobox v-model="editedMethodSubOptions" label="子選單項目 (按 Enter 新增多筆)" multiple chips closable-chips clearable variant="outlined" density="compact"></v-combobox>
-
-                        </v-card-text>
-                        <v-card-actions class="pa-4">
-                          <v-spacer></v-spacer>
-                          <v-btn variant="text" @click="isMethodDialogVisible = false">取消</v-btn>
-                          <v-btn color="secondary" variant="elevated" @click="saveMethod"
-                            :disabled="!editedMethodTitle">確認</v-btn>
-                        </v-card-actions>
-                      </v-card>
-                    </v-dialog>
-
-                    <!-- Dialog: Dynamic Fields Editor -->
-                    <v-dialog v-model="isDynamicFieldsDialogVisible" max-width="800px" persistent>
-                      <v-card>
-                        <v-card-title class="bg-info text-white">
-                          設定額外欄位：{{ currentConfiguringMethod }}
-                        </v-card-title>
-                        <v-card-text class="pa-4" style="max-height: 70vh; overflow-y: auto;">
-                          <div class="mb-4 text-caption text-grey-darken-1">
-                            在此設定使用者選擇此方式後，需填寫的額外資訊 (例如：代驗公司名稱、銀行及分行、承辦人電話等)。
-                          </div>
-                          <DynamicFieldEditor v-model:fields="tempDynamicFields" />
-                        </v-card-text>
-                        <v-card-actions class="pa-4 border-t">
-                          <v-spacer></v-spacer>
-                          <v-btn variant="text" @click="isDynamicFieldsDialogVisible = false">取消</v-btn>
-                          <v-btn color="info" variant="elevated" @click="saveDynamicFieldsConfig"
-                            :loading="isSavingDynamicFields">暫存設定</v-btn>
-                        </v-card-actions>
-                      </v-card>
-                    </v-dialog>
-
-                    <v-combobox v-model="projectSettings.inspectionStaff" label="編輯人員" multiple chips closable-chips
-                      variant="outlined" density="compact" hint="在此新增修改工作人員" persistent-hint
-                      class="mt-6 mb-6"></v-combobox>
-
-                    <v-divider class="my-6"></v-divider>
-
-                    <!-- NEW: Capacity Groups Configuration -->
-                    <div class="mb-4">
-                      <div class="d-flex align-center justify-space-between mb-2">
-                        <p class="text-subtitle-1 font-weight-bold mb-0">預約名額計算群組設定</p>
-                        <v-btn color="primary" size="small" prepend-icon="mdi-plus"
-                          @click="addCapacityGroup">新增群組</v-btn>
-                      </div>
-                      <p class="text-caption text-grey-darken-1 mb-4">
-                        在此設定哪些預約項目的名額要「合併計算」。例如：設定一個群組包含【初驗、複驗】，代表這兩者在同一時段會共用名額上限。未加入任何群組的項目，將預設為**獨立計算**名額。
-                      </p>
-
-                      <div
-                        v-if="!projectSettings.bookingCapacityGroups || projectSettings.bookingCapacityGroups.length === 0"
-                        class="text-center text-grey pa-6 border rounded border-dashed">
-                        <v-icon size="40" color="grey-lighten-1" class="mb-2">mdi-account-group-outline</v-icon>
-                        <p>目前所有預約項目皆為「獨立計算」名額</p>
-                      </div>
-
-                      <div v-else class="d-flex flex-column gap-3">
-                        <v-card v-for="(group, groupIndex) in projectSettings.bookingCapacityGroups" :key="groupIndex"
-                          variant="outlined" class="bg-grey-lighten-5">
-                          <v-card-title class="d-flex align-center py-2 text-subtitle-2">
-                            <v-icon size="small" class="mr-2" color="primary">mdi-set-merge</v-icon>
-                            群組 {{ groupIndex + 1 }}
-                            <v-spacer></v-spacer>
-                            <v-btn icon="mdi-delete" variant="text" size="small" color="error"
-                              @click="removeCapacityGroup(groupIndex)"></v-btn>
-                          </v-card-title>
-                          <v-divider></v-divider>
-                          <v-card-text class="pa-3">
-                            <v-combobox v-model="projectSettings.bookingCapacityGroups[groupIndex].types"
-                              :items="availableBookingTypes" label="選擇要合併計算的預約項目" multiple chips closable-chips
-                              variant="outlined" density="compact" hide-details></v-combobox>
-                          </v-card-text>
-                        </v-card>
-                      </div>
-                    </div>
-
-                    <div class="mb-4"></div>
-                  </v-window-item>
-
-                  <!-- 新增 Tab: 頁面LOGO及授權書設定 -->
-                  <v-window-item value="shared-page-settings" transition="fade-transition"
-                    reverse-transition="fade-transition">
-
-                    <p class="text-subtitle-1 font-weight-bold mb-2">預約系統首頁Logo上傳</p>
-                    <div class="text-caption text-grey mb-2">建議尺寸 1800*500px</div>
-                    <v-sheet border rounded class="pa-4 text-center">
-                      <!-- 預覽：模擬預約頁面頂部的實際呈現效果 -->
-                      <div class="text-caption text-grey mb-1 text-left">預約頁面呈現預覽（依所選尺寸即時更新）：</div>
-                      <div class="logo-preview-bar mb-4">
-                        <img v-if="projectSettings.logoUrl" :src="projectSettings.logoUrl"
-                          :class="['logo-preview-img', 'logo-preview-img--' + (projectSettings.logoSize || 'medium')]"
-                          alt="Logo 預覽">
-                        <span v-else class="text-grey-darken-1">尚未上傳 LOGO（圖片檔案大小請勿超過 1MB）</span>
-                      </div>
-
-                      <!-- LOGO 顯示尺寸設定 -->
-                      <div class="d-flex align-center justify-center flex-wrap mb-1">
-                        <span class="text-body-2 mr-3 font-weight-medium">LOGO 顯示尺寸：</span>
-                        <v-btn-toggle v-model="projectSettings.logoSize" mandatory color="primary"
-                          variant="outlined" density="comfortable">
-                          <v-btn value="small">小</v-btn>
-                          <v-btn value="medium">中</v-btn>
-                          <v-btn value="large">大</v-btn>
-                          <v-btn value="xlarge">特大</v-btn>
-                          <v-btn value="xxlarge">超大</v-btn>
-                        </v-btn-toggle>
-                      </div>
-                      <div class="text-caption text-grey mb-4">
-                        小：40px / 中：56px / 大：80px / 特大：110px / 超大：140px（高度），依原圖等比縮放不變形，超寬橫式圖會依螢幕寬度自動縮小；設定後請按「儲存設定」生效。
-                      </div>
-
-                      <v-file-input label="選擇 Logo 圖片" accept="image/*" variant="outlined" density="compact"
-                        prepend-icon="mdi-camera" hide-details @change="handleLogoUpload"></v-file-input>
-                    </v-sheet>
-
-                    <v-divider class="my-6"></v-divider>
-
-                    <!-- 驗屋授權書範本編輯器 -->
-                    <v-card variant="outlined" class="mb-6">
-                      <v-card-text>
-                        <div class="d-flex align-center justify-space-between mb-4">
-                          <div>
-                            <div class="text-subtitle-1 font-weight-bold d-flex align-center">
-                              <v-icon start color="teal">mdi-file-document-edit-outline</v-icon>
-                              驗屋授權書格式設定
-                              <v-chip v-if="!isAdmin" size="x-small" color="grey" variant="flat"
-                                class="ml-2 text-white">
-                                <v-icon start size="x-small">mdi-eye-lock-outline</v-icon>
-                                僅供預覽
-                              </v-chip>
-                            </div>
-                            <div class="text-caption text-grey-darken-1">
-                              {{ isAdmin ? '設定受託人簽署時所看到的授權書內容與版面配置。' : '以下為目前授權書範本的預覽，如需修改請聯繫系統管理員。' }}
-                            </div>
-                          </div>
-                          <!-- 管理員：三段式切換按鈕 -->
-                          <v-btn-toggle v-if="isAdmin" v-model="authLetterEditMode" mandatory density="compact"
-                            color="primary" variant="outlined">
-                            <v-btn value="form" prepend-icon="mdi-form-textbox">表單編輯</v-btn>
-                            <v-btn value="html" prepend-icon="mdi-code-tags">HTML 原始碼</v-btn>
-                            <v-btn value="preview" prepend-icon="mdi-eye">預覽</v-btn>
-                          </v-btn-toggle>
+                        <div class="bset-vars">
+                          <button v-for="item in AUTH_LETTER_VARIABLES" :key="item.v" type="button" class="mac-btn mac-btn--sm" @mousedown.prevent
+                            @click="insertAuthVariable(item.v)">{{ item.v }}</button>
                         </div>
-
-                        <!-- ====== 模式 1：表單編輯（對一般用戶友善） ====== -->
-                        <v-expand-transition>
-                          <div v-if="isAdmin && authLetterEditMode === 'form'">
-                            <v-alert type="info" variant="tonal" density="compact" class="mb-4" closable>
-                              <v-icon start size="small">mdi-lightbulb-outline</v-icon>
-                              下方為「所見即所得」編輯區，排版即為最終預覽結果。
-                              <strong class="auth-var-inline mx-1" style="background:#fef3c7;">黃底</strong>區塊為動態變數的範例值（不可編輯），
-                              其餘文字、區段標題、欄位標籤皆可直接點按修改；委託人／受託人資料列可按右側 <v-icon size="x-small" color="error">mdi-minus-circle-outline</v-icon> 移除、於下方加回（簽名列為必要欄位）。
-                              所有修改會即時同步至範本，完成後請按頁面下方「儲存設定」。
-                            </v-alert>
-
-                            <!-- 可點按插入的變數工具列 -->
-                            <v-sheet border rounded class="pa-3 mb-4" color="grey-lighten-5">
-                              <div class="d-flex flex-wrap align-center gap-2 mb-2">
-                                <v-icon size="small" color="primary">mdi-variable</v-icon>
-                                <span class="text-caption font-weight-medium">可用變數（點選欄位後再點變數即可插入游標位置）</span>
-                                <v-spacer></v-spacer>
-                                <span v-if="activeAuthFieldPath" class="text-caption text-success">
-                                  <v-icon size="x-small" color="success">mdi-cursor-text</v-icon>
-                                  目前作用欄位：{{ activeAuthFieldPath }}
-                                </span>
-                                <span v-else class="text-caption text-grey">尚未點選欄位</span>
-                              </div>
-                              <div class="d-flex flex-wrap gap-1">
-                                <v-chip v-for="item in AUTH_LETTER_VARIABLES" :key="item.v" size="small"
-                                  variant="tonal" :color="item.color" class="cursor-pointer"
-                                  @mousedown.prevent @click="insertAuthVariable(item.v)">
-                                  <v-icon start size="x-small">mdi-plus</v-icon>{{ item.v }}
-                                </v-chip>
-                              </div>
-                            </v-sheet>
-
-                            <!-- ========== WYSIWYG 文件樣式編輯器 ========== -->
-                            <!-- 以實際輸出寬度（794px）排版再等比縮放，讓編輯時的換行與最終輸出一致 -->
-                            <div class="auth-preview-stage">
-                            <FixedWidthScaler :width="AUTH_LETTER_OUTPUT_WIDTH" @scale="authEditorScale = $event">
-                            <div class="auth-letter-doc-editor">
-                              <!-- 頁首：Logo + 主標題 -->
-                              <header class="auth-doc-header">
-                                <img v-if="projectSettings.logoUrl" :src="projectSettings.logoUrl" class="auth-doc-logo" alt="Logo"
-                                  :style="{ height: getAuthLogoHeightPx(projectSettings.logoSize) + 'px' }">
-                                <div v-else class="auth-doc-logo-placeholder">[ 建案 Logo ]</div>
-                                <h1 class="auth-doc-h1">驗屋授權書</h1>
-                              </header>
-
-                              <!-- 宣告文 -->
-                              <div class="auth-doc-section">
-                                <span class="auth-edit-tag">宣告文</span>
-                                <textarea v-model="authLetterFields.declaration"
-                                  class="auth-doc-input auth-doc-textarea auth-doc-body"
-                                  rows="3"
-                                  placeholder="茲因本人 (委託人) {委託人姓名} 不克親自辦理..."
-                                  @focus="(e) => handleAuthFieldFocus('declaration', e)"
-                                  @input="autoResizeTextarea"></textarea>
-                              </div>
-
-                              <!-- 授權標的 -->
-                              <div class="auth-doc-section">
-                                <h3 class="auth-doc-h3">
-                                  <span class="auth-edit-tag">標題</span>
-                                  <input v-model="authLetterFields.subjectTitle"
-                                    class="auth-doc-input auth-doc-h3-input"
-                                    placeholder="授權標的"
-                                    @focus="(e) => handleAuthFieldFocus('subjectTitle', e)" />
-                                </h3>
-                                <p class="auth-doc-p">建案：<strong class="auth-var-inline">{{ projectName || '測試建案' }}</strong></p>
-                                <p class="auth-doc-p">戶別：<strong class="auth-var-inline">A1-1</strong></p>
-                              </div>
-
-                              <!-- 授權範圍 -->
-                              <div class="auth-doc-section">
-                                <h3 class="auth-doc-h3">
-                                  <span class="auth-edit-tag">標題</span>
-                                  <input v-model="authLetterFields.scopeTitle"
-                                    class="auth-doc-input auth-doc-h3-input"
-                                    placeholder="授權範圍"
-                                    @focus="(e) => handleAuthFieldFocus('scopeTitle', e)" />
-                                </h3>
-                                <span class="auth-edit-tag">內文</span>
-                                <textarea v-model="authLetterFields.scope"
-                                  class="auth-doc-input auth-doc-textarea auth-doc-body"
-                                  rows="3"
-                                  placeholder="受託人得代理委託人全權處理上述房地產之驗屋、點交相關作業..."
-                                  @focus="(e) => handleAuthFieldFocus('scope', e)"
-                                  @input="autoResizeTextarea"></textarea>
-                              </div>
-
-                              <!-- 委託人 / 受託人 雙欄表格 -->
-                              <table class="auth-doc-table">
-                                <tbody>
-                                <tr>
-                                  <!-- 委託人 (立書人) -->
-                                  <td>
-                                    <div class="auth-doc-cell-title">
-                                      <span class="auth-edit-tag">標題</span>
-                                      <input v-model="authLetterFields.principalTitle"
-                                        class="auth-doc-input auth-doc-cell-title-input"
-                                        placeholder="委託人 (立書人)"
-                                        @focus="(e) => handleAuthFieldFocus('principalTitle', e)" />
-                                    </div>
-                                    <!-- 可加入/移除的資料欄位：每列右側「移除」，移除後顯示於下方可加回 -->
-                                    <template v-for="def in PRINCIPAL_FIELD_DEFS" :key="'p-' + def.key">
-                                      <p v-if="authLetterFields.principalFields[def.key] !== false" class="auth-doc-p auth-doc-row">
-                                        <input v-model="authLetterFields.principalLabels[def.key]"
-                                          class="auth-doc-input auth-doc-label-input"
-                                          :placeholder="def.label"
-                                          @focus="(e) => handleAuthFieldFocus('principalLabels.' + def.key, e)" />：<span class="auth-var-inline">{{ def.sample }}</span>
-                                        <v-btn icon="mdi-minus-circle-outline" size="x-small" variant="text" color="error"
-                                          class="auth-doc-row-remove" title="移除此欄位"
-                                          @click="toggleAuthLetterField('principalFields', def.key, false)"></v-btn>
-                                      </p>
-                                    </template>
-                                    <p class="auth-doc-p">
-                                      <input v-model="authLetterFields.principalLabels.signature"
-                                        class="auth-doc-input auth-doc-label-input"
-                                        placeholder="簽名"
-                                        @focus="(e) => handleAuthFieldFocus('principalLabels.signature', e)" />：
-                                    </p>
-                                    <div class="auth-doc-signature-box">[ 委託人簽名圖檔 ]</div>
-                                    <div v-if="removedAuthFields('principalFields', PRINCIPAL_FIELD_DEFS).length" class="auth-doc-removed">
-                                      <span class="text-caption text-grey">已移除欄位（點選加回）：</span>
-                                      <v-chip v-for="def in removedAuthFields('principalFields', PRINCIPAL_FIELD_DEFS)" :key="'pr-' + def.key"
-                                        size="x-small" variant="tonal" color="primary" class="ma-1 cursor-pointer"
-                                        prepend-icon="mdi-plus" @click="toggleAuthLetterField('principalFields', def.key, true)">
-                                        {{ authLetterFields.principalLabels[def.key] || def.label }}
-                                      </v-chip>
-                                    </div>
-                                  </td>
-                                  <!-- 受託人 -->
-                                  <td>
-                                    <div class="auth-doc-cell-title">
-                                      <span class="auth-edit-tag">標題</span>
-                                      <input v-model="authLetterFields.trusteeTitle"
-                                        class="auth-doc-input auth-doc-cell-title-input"
-                                        placeholder="受託人"
-                                        @focus="(e) => handleAuthFieldFocus('trusteeTitle', e)" />
-                                    </div>
-                                    <template v-for="def in TRUSTEE_FIELD_DEFS" :key="'t-' + def.key">
-                                      <p v-if="authLetterFields.trusteeFields[def.key] !== false" class="auth-doc-p auth-doc-row">
-                                        <input v-model="authLetterFields.trusteeLabels[def.key]"
-                                          class="auth-doc-input auth-doc-label-input"
-                                          :placeholder="def.label"
-                                          @focus="(e) => handleAuthFieldFocus('trusteeLabels.' + def.key, e)" />：<span class="auth-var-inline">{{ def.sample }}</span>
-                                        <v-btn icon="mdi-minus-circle-outline" size="x-small" variant="text" color="error"
-                                          class="auth-doc-row-remove" title="移除此欄位"
-                                          @click="toggleAuthLetterField('trusteeFields', def.key, false)"></v-btn>
-                                      </p>
-                                    </template>
-                                    <p class="auth-doc-p">
-                                      <input v-model="authLetterFields.trusteeLabels.signature"
-                                        class="auth-doc-input auth-doc-label-input"
-                                        placeholder="簽名"
-                                        @focus="(e) => handleAuthFieldFocus('trusteeLabels.signature', e)" />：
-                                    </p>
-                                    <div class="auth-doc-signature-box">[ 受託人簽名圖檔 ]</div>
-                                    <div v-if="removedAuthFields('trusteeFields', TRUSTEE_FIELD_DEFS).length" class="auth-doc-removed">
-                                      <span class="text-caption text-grey">已移除欄位（點選加回）：</span>
-                                      <v-chip v-for="def in removedAuthFields('trusteeFields', TRUSTEE_FIELD_DEFS)" :key="'tr-' + def.key"
-                                        size="x-small" variant="tonal" color="primary" class="ma-1 cursor-pointer"
-                                        prepend-icon="mdi-plus" @click="toggleAuthLetterField('trusteeFields', def.key, true)">
-                                        {{ authLetterFields.trusteeLabels[def.key] || def.label }}
-                                      </v-chip>
-                                    </div>
-                                  </td>
-                                </tr>
-                                </tbody>
-                              </table>
-
-                              <!-- 結語 -->
-                              <footer class="auth-doc-footer">
-                                <p class="auth-doc-p">
-                                  <input v-model="authLetterFields.closingPrefix"
-                                    class="auth-doc-input auth-doc-footer-input"
-                                    placeholder="此致"
-                                    @focus="(e) => handleAuthFieldFocus('closingPrefix', e)" />
-                                </p>
-                                <p class="auth-doc-p">
-                                  <strong>
-                                    <input v-model="authLetterFields.closing"
-                                      class="auth-doc-input auth-doc-footer-input"
-                                      placeholder="{建案名稱} 專案團隊"
-                                      style="font-weight: bold;"
-                                      @focus="(e) => handleAuthFieldFocus('closing', e)" />
-                                  </strong>
-                                </p>
-                                <p class="auth-doc-p">
-                                  <input v-model="authLetterFields.dateLabel"
-                                    class="auth-doc-input auth-doc-footer-input"
-                                    placeholder="日期"
-                                    style="max-width: 80px;"
-                                    @focus="(e) => handleAuthFieldFocus('dateLabel', e)" />：<span class="auth-var-inline">{{ todayMinguoSample }}</span>
-                                </p>
-                              </footer>
-                            </div>
-                            </FixedWidthScaler>
-                            </div>
-                            <div v-if="authEditorScale < 1" class="text-caption text-grey mt-1">
-                              編輯區依實際輸出寬度 {{ AUTH_LETTER_OUTPUT_WIDTH }}px 排版，目前縮放 {{ Math.round(authEditorScale * 100) }}%。
-                            </div>
-
-                            <v-divider class="my-4"></v-divider>
-                            <div class="d-flex align-center gap-2">
-                              <v-btn variant="tonal" color="warning" prepend-icon="mdi-restore"
-                                @click="loadDefaultAuthLetterTemplate">
-                                還原系統預設範本
-                              </v-btn>
-                              <v-spacer></v-spacer>
-                              <span class="text-caption text-grey">修改已即時同步至範本，請記得按「儲存設定」</span>
-                            </div>
-                          </div>
-                        </v-expand-transition>
-
-                        <!-- ====== 模式 2：HTML 原始碼編輯（進階使用者） ====== -->
-                        <v-expand-transition>
-                          <div v-if="isAdmin && authLetterEditMode === 'html'">
-                            <v-alert type="warning" variant="tonal" density="compact" class="mb-3">
-                              <v-icon start size="small">mdi-alert-outline</v-icon>
-                              進階模式：直接編輯 HTML 原始碼，可完全自訂表單欄位。修改後請切換至"預覽"確認效果。
-                            </v-alert>
-                            <div class="d-flex flex-wrap align-center mb-2 gap-2">
-                              <span class="text-caption font-weight-medium">可用變數（點選後可插入游標位置）：</span>
-                              <v-chip v-for="item in AUTH_LETTER_VARIABLES" :key="item.v" size="x-small"
-                                variant="tonal" :color="item.color" class="cursor-pointer"
-                                @mousedown.prevent @click="insertAuthVariable(item.v)">{{ item.v }}</v-chip>
-                              <v-spacer></v-spacer>
-                              <v-btn size="x-small" variant="tonal" color="warning"
-                                @click="loadDefaultAuthLetterTemplate">載入系統預設範本</v-btn>
-                            </div>
-                            <v-textarea v-model="projectSettings.authLetterTemplate" variant="outlined" rows="15"
-                              auto-grow bg-color="grey-lighten-4" placeholder="請輸入 HTML 格式的授權書範本..."
-                              class="font-mono text-body-2"
-                              @focus="(e) => handleAuthFieldFocus('authLetterTemplate', e)"></v-textarea>
-                          </div>
-                        </v-expand-transition>
-
-                        <!-- ====== 模式 3：預覽模式（管理員預覽 or 非管理員唯讀預覽） ====== -->
-                        <div v-if="!isAdmin || authLetterEditMode === 'preview'">
-                          <v-alert v-if="!isAdmin" type="info" variant="tonal" density="compact" class="mb-4">
-                            <v-icon start>mdi-information-outline</v-icon>
-                            此為唯讀預覽模式，您可以查看目前授權書的版面配置，但無法進行編輯。
-                          </v-alert>
-                          <!-- 預覽以實際輸出寬度（794px）排版，再依可用寬度等比縮放，與 html2canvas 產出的 PNG 比例一致 -->
-                          <div class="auth-preview-stage">
-                            <FixedWidthScaler :width="AUTH_LETTER_OUTPUT_WIDTH" @scale="authPreviewScale = $event">
-                              <div class="auth-preview-paper" v-html="authLetterPreviewHtml"></div>
-                            </FixedWidthScaler>
-                          </div>
-                          <div class="text-caption text-center text-grey mt-2">
-                            <v-icon size="small" class="mr-1">mdi-information-outline</v-icon>此為系統帶入測試資料後的預覽結果。簽名圖片僅供示意。
-                          </div>
-                          <div class="text-caption text-center text-grey">
-                            預覽依實際輸出寬度 {{ AUTH_LETTER_OUTPUT_WIDTH }}px（A4 寬）排版，目前縮放 {{ Math.round(authPreviewScale * 100) }}%；高度隨內容延伸，與受託人簽署後產出的圖檔比例一致。
-                          </div>
-                        </div>
-
-                        <!-- ====== 授權流程測試：以目前範本實際產生並寄出測試授權書 ====== -->
-                        <template v-if="isAdmin">
-                          <v-divider class="my-6"></v-divider>
-                          <div class="auth-test-panel">
-                            <div class="d-flex align-center flex-wrap mb-1">
-                              <v-icon start color="deep-purple">mdi-test-tube</v-icon>
-                              <span class="text-subtitle-1 font-weight-bold">授權流程測試</span>
-                            </div>
-
-                            <v-row dense>
-                              <v-col cols="12" md="6">
-                                <v-combobox v-model="authTest.emails" :items="authTestRecipientItems"
-                                  item-title="title" item-value="value" :return-object="false"
-                                  label="測試收件人"
-                                  variant="outlined" density="compact" prepend-inner-icon="mdi-email-lock"
-                                  multiple chips closable-chips clearable
-                                  :loading="authTest.loadingCandidates" :disabled="isAuthTestBusy" hide-details="auto"
-                                  :error-messages="authTestInvalidEmails.length ? [`Email 格式不正確：${authTestInvalidEmails.join('、')}`] : []">
-                                  <template v-slot:item="{ props: itemProps, item }">
-                                    <v-list-item v-bind="itemProps" :title="item.raw.name" :subtitle="item.raw.email || '未設定 Email'"
-                                      :disabled="!item.raw.hasEmail">
-                                      <template v-slot:prepend>
-                                        <v-icon size="small" :color="item.raw.hasEmail ? 'primary' : 'grey'">
-                                          {{ item.raw.hasEmail ? 'mdi-account-check-outline' : 'mdi-account-off-outline' }}
-                                        </v-icon>
-                                      </template>
-                                    </v-list-item>
-                                  </template>
-                                  <template v-slot:append-inner>
-                                    <v-btn size="x-small" variant="text" color="primary" class="mr-1"
-                                      :disabled="isAuthTestBusy || !authTestRecipientItems.some(i => i.hasEmail)"
-                                      @mousedown.prevent @click.stop="selectAllAuthTestRecipients">全選</v-btn>
-                                  </template>
-                                </v-combobox>
-                              </v-col>
-                              <v-col cols="12" md="6">
-                                <v-autocomplete v-model="authTest.unitId" :items="authTest.units" label="測試戶別"
-                                  variant="outlined" density="compact" prepend-inner-icon="mdi-home-search-outline" clearable
-                                  :loading="authTest.loadingUnits" :disabled="isAuthTestBusy" hide-details="auto"></v-autocomplete>
-                              </v-col>
-                            </v-row>
-
-                            <!-- 範例資料（可自訂，預設與上方預覽相同） -->
-                            <v-expansion-panels variant="accordion" class="my-3 auth-test-sample-panels">
-                              <v-expansion-panel elevation="0">
-                                <v-expansion-panel-title class="text-caption">
-                                  <v-icon size="small" color="primary" class="mr-2">mdi-account-edit-outline</v-icon>
-                                  <span class="font-weight-medium">範例資料</span>
-                                  <span class="text-grey-darken-1 ml-2">{{ authTest.sample.委託人姓名 }} → {{ authTest.sample.受託人姓名 }}</span>
-                                </v-expansion-panel-title>
-                                <v-expansion-panel-text>
-                                  <v-row dense>
-                                    <v-col cols="12" md="6">
-                                      <div class="text-caption font-weight-bold text-primary mb-1">委託人（屋主）</div>
-                                      <v-text-field v-model="authTest.sample.委託人姓名" label="姓名" variant="outlined" density="compact" hide-details class="mb-2" :disabled="isAuthTestBusy"></v-text-field>
-                                      <v-text-field v-model="authTest.sample.委託人電話" label="聯絡電話" variant="outlined" density="compact" hide-details class="mb-2" :disabled="isAuthTestBusy"></v-text-field>
-                                      <v-text-field v-model="authTest.sample.委託人身分證" label="身分證字號" variant="outlined" density="compact" hide-details class="mb-2" :disabled="isAuthTestBusy"></v-text-field>
-                                      <v-text-field v-model="authTest.sample.委託人戶籍地" label="戶籍地址" variant="outlined" density="compact" hide-details :disabled="isAuthTestBusy"></v-text-field>
-                                    </v-col>
-                                    <v-col cols="12" md="6">
-                                      <div class="text-caption font-weight-bold text-teal mb-1">受託人</div>
-                                      <v-text-field v-model="authTest.sample.受託人姓名" label="姓名" variant="outlined" density="compact" hide-details class="mb-2" :disabled="isAuthTestBusy"></v-text-field>
-                                      <v-text-field v-model="authTest.sample.受託人電話" label="聯絡電話" variant="outlined" density="compact" hide-details class="mb-2" :disabled="isAuthTestBusy"></v-text-field>
-                                      <v-text-field v-model="authTest.sample.受託人身分證" label="身分證字號" variant="outlined" density="compact" hide-details class="mb-2" :disabled="isAuthTestBusy"></v-text-field>
-                                      <v-text-field v-model="authTest.sample.受託人戶籍地" label="戶籍地址" variant="outlined" density="compact" hide-details class="mb-2" :disabled="isAuthTestBusy"></v-text-field>
-                                      <v-combobox v-model="authTest.sample.受託人關係" :items="AUTH_TEST_RELATION_OPTIONS" label="與委託人關係" variant="outlined" density="compact" hide-details :disabled="isAuthTestBusy"></v-combobox>
-                                    </v-col>
-                                  </v-row>
-                                  <div class="d-flex justify-end mt-2">
-                                    <v-btn size="x-small" variant="text" color="grey-darken-1" prepend-icon="mdi-restore" :disabled="isAuthTestBusy" @click="resetAuthTestSample">還原預設</v-btn>
-                                  </div>
-                                </v-expansion-panel-text>
-                              </v-expansion-panel>
-                            </v-expansion-panels>
-
-                            <v-checkbox v-model="authTest.autoComplete" density="compact" hide-details class="mb-2" :disabled="isAuthTestBusy">
-                              <template v-slot:label>
-                                <span class="text-body-2">自動模擬受託人簽署</span>
-                              </template>
-                            </v-checkbox>
-
-                            <div class="d-flex flex-wrap align-center ga-2 mb-3">
-                              <v-btn color="deep-purple" prepend-icon="mdi-email-fast-outline"
-                                :loading="authTest.sending" :disabled="!canRunAuthTest || authTest.runningFlow || authTest.cleaning"
-                                @click="sendTestAuthLetterNow">
-                                寄出測試授權書
-                              </v-btn>
-                              <v-btn color="primary" variant="tonal" prepend-icon="mdi-play-circle-outline"
-                                :loading="authTest.runningFlow" :disabled="!canRunAuthTest || authTest.sending || authTest.cleaning"
-                                @click="runAuthFlowTest">
-                                完整流程測試
-                              </v-btn>
-                              <v-btn variant="text" color="grey-darken-1" prepend-icon="mdi-broom"
-                                :loading="authTest.cleaning" :disabled="isAuthTestBusy"
-                                @click="cleanupAuthTestData">
-                                清除測試資料
-                              </v-btn>
-                              <v-spacer></v-spacer>
-                              <v-btn v-if="authTest.lastImage" size="small" variant="text" color="primary" prepend-icon="mdi-download"
-                                @click="downloadAuthTestImage">下載圖檔</v-btn>
-                            </div>
-
-                            <!-- 執行步驟結果 -->
-                            <v-sheet v-if="authTest.steps.length" border rounded class="pa-3 mb-3">
-                              <div v-for="(step, idx) in authTest.steps" :key="idx" class="d-flex align-start text-caption py-1">
-                                <v-progress-circular v-if="step.status === 'running'" indeterminate size="14" width="2" color="primary" class="mr-2 mt-1"></v-progress-circular>
-                                <v-icon v-else size="16" :color="authTestStatusColor(step.status)" class="mr-2 mt-1">{{ authTestStatusIcon(step.status) }}</v-icon>
-                                <div>
-                                  <span class="font-weight-medium mr-2">{{ step.label }}</span>
-                                  <span class="text-medium-emphasis">{{ step.message }}</span>
-                                </div>
-                              </div>
-                            </v-sheet>
-
-                            <!-- 最近一次產生的圖檔 -->
-                            <div v-if="authTest.lastImage">
-                              <div class="text-caption text-grey mb-1">
-                                <v-icon size="small" class="mr-1">mdi-image-check-outline</v-icon>
-                                {{ authTest.lastFileName }}
-                              </div>
-                              <div class="auth-preview-stage">
-                                <img :src="authTest.lastImage" alt="測試授權書" class="auth-test-result-img">
-                              </div>
-                            </div>
-                          </div>
-                        </template>
-                      </v-card-text>
-                    </v-card>
-                  </v-window-item>
-
-                  <!-- Tab 3: 預約頁面設定 -->
-                  <v-window-item value="content" transition="fade-transition" reverse-transition="fade-transition">
-                    <BookingPageSettings v-model:settings="projectSettings" v-model:item-title="selectedBookingItemForSetting"
-                      :project-id="projectId" :items="pageSettingItems" :visibility-saving="itemVisibilitySaving"
-                      @toggle-visibility="toggleItemVisibility" @apply-template="applyTemplate"
-                      @attachments-change="syncAttachments" @message="showSnackbar" />
-                  </v-window-item>
-
-                  <!-- Tab 4: 驗屋報告上傳設定 -->
-                  <v-window-item value="report-settings" transition="fade-transition"
-                    reverse-transition="fade-transition">
-                    <p class="text-h6 font-weight-bold mb-4">上傳頁面設定</p>
-
-                    <v-switch v-model="projectSettings.showReportUploadButton" label="啟用上傳驗屋報告功能" color="primary" inset
-                      hint="啟用後，客戶在預約頁面可以看到「上傳驗屋報告」的按鈕" persistent-hint class="mt-4"></v-switch>
-
-                    <!-- 管理員專屬欄位區塊 -->
-                    <v-sheet v-if="isAdmin" class="admin-only-section pa-4 mb-4 mt-6" border rounded>
-                      <div class="d-flex align-center mb-4">
-                        <v-icon color="amber-darken-2" class="mr-2">mdi-shield-crown-outline</v-icon>
-                        <span class="text-subtitle-1 font-weight-bold">管理員專屬設定</span>
-                        <v-chip size="x-small" color="amber-darken-2" variant="flat" class="ml-2 text-white">Admin
-                          Only</v-chip>
+                        <v-textarea v-model="projectSettings.authLetterTemplate" variant="solo" flat hide-details rows="15"
+                          auto-grow placeholder="請輸入 HTML 格式的授權書範本..."
+                          class="mac-vfield font-mono"
+                          @focus="(e) => handleAuthFieldFocus('authLetterTemplate', e)"></v-textarea>
+                        <div class="bset-actions mt-3"><button type="button" class="mac-btn" @click="loadDefaultAuthLetterTemplate">還原系統預設範本</button></div>
                       </div>
+                    </v-expand-transition>
 
-                      <p class="text-subtitle-1 font-weight-bold mb-2">驗屋報告上傳網址</p>
-                      <v-text-field v-model="projectSettings.reportSettings.uploadReminderEmail.uploadUrl"
-                        variant="outlined" density="compact" class="mt-1" placeholder="輸入驗屋報告上傳網址"></v-text-field>
+                    <!-- ====== 模式 3：預覽模式（管理員預覽 or 非管理員唯讀預覽） ====== -->
+                    <div v-if="!isAdmin || authLetterEditMode === 'preview'">
 
-                      <p class="text-subtitle-1 font-weight-bold mt-4 mb-2">驗屋報告資料夾</p>
-                      <v-text-field v-model="projectSettings.reportSettings.reportDataFolderUrl" variant="outlined"
-                        density="compact" class="mt-1" placeholder="輸入驗屋報告雲端資料夾位置"></v-text-field>
-
-                      <p class="text-subtitle-1 font-weight-bold mt-4 mb-2">LINE驗屋小助理Channel access token</p>
-                      <v-text-field v-model="projectSettings.lineChannelAccessTokenSecretName" variant="outlined"
-                        density="compact" class="mt-1" placeholder="輸入 Secret Manager 中的密鑰名稱"
-                        hint="請輸入用於獲取 LINE Token 的 Secret Name (例如: FUYU141_LINE_TOKEN)" persistent-hint></v-text-field>
-
-                      <p class="text-subtitle-1 font-weight-bold mt-4 mb-2">驗屋報告模板</p>
-                      <v-text-field v-model="projectSettings.inspectionReportTemplateUrl" variant="outlined"
-                        density="compact" class="mt-1" placeholder="輸入驗屋報告 Google Slides 模板的 URL"
-                        hint="用於自動產製 PDF 報告的樣板 (需包含佔位符)" persistent-hint></v-text-field>
-                    </v-sheet>
-
-                    <v-divider class="my-6"></v-divider>
-
-                    <p class="text-subtitle-1 font-weight-bold mb-2">上傳頁說明</p>
-                    <RichTextEditor v-model="projectSettings.reportUploadIntro.body" class="mb-6" />
-
-                    <v-divider class="my-6"></v-divider>
-
-                    <p class="text-subtitle-1 font-weight-bold mb-2">資格驗證欄位文字</p>
-                    <p class="text-body-2 text-medium-emphasis mb-3">
-                      設定上傳頁步驟一「資格驗證」輸入框顯示的欄位名稱與提示文字。
-                    </p>
-                    <v-row>
-                      <v-col cols="12" sm="6">
-                        <v-text-field v-model="projectSettings.reportUploadIntro.idFieldLabel"
-                          label="欄位名稱 (Label)" variant="outlined" density="compact"
-                          placeholder="身分證或驗證碼" persistent-placeholder
-                          hint="留空時顯示預設「身分證或驗證碼」" persistent-hint></v-text-field>
-                      </v-col>
-                      <v-col cols="12" sm="6">
-                        <v-text-field v-model="projectSettings.reportUploadIntro.idFieldPlaceholder"
-                          label="提示文字 (Placeholder)" variant="outlined" density="compact"
-                          placeholder="例如：請輸入買方身分證字號" persistent-placeholder
-                          hint="顯示在輸入框內的灰色提示文字，可留空" persistent-hint></v-text-field>
-                      </v-col>
-                    </v-row>
-
-                    <v-divider class="my-6"></v-divider>
-
-                    <div class="d-flex align-center mb-2">
-                      <p class="text-subtitle-1 font-weight-bold">上傳須知提示框</p>
-                      <v-btn size="small" variant="tonal" class="ml-4" @click="isAlertPreviewDialogVisible = true"
-                        prepend-icon="mdi-eye-outline">預覽</v-btn>
+                      <!-- 預覽以實際輸出寬度（794px）排版，再依可用寬度等比縮放，與 html2canvas 產出的 PNG 比例一致 -->
+                      <div class="auth-preview-stage">
+                        <FixedWidthScaler :width="AUTH_LETTER_OUTPUT_WIDTH">
+                          <div class="auth-preview-paper" v-html="authLetterPreviewHtml"></div>
+                        </FixedWidthScaler>
+                      </div>
+                      <div class="bps-note">以測試資料預覽{{ isAdmin ? '' : '，如需修改請聯絡系統管理員' }}</div>
                     </div>
-                    <v-switch v-model="projectSettings.reportUploadIntro.alert.show" label="顯示提示框" color="primary"
-                      inset></v-switch>
-                    <v-text-field v-model="projectSettings.reportUploadIntro.alert.title" label="提示框標題"
-                      variant="outlined" density="compact" class="mt-4"
-                      :disabled="!projectSettings.reportUploadIntro.alert.show"></v-text-field>
-                    <v-row class="mt-2">
-                      <v-col cols="12" sm="6">
-                        <v-select v-model="projectSettings.reportUploadIntro.alert.type"
-                          :items="['info', 'success', 'warning', 'error']" label="提示框樣式 (Type)" variant="outlined"
-                          density="compact" :disabled="!projectSettings.reportUploadIntro.alert.show"></v-select>
-                      </v-col>
-                      <v-col cols="12" sm="6">
-                        <v-select v-model="projectSettings.reportUploadIntro.alert.color"
-                          :items="['primary', 'info', 'success', 'warning', 'error', 'red', 'blue']"
-                          label="提示框顏色 (Color)" variant="outlined" density="compact"
-                          :disabled="!projectSettings.reportUploadIntro.alert.show"></v-select>
-                      </v-col>
-                    </v-row>
-                    <label class="v-label text-caption mt-2">提示框內容</label>
-                    <RichTextEditor v-model="projectSettings.reportUploadIntro.alert.text" class="mt-2 mb-6"
-                      :disabled="!projectSettings.reportUploadIntro.alert.show" />
+                  </template>
 
-                    <v-divider class="my-8"></v-divider>
-
-                    <p class="text-h6 font-weight-bold mb-4">自動化提醒設定</p>
-
-                    <p class="text-subtitle-1 font-weight-bold mb-2">提醒上傳驗屋報告</p>
-
-                    <p class="text-body-2 text-medium-emphasis mb-3">
-                      請先選擇要發送提醒的「預約項目」，再勾選該項目下適用的「選擇方式」。未勾選任何選擇方式的預約項目視為不發送提醒。
-                    </p>
-
-                    <div v-if="activeBookingMenu.length === 0"
-                      class="text-body-2 text-medium-emphasis mb-4 pa-3 bg-grey-lighten-4 rounded">
-                      請先至『預約選單與人員』分頁建立預約項目及選擇方式
+                  <template v-else-if="settingsSection === 'auth-test'">
+                    <div class="bps-head"><span class="bps-title">授權流程測試</span></div>
+                    <div class="mac-form-group bps-gap">
+                      <div class="mac-form-row bset-test-row">
+                        <span class="mac-form-row-label">收件人</span>
+                        <v-combobox v-model="authTest.emails" :items="authTestRecipientItems" item-title="title" item-value="value" :return-object="false"
+                          variant="solo" flat density="compact" class="mac-vfield" :menu-props="{ contentClass: 'mac-menu' }" aria-label="測試收件人"
+                          multiple chips closable-chips clearable :loading="authTest.loadingCandidates" :disabled="isAuthTestBusy" hide-details="auto"
+                          :error-messages="authTestInvalidEmails.length ? [`Email 格式不正確：${authTestInvalidEmails.join('、')}`] : []">
+                          <template v-slot:item="{ props: itemProps, item }">
+                            <v-list-item v-bind="itemProps" :title="item.raw.name" :subtitle="item.raw.email || '未設定 Email'" :disabled="!item.raw.hasEmail"></v-list-item>
+                          </template>
+                        </v-combobox>
+                        <button type="button" class="mac-btn" :disabled="isAuthTestBusy || !authTestRecipientItems.some(i => i.hasEmail)" @click="selectAllAuthTestRecipients">全選</button>
+                      </div>
+                      <div class="mac-form-row bset-test-row">
+                        <span class="mac-form-row-label">戶別</span>
+                        <v-autocomplete v-model="authTest.unitId" :items="authTest.units" variant="solo" flat density="compact" class="mac-vfield"
+                          :menu-props="{ contentClass: 'mac-menu' }" aria-label="測試戶別" clearable :loading="authTest.loadingUnits" :disabled="isAuthTestBusy" hide-details="auto"></v-autocomplete>
+                      </div>
+                      <label class="mac-form-row mac-form-link">
+                        <span class="bps-row-text">自動模擬受託人簽署</span>
+                        <input v-model="authTest.autoComplete" type="checkbox" class="mac-switch" :disabled="isAuthTestBusy">
+                      </label>
                     </div>
 
-                    <v-card v-for="item in activeBookingMenu" :key="`reminder-${item.title}`" variant="outlined"
-                      class="mb-3">
-                      <v-card-text class="py-3">
-                        <div class="d-flex align-center mb-2">
-                          <v-icon size="small" class="mr-2" color="primary">mdi-calendar-check</v-icon>
-                          <span class="text-subtitle-2 font-weight-bold">預約項目：{{ item.title }}</span>
-                        </div>
-                        <div
-                          v-if="!item.methods || item.methods.filter(m => !m.deleted).length === 0"
-                          class="text-body-2 text-medium-emphasis pl-6">
-                          此預約項目尚未建立選擇方式
-                        </div>
-                        <div v-else class="d-flex flex-wrap pl-6">
-                          <v-checkbox
-                            v-for="method in item.methods.filter(m => !m.deleted)"
-                            :key="`${item.title}-${method.title}`"
-                            :label="method.title"
-                            :value="method.title"
-                            :model-value="getReminderMethodsForType(item.title)"
-                            @update:model-value="val => setReminderMethodsForType(item.title, val)"
-                            density="compact" hide-details class="mr-4"></v-checkbox>
-                        </div>
-                      </v-card-text>
-                    </v-card>
-
-                    <v-combobox v-model="projectSettings.reportSettings.uploadReminderDays"
-                      :items="[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]" label="驗屋完成後，間隔幾天後發送通知"
-                      hint="可多選或手動輸入天數後按 Enter" persistent-hint multiple chips closable-chips variant="outlined"
-                      density="compact"></v-combobox>
-
-                    <p class="text-subtitle-1 font-weight-bold mt-6 mb-2">通知方式</p>
-                    <div>
-                      <v-checkbox v-model="projectSettings.reportSettings.uploadReminderMethods" label="Email"
-                        value="EMAIL" density="compact" hide-details class="d-inline-block mr-4"></v-checkbox>
-                      <v-checkbox v-model="projectSettings.reportSettings.uploadReminderMethods" label="LINE(功能尚未開放)"
-                        value="LINE" density="compact" hide-details class="d-inline-block"></v-checkbox>
+                    <div class="bps-group-label">範例資料<button type="button" class="mac-link-btn" :disabled="isAuthTestBusy" @click="resetAuthTestSample">還原預設</button></div>
+                    <div class="bps-columns bps-gap">
+                      <div v-for="role in ['委託人', '受託人']" :key="role" class="mac-form-group">
+                        <label v-for="field in AUTH_TEST_FIELDS" :key="field.key" class="mac-form-row">
+                          <span class="mac-form-row-label">{{ role }}{{ field.label }}</span>
+                          <input v-model="authTest.sample[role + field.key]" type="text" class="mac-form-input bps-wide" :disabled="isAuthTestBusy">
+                        </label>
+                        <label v-if="role === '受託人'" class="mac-form-row">
+                          <span class="mac-form-row-label">與委託人關係</span>
+                          <input v-model="authTest.sample.受託人關係" type="text" list="auth-test-relations" class="mac-form-input bps-wide" :disabled="isAuthTestBusy">
+                          <datalist id="auth-test-relations"><option v-for="option in AUTH_TEST_RELATION_OPTIONS" :key="option" :value="option"></option></datalist>
+                        </label>
+                      </div>
                     </div>
 
-
-
-                    <p class="text-subtitle-1 font-weight-bold mt-6 mb-2">客戶未上傳報告 - 每日提醒排程</p>
-                    <p class="text-body-2 text-medium-emphasis mb-4">
-                      設定每日自動檢查並發送提醒的固定時間點。
-                    </p>
-                    <v-sheet border rounded class="pa-4">
-                      <v-switch v-model="projectSettings.reportSettings.uploadReminderSchedule.enabled" label="啟用每日提醒排程"
-                        color="primary" inset hide-details class="mb-2"></v-switch>
-                      <v-text-field v-model="projectSettings.reportSettings.uploadReminderSchedule.time" label="每日提醒時間"
-                        type="time" density="compact" variant="outlined" hide-details
-                        :disabled="!projectSettings.reportSettings.uploadReminderSchedule.enabled"
-                        style="max-width: 150px;"></v-text-field>
-                    </v-sheet>
-
-                    <v-btn @click="runManualTrigger" :loading="isTesting" color="error" variant="elevated" class="ma-4">
-                      <v-icon start>mdi-send-clock-outline</v-icon>
-                      手動提醒
-                    </v-btn>
-
-                    <v-divider class="my-6"></v-divider>
-
-                    <div class="d-flex align-center justify-space-between mb-2">
-                      <p class="text-subtitle-1 font-weight-bold mb-0">未上傳驗屋報告 EMAIL 通知格式</p>
-                      <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-eye-outline"
-                        @click="isEmailPreviewDialogVisible = true">預覽 EMAIL</v-btn>
+                    <div class="bset-actions bps-gap">
+                      <button type="button" class="mac-btn mac-btn--primary" :disabled="!canRunAuthTest || isAuthTestBusy" @click="sendTestAuthLetterNow">{{ authTest.sending ? '寄送中…' : '寄出測試授權書' }}</button>
+                      <button type="button" class="mac-btn" :disabled="!canRunAuthTest || isAuthTestBusy" @click="runAuthFlowTest">{{ authTest.runningFlow ? '測試中…' : '完整流程測試' }}</button>
+                      <button type="button" class="mac-btn" :disabled="isAuthTestBusy" @click="cleanupAuthTestData">{{ authTest.cleaning ? '清除中…' : '清除測試資料' }}</button>
+                      <button v-if="authTest.lastImage" type="button" class="mac-btn" @click="downloadAuthTestImage"><v-icon size="16">mdi-download</v-icon>下載圖檔</button>
                     </div>
-                    <p class="text-body-2 text-medium-emphasis mb-4">
-                      若您需要協助設定請洽詢ANXI安熙系統管理員。
-                    </p>
-                    <div class="d-flex align-center">
-                      <label class="v-label text-caption">主旨</label>
-                      <v-btn size="x-small" variant="tonal" @click="applyTemplate('uploadReminderEmailSubject')"
-                        class="ml-4">套用範本</v-btn>
+
+                    <div v-if="authTest.steps.length" class="mac-form-group bps-gap">
+                      <div v-for="(step, idx) in authTest.steps" :key="idx" class="mac-form-row">
+                        <v-progress-circular v-if="step.status === 'running'" indeterminate size="16" width="2" color="primary"></v-progress-circular>
+                        <v-icon v-else size="18" :color="authTestStatusColor(step.status)">{{ authTestStatusIcon(step.status) }}</v-icon>
+                        <span class="bps-row-text">{{ step.label }}<small>{{ step.message }}</small></span>
+                      </div>
                     </div>
-                    <v-text-field v-model="projectSettings.reportSettings.uploadReminderEmail.subject"
-                      variant="outlined" density="compact" class="mt-1"></v-text-field>
 
-                    <div class="d-flex align-center mt-4">
-                      <label class="v-label text-caption">內文</label>
-                      <v-btn size="x-small" variant="tonal" @click="applyTemplate('uploadReminderEmailBody')"
-                        class="ml-4">套用範本</v-btn>
+                    <template v-if="authTest.lastImage">
+                      <div class="bps-group-label">{{ authTest.lastFileName }}</div>
+                      <div class="auth-preview-stage"><img :src="authTest.lastImage" alt="測試授權書" class="auth-test-result-img"></div>
+                    </template>
+                  </template>
+
+                  <BookingMenuSettings v-else-if="settingsSection === 'menu'" v-model:items="activeBookingMenu"
+                    v-model:open-title="openBookingMenuPanel" :deleted="deletedBookingMenu"
+                    @add-item="openEditBookingItemDialog()" @edit-item="openEditBookingItemDialog" @delete-item="deleteBookingItem"
+                    @restore-item="restoreBookingItem" @purge-item="permanentlyDeleteBookingItem" @add-method="openEditMethodDialog($event)"
+                    @edit-method="openEditMethodDialog" @method-fields="openDynamicFieldsDialog" @delete-method="deleteMethod"
+                    @restore-method="restoreMethod" @purge-method="permanentlyDeleteMethod" />
+
+                  <template v-else-if="settingsSection === 'staff'">
+                    <div class="bps-head"><span class="bps-title">工作人員</span><span class="mac-page-count">{{ projectSettings.inspectionStaff?.length || 0 }} 人</span></div>
+                    <div class="mac-form-group mac-form-pad">
+                      <v-combobox v-model="projectSettings.inspectionStaff" multiple chips closable-chips variant="solo" flat density="compact"
+                        hide-details placeholder="輸入姓名後按 Enter" aria-label="工作人員" class="mac-vfield"></v-combobox>
                     </div>
-                    <RichTextEditor v-model="projectSettings.reportSettings.uploadReminderEmail.body" class="mt-1"
-                      :placeholders="emailPlaceholders" />
+                    <div class="bps-note">指派與排休都從這份名單選人</div>
+                  </template>
 
-                    <div class="d-flex align-center mt-4">
-                      <label class="v-label text-caption">提醒</label>
-                      <v-btn size="x-small" variant="tonal" @click="applyTemplate('uploadReminderEmailReminder')"
-                        class="ml-4">套用範本</v-btn>
+                  <BookingCapacitySettings v-else-if="settingsSection === 'capacity'" :groups="projectSettings.bookingCapacityGroups"
+                    :titles="activeBookingMenu.map(item => item.title)" @add="addCapacityGroup" @remove="removeCapacityGroup" />
+
+                  <BookingPageSettings v-else-if="PAGE_SECTIONS.includes(settingsSection)" v-model:settings="projectSettings"
+                    v-model:item-title="selectedBookingItemForSetting" :section="settingsSection" :project-id="projectId"
+                    :items="pageSettingItems" :visibility-saving="itemVisibilitySaving" @toggle-visibility="toggleItemVisibility"
+                    @apply-template="applyTemplate" @attachments-change="syncAttachments" @message="showSnackbar" />
+
+                  <BookingReportSettings v-else-if="settingsSection.startsWith('report-')" v-model:settings="projectSettings"
+                    :section="settingsSection" :items="activeBookingMenu" :placeholders="emailPlaceholders" :is-admin="isAdmin"
+                    :reminder-running="isTesting" :test-running="isTestingNotDownloaded" :recipients-loading="isLoadingRecipients"
+                    @apply-template="applyTemplate" @preview-alert="isAlertPreviewDialogVisible = true"
+                    @preview-email="isEmailPreviewDialogVisible = true" @run-reminder="runManualTrigger"
+                    @notify-line="handleManualLineNotification" @test-not-downloaded="runAdminNotDownloadedTest" />
+
+                  <template v-else-if="settingsSection === 'feedback'">
+                    <div class="bps-head">
+                      <span class="bps-title">客戶回傳功能</span><span class="bps-grow" />
+                      <button type="button" class="mac-btn mac-btn--primary" @click="openCustomerMessageDialog()"><v-icon size="16">mdi-plus</v-icon>新增功能</button>
                     </div>
-                    <RichTextEditor v-model="projectSettings.reportSettings.uploadReminderEmail.reminder" class="mt-1"
-                      :placeholders="emailPlaceholders" />
+                    <div class="mac-form-group">
+                      <div v-if="!projectSettings.customerMessageConfigs?.length" class="bps-off">尚未建立客戶回傳功能</div>
+                      <div v-for="(config, index) in projectSettings.customerMessageConfigs || []" :key="config.id" class="mac-form-row bset-feedback">
+                        <span class="bps-row-text">{{ config.functionName }}<small>{{ feedbackSummary(config) }}</small></span>
+                        <span class="mac-tag" :class="{ 'mac-tag--green': config.enableIdVerification }">{{ config.enableIdVerification ? '需驗證身分' : '免驗證' }}</span>
+                        <button type="button" class="mac-btn mac-btn--sm" @click="openCustomerMessageDialog(config, index)">編輯</button>
+                        <button type="button" class="mac-icon-btn mac-icon-btn--danger" title="刪除" :aria-label="`刪除 ${config.functionName}`" @click="deleteCustomerMessageConfig(index)"><v-icon size="18">mdi-trash-can-outline</v-icon></button>
+                      </div>
+                    </div>
+                  </template>
 
-
-
-
-
-                    <!-- Email 預覽 Dialog -->
-                    <v-dialog v-model="isEmailPreviewDialogVisible" max-width="700px">
-                      <v-card>
-                        <v-card-title class="bg-grey-darken-3 text-white d-flex align-center">
-                          <v-icon start>mdi-email-outline</v-icon>
-                          EMAIL 預覽
-                          <v-spacer></v-spacer>
-                          <v-btn icon variant="text" @click="isEmailPreviewDialogVisible = false">
-                            <v-icon color="white">mdi-close</v-icon>
-                          </v-btn>
-                        </v-card-title>
-                        <v-card-text class="pa-0">
-                          <!-- 主旨預覽 -->
-                          <div class="pa-4 bg-grey-lighten-4 border-b">
-                            <div class="d-flex align-center mb-1">
-                              <span class="text-caption text-grey-darken-1 mr-2">主旨：</span>
-                              <span class="text-body-2 font-weight-bold">{{ emailPreviewSubject }}</span>
-                            </div>
-                            <div class="d-flex align-center">
-                              <span class="text-caption text-grey-darken-1 mr-2">收件人：</span>
-                              <span class="text-caption">wang@example.com</span>
-                            </div>
-                          </div>
-                          <!-- 內文預覽 -->
-                          <div class="email-preview-wrapper" v-html="emailPreviewHtml"></div>
-                        </v-card-text>
-                        <v-divider></v-divider>
-                        <v-card-actions class="pa-3 bg-grey-lighten-4">
-                          <v-alert type="info" variant="tonal" density="compact" class="flex-grow-1 mr-2"
-                            style="font-size: 12px;">
-                            <v-icon start size="small">mdi-information-outline</v-icon>
-                            此為測試資料預覽，實際發送時將帶入用戶真實資料。
-                          </v-alert>
-                          <v-btn color="primary" variant="flat" @click="isEmailPreviewDialogVisible = false">關閉</v-btn>
-                        </v-card-actions>
-                      </v-card>
-                    </v-dialog>
-
-                    <v-divider class="my-8"></v-divider>
-
-                    <p class="text-h6 font-weight-bold mb-4">排程設定</p>
-
-                    <!-- 驗屋報告未下載通知 -->
-                    <v-card variant="outlined" class="mb-4">
-                      <v-card-title class="bg-grey-lighten-4 d-flex align-center">
-                        <v-icon start color="green">mdi-bell-ring-outline</v-icon>
-                        驗屋報告未下載通知
-                      </v-card-title>
-                      <v-card-text class="pa-4">
-                        <v-alert type="info" variant="tonal" density="compact" class="mb-4" border="start">
-                          設定系統每週固定檢查的時間點。當系統發現有報告未下載時，將會透過 LINE 觸發通知給有權限的人員。
-                        </v-alert>
-
-                        <v-sheet border rounded class="pa-4">
-                          <div v-for="day in weekDays" :key="day.key" class="d-flex align-center my-2">
-                            <v-checkbox
-                              v-model="projectSettings.reportSettings.notDownloadedReminderSchedule[day.key].enabled"
-                              :label="day.label" density="compact" hide-details class="flex-shrink-0"
-                              style="width: 120px;"></v-checkbox>
-
-                            <v-select
-                              v-model="projectSettings.reportSettings.notDownloadedReminderSchedule[day.key].time"
-                              :items="scheduleTimeOptions" density="compact" variant="outlined" hide-details
-                              :disabled="!projectSettings.reportSettings.notDownloadedReminderSchedule[day.key].enabled"
-                              style="max-width: 150px;"></v-select>
-                          </div>
-                        </v-sheet>
-                      </v-card-text>
-                      <v-divider></v-divider>
-                      <v-card-actions class="pa-4 flex-wrap">
-                        <v-btn @click="handleManualLineNotification" :loading="isLoadingRecipients" color="green"
-                          variant="elevated" prepend-icon="mdi-send">
-                          手動通知 (LINE)
-                        </v-btn>
-                        <v-btn v-if="isAdmin" @click="runAdminNotDownloadedTest" :loading="isTestingNotDownloaded"
-                          color="teal-darken-1" variant="elevated" prepend-icon="mdi-message-alert-outline" class="ml-2">
-                          超級管理員測試
-                        </v-btn>
-                      </v-card-actions>
-                      <p v-if="isAdmin" class="text-caption text-medium-emphasis px-4 pb-3 mb-0">
-                        「超級管理員測試」：立即執行一次未下載報告檢查，LINE 通知僅發送給超級管理員/系統管理員，不會發送給其他人員。
-                      </p>
-                    </v-card>
-
-                    <!-- LINE 通知對象選擇 Dialog -->
-                    <v-dialog v-model="isRecipientDialogOpen" max-width="650px" persistent>
-                      <v-card>
-                        <v-card-title class="bg-green-darken-1 text-white d-flex align-center">
-                          <v-icon start>mdi-account-check-outline</v-icon>
-                          選擇通知對象
-                          <v-spacer></v-spacer>
-                          <v-btn icon variant="text" @click="isRecipientDialogOpen = false"
-                            :disabled="isSendingLineNotification">
-                            <v-icon>mdi-close</v-icon>
-                          </v-btn>
-                        </v-card-title>
-
-                        <v-card-text class="pa-4" style="max-height: 60vh; overflow-y: auto;">
-                          <!-- 載入中 -->
-                          <div v-if="isLoadingRecipients" class="text-center pa-8">
-                            <v-progress-circular indeterminate color="green"></v-progress-circular>
-                            <p class="mt-3 text-grey-darken-1">正在查詢通知對象...</p>
-                          </div>
-
-                          <!-- 無資料 -->
-                          <div v-else-if="recipientList.length === 0" class="text-center pa-8 text-grey-darken-1">
-                            <v-icon size="48" class="mb-2">mdi-account-off-outline</v-icon>
-                            <p>找不到擁有「LINE通知驗屋報告未下載」權限的使用者。</p>
-                            <p class="text-caption">請先至權限管理（userPermissions）為使用者新增此權限。</p>
-                          </div>
-
-                          <!-- 名單列表 -->
-                          <div v-else>
-                            <v-alert type="info" variant="tonal" density="compact" class="mb-3">
-                              共 {{ recipientList.length }} 位擁有權限，其中 {{ validRecipientCount }} 位已綁定 LINE。
-                              已勾選 <strong>{{ selectedLineIds.length }}</strong> 位將接收通知。
-                            </v-alert>
-
-                            <!-- 全選 / 取消全選 -->
-                            <div class="d-flex align-center mb-2">
-                              <v-checkbox :model-value="isAllValidSelected" @update:model-value="toggleSelectAll"
-                                label="全選可通知對象" density="compact" hide-details color="green"></v-checkbox>
-                            </div>
-
-                            <v-divider class="mb-2"></v-divider>
-
-                            <v-list density="compact" class="pa-0">
-                              <v-list-item v-for="recipient in recipientList" :key="recipient.phone"
-                                :class="{ 'bg-grey-lighten-4': !recipient.hasLineBinding }">
-                                <template v-slot:prepend>
-                                  <v-checkbox :model-value="selectedRecipients.includes(recipient.phone)"
-                                    @update:model-value="val => {
-                                      if (val) {
-                                        selectedRecipients.push(recipient.phone);
-                                      } else {
-                                        const idx = selectedRecipients.indexOf(recipient.phone);
-                                        if (idx > -1) selectedRecipients.splice(idx, 1);
-                                      }
-                                    }" :disabled="!recipient.hasLineBinding" density="compact" hide-details
-                                    color="green"></v-checkbox>
-                                </template>
-
-                                <v-list-item-title class="d-flex align-center">
-                                  <span class="font-weight-medium">{{ recipient.name }}</span>
-                                  <v-chip v-if="recipient.hasLineBinding" size="x-small" color="green" variant="tonal"
-                                    class="ml-2">
-                                    <v-icon start size="12">mdi-check-circle</v-icon>
-                                    LINE 已綁定
-                                  </v-chip>
-                                  <v-chip v-else size="x-small" color="grey" variant="tonal" class="ml-2">
-                                    <v-icon start size="12">mdi-close-circle</v-icon>
-                                    未綁定 LINE
-                                  </v-chip>
-                                </v-list-item-title>
-                                <v-list-item-subtitle>{{ recipient.phone }}</v-list-item-subtitle>
-                              </v-list-item>
-                            </v-list>
-                          </div>
-                        </v-card-text>
-
-                        <v-divider></v-divider>
-                        <v-card-actions class="pa-4">
-                          <v-btn variant="text" @click="isRecipientDialogOpen = false"
-                            :disabled="isSendingLineNotification">取消</v-btn>
-                          <v-spacer></v-spacer>
-                          <v-btn color="green" variant="elevated" :loading="isSendingLineNotification"
-                            :disabled="selectedLineIds.length === 0" prepend-icon="mdi-send"
-                            @click="confirmSendLineNotification">
-                            發送通知 ({{ selectedLineIds.length }} 人)
-                          </v-btn>
-                        </v-card-actions>
-                      </v-card>
-                    </v-dialog>
-
-
-                  </v-window-item>
-
-                  <!-- Tab 5: 客戶回傳功能 -->
-                  <v-window-item value="customer-messages" transition="fade-transition"
-                    reverse-transition="fade-transition">
-                    <v-toolbar flat color="transparent" class="mb-4">
-                      <v-toolbar-title class="text-h6 font-weight-bold">客戶回傳功能設定</v-toolbar-title>
-                      <v-spacer></v-spacer>
-                      <v-btn color="primary" @click="openCustomerMessageDialog()" prepend-icon="mdi-plus">新增功能</v-btn>
-                    </v-toolbar>
-
-                    <v-row>
-                      <v-col v-for="(config, index) in projectSettings.customerMessageConfigs || []" :key="config.id"
-                        cols="12" md="6" lg="4">
-                        <v-card variant="outlined" class="h-100">
-                          <v-card-title class="d-flex justify-space-between align-center">
-                            <span>{{ config.functionName }}</span>
-                            <v-chip size="small" :color="config.enableIdVerification ? 'green' : 'grey'">
-                              {{ config.enableIdVerification ? '需驗證身分' : '免驗證' }}
-                            </v-chip>
-                          </v-card-title>
-                          <v-card-subtitle class="mb-2">
-                            按鈕文字: {{ config.buttonText }}
-                          </v-card-subtitle>
-                          <v-card-text>
-                            <div class="d-flex flex-wrap gap-2 mb-2">
-                              <v-chip size="x-small" v-if="config.enableBuildingSelect">棟別選單</v-chip>
-                              <v-chip size="x-small" v-if="config.enableUnitSelect">戶別選單</v-chip>
-                              <v-chip size="x-small" v-if="config.enableFileUpload">附件上傳</v-chip>
-                            </div>
-                            <div class="text-caption text-grey">
-                              自訂欄位: {{ config.customFields ? config.customFields.length : 0 }} 個
-                            </div>
-                          </v-card-text>
-                          <v-divider></v-divider>
-                          <v-card-actions>
-                            <v-spacer></v-spacer>
-                            <v-btn color="primary" variant="text" size="small"
-                              @click="openCustomerMessageDialog(config, index)">編輯</v-btn>
-                            <v-btn color="error" variant="text" size="small"
-                              @click="deleteCustomerMessageConfig(index)">刪除</v-btn>
-                          </v-card-actions>
-                        </v-card>
-                      </v-col>
-                      <v-col
-                        v-if="(!projectSettings.customerMessageConfigs || projectSettings.customerMessageConfigs.length === 0)"
-                        cols="12">
-                        <div class="text-center text-grey pa-10 border rounded border-dashed">
-                          尚未建立任何客戶回傳功能，請點擊右上角新增。
-                        </div>
-                      </v-col>
-                    </v-row>
-
-                    <!-- 客戶回傳功能編輯視窗（含即時預覽） -->
-                    <CustomerMessageConfigDialog v-model="isCustomerMessageDialogOpen"
-                      :config="editedCustomerMessageConfig" :is-new="editedCustomerMessageType === 'add'"
-                      @save="onCustomerMessageDialogSave" />
-                  </v-window-item>
-
-                  <v-window-item value="line-notify" transition="fade-transition" reverse-transition="fade-transition">
+                  <template v-else-if="settingsSection === 'line-notify'">
+                    <div class="bps-head"><span class="bps-title">LINE 通知</span></div>
                     <BookingLineNotifySettings :key="lineNotifyKey" :project-id="projectId"
                       :titles="activeBookingMenu.map(item => item.title)" @message="showSnackbar" />
-                  </v-window-item>
+                  </template>
+                </main>
 
-                </v-window>
-              </v-form>
+                <!-- LINE 通知改了立即儲存、授權流程測試沒有設定，都不需要「儲存設定」 -->
+                <footer v-if="!['line-notify', 'auth-test'].includes(settingsSection)" class="bset-foot">
+                  <button type="button" class="mac-btn mac-btn--primary mac-btn--lg" :disabled="isSavingSettings" @click="saveSettings">{{ isSavingSettings ? '儲存中…' : '儲存設定' }}</button>
+                </footer>
+              </div>
             </div>
-
-            <!-- LINE 通知改了立即儲存，不需要「儲存設定」 -->
-            <v-card-actions v-if="settingsSubTab !== 'line-notify'" class="sticky-actions"
-              :class="settingsSubTab === 'content' ? 'px-4 py-2' : 'pa-4'">
-              <v-spacer></v-spacer>
-              <v-btn color="primary" variant="elevated" @click="saveSettings" :loading="isSavingSettings"
-                :size="settingsSubTab === 'content' ? 'default' : 'large'">
-                儲存設定
-              </v-btn>
-            </v-card-actions>
           </v-window-item>
 
 
@@ -2851,6 +1765,244 @@
     <div ref="authTestRenderRef"
       style="position: absolute; left: -9999px; top: -9999px; width: 794px; background-color: white;"></div>
 
+    <v-dialog v-model="isBookingItemDialogVisible" max-width="400px">
+      <v-card>
+        <v-card-title class="bg-primary text-white">
+          {{ editedBookingItemIndex === -1 ? '新增預約項目' : '編輯預約項目' }}
+        </v-card-title>
+        <v-card-text class="pa-4">
+          <v-text-field v-model="editedBookingItemTitle" label="項目名稱" placeholder="例如：初驗、複驗"
+            variant="outlined" autofocus @keyup.enter="saveBookingItem"></v-text-field>
+        </v-card-text>
+        <v-card-actions class="pa-4">
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="isBookingItemDialogVisible = false">取消</v-btn>
+          <v-btn color="primary" variant="elevated" @click="saveBookingItem"
+            :disabled="!editedBookingItemTitle">確認</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="isMethodDialogVisible" max-width="400px">
+      <v-card>
+        <v-card-title class="bg-secondary text-white d-flex align-center">
+          <v-icon start size="small">mdi-folder-outline</v-icon>
+          <span class="mr-1">{{ editedMethodParentTitle }}</span>
+          <span class="text-body-2 opacity-80">› {{ editedMethodIndex === -1 ? '新增選擇方式' : '編輯選擇方式' }}</span>
+        </v-card-title>
+        <v-card-text class="pa-4">
+          <v-text-field v-model="editedMethodTitle" label="方式名稱"
+            variant="outlined"></v-text-field>
+
+
+
+          <div class="mt-4">
+            <div class="text-caption text-grey-darken-1 mb-2">常用建議 (點擊帶入)：</div>
+            <v-chip-group column>
+              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '屋主自驗'">屋主自驗</v-chip>
+              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '委託代驗'">委託代驗</v-chip>
+              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '授權驗屋'">授權驗屋</v-chip>
+              <v-chip size="small" variant="outlined"
+                @click="editedMethodTitle = '設計師陪驗'">設計師陪驗</v-chip>
+              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '不貸款'">不貸款</v-chip>
+              <v-chip size="small" variant="outlined" @click="editedMethodTitle = '自覓銀行'">自覓銀行</v-chip>
+            </v-chip-group>
+          </div>
+          <v-switch v-model="editedMethodTriggerAuth" label="啟用授權/委託流程" color="warning" hide-details
+            density="compact" class="mb-2" inset>
+            <template v-slot:label>
+              <div>
+                <div class="font-weight-bold">啟用授權/委託流程</div>
+                <div class="text-caption">使用者選擇此方式時將觸發「授權委託書」簽署流程。</div>
+              </div>
+            </template>
+          </v-switch>
+
+          <v-expand-transition>
+            <div v-if="editedMethodTriggerAuth" class="pl-4 border-s-md" style="border-color: #eee;">
+              <v-switch v-model="editedMethodAskPresence" label="詢問客戶本人是否到場 (選「否」才觸發)" color="info"
+                hide-details density="compact" class="mt-0 mb-2" inset>
+                <template v-slot:label>
+                  <div>
+                    <div class="font-weight-bold">詢問客戶本人是否到場</div>
+                    <div class="text-caption">
+                      開啟時，詢問本人是否到場，不到場才進行授權流程
+                      關閉時，不詢問本人是否到場，直接進行授權流程
+                    </div>
+                  </div>
+                </template>
+              </v-switch>
+            </div>
+          </v-expand-transition>
+
+          <!-- 新增：子選項設定 -->
+          <v-divider class="my-4"></v-divider>
+          <div class="text-subtitle-2 font-weight-bold mb-2">子選項設定 (選填)</div>
+          <div class="text-caption text-grey-darken-1 mb-2">
+            若需讓客戶在選擇此方式後進一步選擇項目（例如：填寫需貸款後，需進一步選擇台灣銀行、土地銀行等），請在此設定。輸入項目後按下 Enter 新增。
+          </div>
+          <v-combobox v-model="editedMethodSubOptions" label="子選單項目 (按 Enter 新增多筆)" multiple chips closable-chips clearable variant="outlined" density="compact"></v-combobox>
+
+        </v-card-text>
+        <v-card-actions class="pa-4">
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="isMethodDialogVisible = false">取消</v-btn>
+          <v-btn color="secondary" variant="elevated" @click="saveMethod"
+            :disabled="!editedMethodTitle">確認</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="isDynamicFieldsDialogVisible" max-width="800px" persistent>
+      <v-card>
+        <v-card-title class="bg-info text-white">
+          設定額外欄位：{{ currentConfiguringMethod }}
+        </v-card-title>
+        <v-card-text class="pa-4" style="max-height: 70vh; overflow-y: auto;">
+          <div class="mb-4 text-caption text-grey-darken-1">
+            在此設定使用者選擇此方式後，需填寫的額外資訊 (例如：代驗公司名稱、銀行及分行、承辦人電話等)。
+          </div>
+          <DynamicFieldEditor v-model:fields="tempDynamicFields" />
+        </v-card-text>
+        <v-card-actions class="pa-4 border-t">
+          <v-spacer></v-spacer>
+          <v-btn variant="text" @click="isDynamicFieldsDialogVisible = false">取消</v-btn>
+          <v-btn color="info" variant="elevated" @click="saveDynamicFieldsConfig"
+            :loading="isSavingDynamicFields">暫存設定</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="isEmailPreviewDialogVisible" max-width="700px">
+      <v-card>
+        <v-card-title class="bg-grey-darken-3 text-white d-flex align-center">
+          <v-icon start>mdi-email-outline</v-icon>
+          EMAIL 預覽
+          <v-spacer></v-spacer>
+          <v-btn icon variant="text" @click="isEmailPreviewDialogVisible = false">
+            <v-icon color="white">mdi-close</v-icon>
+          </v-btn>
+        </v-card-title>
+        <v-card-text class="pa-0">
+          <!-- 主旨預覽 -->
+          <div class="pa-4 bg-grey-lighten-4 border-b">
+            <div class="d-flex align-center mb-1">
+              <span class="text-caption text-grey-darken-1 mr-2">主旨：</span>
+              <span class="text-body-2 font-weight-bold">{{ emailPreviewSubject }}</span>
+            </div>
+            <div class="d-flex align-center">
+              <span class="text-caption text-grey-darken-1 mr-2">收件人：</span>
+              <span class="text-caption">wang@example.com</span>
+            </div>
+          </div>
+          <!-- 內文預覽 -->
+          <div class="email-preview-wrapper" v-html="emailPreviewHtml"></div>
+        </v-card-text>
+        <v-divider></v-divider>
+        <v-card-actions class="pa-3 bg-grey-lighten-4">
+          <v-alert type="info" variant="tonal" density="compact" class="flex-grow-1 mr-2"
+            style="font-size: 12px;">
+            <v-icon start size="small">mdi-information-outline</v-icon>
+            此為測試資料預覽，實際發送時將帶入用戶真實資料。
+          </v-alert>
+          <v-btn color="primary" variant="flat" @click="isEmailPreviewDialogVisible = false">關閉</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="isRecipientDialogOpen" max-width="650px" persistent>
+      <v-card>
+        <v-card-title class="bg-green-darken-1 text-white d-flex align-center">
+          <v-icon start>mdi-account-check-outline</v-icon>
+          選擇通知對象
+          <v-spacer></v-spacer>
+          <v-btn icon variant="text" @click="isRecipientDialogOpen = false"
+            :disabled="isSendingLineNotification">
+            <v-icon>mdi-close</v-icon>
+          </v-btn>
+        </v-card-title>
+
+        <v-card-text class="pa-4" style="max-height: 60vh; overflow-y: auto;">
+          <!-- 載入中 -->
+          <div v-if="isLoadingRecipients" class="text-center pa-8">
+            <v-progress-circular indeterminate color="green"></v-progress-circular>
+            <p class="mt-3 text-grey-darken-1">正在查詢通知對象...</p>
+          </div>
+
+          <!-- 無資料 -->
+          <div v-else-if="recipientList.length === 0" class="text-center pa-8 text-grey-darken-1">
+            <v-icon size="48" class="mb-2">mdi-account-off-outline</v-icon>
+            <p>找不到擁有「LINE通知驗屋報告未下載」權限的使用者。</p>
+            <p class="text-caption">請先至權限管理（userPermissions）為使用者新增此權限。</p>
+          </div>
+
+          <!-- 名單列表 -->
+          <div v-else>
+            <v-alert type="info" variant="tonal" density="compact" class="mb-3">
+              共 {{ recipientList.length }} 位擁有權限，其中 {{ validRecipientCount }} 位已綁定 LINE。
+              已勾選 <strong>{{ selectedLineIds.length }}</strong> 位將接收通知。
+            </v-alert>
+
+            <!-- 全選 / 取消全選 -->
+            <div class="d-flex align-center mb-2">
+              <v-checkbox :model-value="isAllValidSelected" @update:model-value="toggleSelectAll"
+                label="全選可通知對象" density="compact" hide-details color="green"></v-checkbox>
+            </div>
+
+            <v-divider class="mb-2"></v-divider>
+
+            <v-list density="compact" class="pa-0">
+              <v-list-item v-for="recipient in recipientList" :key="recipient.phone"
+                :class="{ 'bg-grey-lighten-4': !recipient.hasLineBinding }">
+                <template v-slot:prepend>
+                  <v-checkbox :model-value="selectedRecipients.includes(recipient.phone)"
+                    @update:model-value="val => {
+                      if (val) {
+                        selectedRecipients.push(recipient.phone);
+                      } else {
+                        const idx = selectedRecipients.indexOf(recipient.phone);
+                        if (idx > -1) selectedRecipients.splice(idx, 1);
+                      }
+                    }" :disabled="!recipient.hasLineBinding" density="compact" hide-details
+                    color="green"></v-checkbox>
+                </template>
+
+                <v-list-item-title class="d-flex align-center">
+                  <span class="font-weight-medium">{{ recipient.name }}</span>
+                  <v-chip v-if="recipient.hasLineBinding" size="x-small" color="green" variant="tonal"
+                    class="ml-2">
+                    <v-icon start size="12">mdi-check-circle</v-icon>
+                    LINE 已綁定
+                  </v-chip>
+                  <v-chip v-else size="x-small" color="grey" variant="tonal" class="ml-2">
+                    <v-icon start size="12">mdi-close-circle</v-icon>
+                    未綁定 LINE
+                  </v-chip>
+                </v-list-item-title>
+                <v-list-item-subtitle>{{ recipient.phone }}</v-list-item-subtitle>
+              </v-list-item>
+            </v-list>
+          </div>
+        </v-card-text>
+
+        <v-divider></v-divider>
+        <v-card-actions class="pa-4">
+          <v-btn variant="text" @click="isRecipientDialogOpen = false"
+            :disabled="isSendingLineNotification">取消</v-btn>
+          <v-spacer></v-spacer>
+          <v-btn color="green" variant="elevated" :loading="isSendingLineNotification"
+            :disabled="selectedLineIds.length === 0" prepend-icon="mdi-send"
+            @click="confirmSendLineNotification">
+            發送通知 ({{ selectedLineIds.length }} 人)
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <CustomerMessageConfigDialog v-model="isCustomerMessageDialogOpen"
+      :config="editedCustomerMessageConfig" :is-new="editedCustomerMessageType === 'add'"
+      @save="onCustomerMessageDialogSave" />
+
     <!-- QR Code 產生器 Dialog -->
     <QrCodeGenerator v-model="showQrDialog" :target-url="bookingPageUrl" />
 
@@ -2878,8 +2030,14 @@
 <script setup>
 import { ref, shallowRef, reactive, computed, onMounted, watch } from 'vue';
 import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
-import RichTextEditor from '@/components/RichTextEditor.vue';
+import BookingSettingsNav from '@/components/booking/BookingSettingsNav.vue';
+import BookingGeneralSettings from '@/components/booking/BookingGeneralSettings.vue';
+import BookingLogoSettings from '@/components/booking/BookingLogoSettings.vue';
+import BookingMenuSettings from '@/components/booking/BookingMenuSettings.vue';
+import BookingCapacitySettings from '@/components/booking/BookingCapacitySettings.vue';
 import BookingPageSettings from '@/components/booking/BookingPageSettings.vue';
+import BookingReportSettings from '@/components/booking/BookingReportSettings.vue';
+import '@/styles/bookingSettings.css';
 import { applyAttachmentState, attachmentState } from '@/utils/bookingAttachments';
 import DynamicFieldEditor from '@/components/DynamicFieldEditor.vue';
 import CustomerMessageConfigDialog from '@/components/CustomerMessageConfigDialog.vue';
@@ -2900,7 +2058,6 @@ import PdfTemplateSettings from '@/components/PdfTemplateSettings.vue';
 import FixedWidthScaler from '@/components/FixedWidthScaler.vue'; // 授權書預覽：固定輸出寬度等比縮放
 import { applyAuthLogoSize, getAuthLogoHeightPx } from '@/utils/authLetterLogo'; // 授權書 LOGO 尺寸與首頁 LOGO 尺寸設定同步
 import html2canvas from 'html2canvas'; // 授權流程測試：以目前範本實際渲染授權書圖檔
-import draggable from 'vuedraggable'; // [New]
 import { useRoute, useRouter } from 'vue-router';
 import { useProjectStore } from '@/store/projectStore';
 import { eachDayOfInterval, parseISO } from 'date-fns';
@@ -3055,17 +2212,6 @@ const handleManualSync = async (type) => {
   }
 };
 
-const scheduleTimeOptions = computed(() => {
-  const options = [];
-  for (let hour = 8; hour < 18; hour++) {
-    const hourStr = hour.toString().padStart(2, '0');
-    options.push(`${hourStr}:00`);
-    options.push(`${hourStr}:30`);
-  }
-  options.push('18:00');
-  return options;
-});
-
 const runManualTrigger = async () => {
   if (!confirm('您確定要手動觸發一次「未上傳報告提醒」任務嗎？')) {
     return;
@@ -3166,26 +2312,60 @@ const bookingPageUrl = computed(() => {
 const isLoading = ref(true);
 const isSaving = ref(false);
 const activeTab = ref('batches');
-const settingsSubTab = ref('general');
 
-// 使用說明「?」依目前分頁跳到對應章節
-const GUIDE_SECTION_BY_SUBTAB = {
-  general: 'open',
-  'shared-page-settings': 'page',
-  content: 'page',
-  rules: 'menu',
-  'report-settings': 'reports',
-  'customer-messages': 'feedback',
-  'line-notify': 'open',
-};
+// 「預約系統狀態設定」左側選單目前的區塊
+const settingsSection = ref('general');
+const PAGE_SECTIONS = ['basic', 'alert', 'text', 'reminder', 'faq', 'files', 'labels'];
+const settingsNav = computed(() => {
+  const settings = projectSettings.value;
+  const intro = pageSettingItems.value.some(item => item.title === selectedBookingItemForSetting.value)
+    ? settings.pageSettingsByItem?.[selectedBookingItemForSetting.value]?.intro : null;
+  const report = settings.reportSettings;
+  const off = on => (on ? '' : '關');
+  const count = list => (list?.length ? String(list.length) : '');
+  return [
+    { id: 'general', label: '一般與狀態', icon: 'mdi-toggle-switch-outline', badge: off(settings.isPublished) },
+    { id: 'brand', label: 'LOGO 與授權書', icon: 'mdi-image-outline', children: [
+      { id: 'logo', label: 'LOGO' },
+      { id: 'auth-letter', label: '驗屋授權書' },
+      ...(isAdmin.value ? [{ id: 'auth-test', label: '授權流程測試' }] : []),
+    ] },
+    { id: 'page', label: '預約頁面', icon: 'mdi-page-layout-body', children: [
+      { id: 'basic', label: '標題與聯絡資訊', group: '各預約項目' },
+      { id: 'alert', label: '預約說明', badge: intro ? off(intro.alert?.show) : '' },
+      { id: 'text', label: '頁面文字' },
+      { id: 'reminder', label: '日期提醒', badge: intro ? off(intro.datePickerReminder?.show) : '' },
+      { id: 'faq', label: '常見問答', badge: count(intro?.faq) },
+      { id: 'files', label: '附件', badge: count(settings.attachmentLibrary), group: '全建案共用' },
+      { id: 'labels', label: '欄位標籤', badge: count(Object.values(settings.fieldLabels || {}).filter(label => label?.label?.trim() || label?.hint?.trim())) },
+    ] },
+    { id: 'items', label: '預約選單與人員', icon: 'mdi-format-list-bulleted', children: [
+      { id: 'menu', label: '預約項目與方式', badge: count(activeBookingMenu.value) },
+      { id: 'staff', label: '工作人員', badge: count(settings.inspectionStaff) },
+      { id: 'capacity', label: '合併計算名額', badge: count(settings.bookingCapacityGroups) },
+    ] },
+    { id: 'report', label: '驗屋報告上傳', icon: 'mdi-file-upload-outline', children: [
+      { id: 'report-page', label: '上傳頁', badge: off(settings.showReportUploadButton) },
+      { id: 'report-alert', label: '上傳須知', badge: off(settings.reportUploadIntro?.alert?.show) },
+      { id: 'report-reminder', label: '未上傳提醒', badge: off(report?.uploadReminderSchedule?.enabled) },
+      { id: 'report-email', label: '提醒信內容' },
+      { id: 'report-download', label: '未下載通知', badge: off(Object.values(report?.notDownloadedReminderSchedule || {}).some(day => day?.enabled)) },
+      ...(isAdmin.value ? [{ id: 'report-admin', label: '管理員設定' }] : []),
+    ] },
+    { id: 'feedback', label: '客戶回傳功能', icon: 'mdi-message-text-outline', badge: count(settings.customerMessageConfigs) },
+    { id: 'line-notify', label: 'LINE 通知', icon: 'mdi-bell-outline' },
+  ];
+});
+
+// 使用說明「?」依目前區塊跳到對應章節
+const GUIDE_SECTION_BY_NAV = { general: 'open', brand: 'page', page: 'page', items: 'menu', report: 'reports', feedback: 'feedback', 'line-notify': 'open' };
 const guideSection = computed(() => {
   if (activeTab.value === 'batches') return 'batches';
-  if (activeTab.value === 'settings') return GUIDE_SECTION_BY_SUBTAB[settingsSubTab.value] || 'start';
+  if (activeTab.value === 'settings') return GUIDE_SECTION_BY_NAV[settingsNav.value.find(entry => entry.id === settingsSection.value || entry.children?.some(child => child.id === settingsSection.value))?.id] || 'start';
   return 'start';
 });
 const snackbar = reactive({ show: false, text: '', color: 'success' });
 const isBatchLoading = ref(false);
-const showDeletedItems = ref(false); // 控制是否顯示已刪除的預約項目
 const isBatchDialogVisible = ref(false);
 const isBatchGuideVisible = ref(false);
 const batchForm = ref(null);
@@ -3330,7 +2510,6 @@ function editFromQuotaAlert() {
 
 // --- 預約項目未建立預約方式提醒 ---
 const openBookingMenuPanel = ref(null); // 「預約選單與人員」目前展開的項目（以 title 為值）
-const setOpenBookingMenuPanel = (v) => { openBookingMenuPanel.value = v; };
 const noMethodDialog = reactive({ show: false, items: [] });
 const noMethodListPrompted = ref(false); // 批次列表提醒：每次進入批次管理分頁只提醒一次
 
@@ -3363,7 +2542,7 @@ const goCreateMethod = async (title) => {
   noMethodDialog.show = false;
   isBatchDialogVisible.value = false;
   activeTab.value = 'settings';
-  settingsSubTab.value = 'rules';
+  settingsSection.value = 'menu';
   openBookingMenuPanel.value = title;
   const idx = activeBookingMenu.value.findIndex(i => i.title === title);
   if (idx === -1) return;
@@ -3393,31 +2572,6 @@ const activeBookingMenu = computed({
     projectSettings.value.bookingMenu = [...newVal, ...deletedItems];
   }
 });
-
-// 取得某個預約項目目前已勾選的選擇方式陣列（給提醒設定 UI 使用）
-const getReminderMethodsForType = (bookingType) => {
-  const conditions = projectSettings.value.reportSettings?.uploadReminderConditions || [];
-  const condition = conditions.find(c => c.bookingType === bookingType);
-  return condition ? (condition.methods || []) : [];
-};
-
-// 更新某個預約項目的選擇方式陣列；若清空則移除該項目的條目
-const setReminderMethodsForType = (bookingType, methods) => {
-  if (!projectSettings.value.reportSettings) return;
-  if (!Array.isArray(projectSettings.value.reportSettings.uploadReminderConditions)) {
-    projectSettings.value.reportSettings.uploadReminderConditions = [];
-  }
-  const conditions = projectSettings.value.reportSettings.uploadReminderConditions;
-  const cleanMethods = Array.isArray(methods) ? methods.filter(m => !!m) : [];
-  const idx = conditions.findIndex(c => c.bookingType === bookingType);
-  if (cleanMethods.length === 0) {
-    if (idx !== -1) conditions.splice(idx, 1);
-  } else if (idx === -1) {
-    conditions.push({ bookingType, methods: cleanMethods });
-  } else {
-    conditions[idx].methods = cleanMethods;
-  }
-};
 
 // 已刪除的項目列表
 const deletedBookingMenu = computed(() => {
@@ -3583,7 +2737,7 @@ async function askOpenBookingSystem(batchLabel) {
 
 function goSystemSettings() {
   activeTab.value = 'settings';
-  settingsSubTab.value = 'general';
+  settingsSection.value = 'general';
 }
 
 // 只同步操作就生效的欄位（總開關、客戶可見、附件），保留尚未儲存的頁面文字與其他設定。
@@ -3783,17 +2937,6 @@ const previewBatchSubOptions = computed(() => {
   return [];
 });
 
-// [新增] 排程時間選擇器的狀態
-const menuPublishStart = ref(false);
-const menuPublishEnd = ref(false);
-const activePickerTabPubStart = ref(0);
-const activePickerTabPubEnd = ref(0);
-const tempPubStartDate = ref(new Date());
-const tempPubStartTime = ref("00:00");
-const tempPubEndDate = ref(new Date());
-const tempPubEndTime = ref("23:59");
-
-
 //  將 defaultSettings 從 const 常數改為 computed 屬性
 const defaultSettings = computed(() => ({
   pageTitle: `${projectName.value} 線上預約系統`,
@@ -3946,11 +3089,10 @@ const editedMethodTitle = ref('');
 
 // --- Auth Letter Template State ---
 const authLetterEditMode = ref('form'); // 三模式切換：'form' | 'html' | 'preview'
+const AUTH_LETTER_MODES = [{ value: 'form', label: '編輯' }, { value: 'html', label: 'HTML' }, { value: 'preview', label: '預覽' }];
 // 授權書實際輸出寬度：AuthSigningPage.vue 以 html2canvas 在 width: 794px（A4 @96dpi）的隱藏容器渲染成 PNG，
 // 後台表單編輯區與預覽區皆以此寬度排版再等比縮放，確保換行、比例與最終輸出完全一致
 const AUTH_LETTER_OUTPUT_WIDTH = 794;
-const authPreviewScale = ref(1);
-const authEditorScale = ref(1);
 
 // 表單編輯模式的欄位
 const DEFAULT_AUTH_LETTER_FIELDS = {
@@ -4301,6 +3443,7 @@ const AUTH_TEST_DEFAULT_SAMPLE = {
   受託人關係: '配偶',
 };
 const AUTH_TEST_RELATION_OPTIONS = ['配偶', '父母', '子女', '兄弟姊妹', '親戚', '朋友', '驗屋公司', '其他'];
+const AUTH_TEST_FIELDS = [{ key: '姓名', label: '姓名' }, { key: '電話', label: '電話' }, { key: '身分證', label: '身分證' }, { key: '戶籍地', label: '戶籍地' }];
 const AUTH_TEST_FALLBACK_URL = 'https://anxismart.com/#/booking-test';
 
 const authTest = reactive({
@@ -4424,9 +3567,10 @@ const ensureAuthTestReady = async () => {
     authTest.loadingUnits = false;
   }
 };
-watch([() => activeTab.value, () => settingsSubTab.value], ([tab, sub]) => {
-  if (tab === 'settings' && sub === 'shared-page-settings' && isAdmin.value) ensureAuthTestReady();
-}, { immediate: true });
+watch(settingsSection, (section) => {
+  if (section === 'auth-test' && isAdmin.value) ensureAuthTestReady();
+  if (section === 'auth-letter') autoResizeAllAuthTextareas();
+});
 
 // 產生範例簽名圖（透明底 PNG dataURL），供渲染授權書與發起簽署流程使用
 function makeAuthTestSignature(text) {
@@ -5158,17 +4302,6 @@ const emailPreviewHtml = computed(() => {
 });
 
 
-// 新增星期幾的設定
-const weekDays = [
-  { key: 'monday', label: '星期一' },
-  { key: 'tuesday', label: '星期二' },
-  { key: 'wednesday', label: '星期三' },
-  { key: 'thursday', label: '星期四' },
-  { key: 'friday', label: '星期五' },
-  { key: 'saturday', label: '星期六' },
-  { key: 'sunday', label: '星期日' },
-];
-
 // --- Customer Message Logic ---
 const isCustomerMessageDialogOpen = ref(false);
 const editedCustomerMessageType = ref(''); // 'add' or 'edit'
@@ -5236,6 +4369,14 @@ const saveCustomerMessageConfig = async () => {
   isCustomerMessageDialogOpen.value = false;
   await saveSettings(); // Auto save to firestore
 };
+
+const feedbackSummary = config => [
+  `按鈕「${config.buttonText}」`,
+  config.enableBuildingSelect && '棟別選單',
+  config.enableUnitSelect && '戶別選單',
+  config.enableFileUpload && '附件上傳',
+  config.customFields?.length && `自訂欄位 ${config.customFields.length} 個`,
+].filter(Boolean).join('、');
 
 const deleteCustomerMessageConfig = async (index) => {
   if (!confirm('確定要刪除此功能設定嗎？')) return;
@@ -6859,54 +6000,6 @@ async function confirmSendLineNotification() {
   }
 }
 
-// [新增] 儲存時間的輔助函數 (與 Batch 的邏輯類似)
-function savePublishStartTime() {
-  if (tempPubStartDate.value && tempPubStartTime.value) {
-    // 組合日期與時間
-    const d = new Date(tempPubStartDate.value);
-    const [hours, minutes] = tempPubStartTime.value.split(':');
-    d.setHours(parseInt(hours), parseInt(minutes), 0, 0);
-    projectSettings.value.publishStartTime = d;
-  }
-  menuPublishStart.value = false;
-}
-
-function savePublishEndTime() {
-  if (tempPubEndDate.value && tempPubEndTime.value) {
-    const d = new Date(tempPubEndDate.value);
-    const [hours, minutes] = tempPubEndTime.value.split(':');
-    d.setHours(parseInt(hours), parseInt(minutes), 0, 0);
-    projectSettings.value.publishEndTime = d;
-  }
-  menuPublishEnd.value = false;
-}
-
-
-// [新增] Watcher: 當打開選單時，初始化暫存變數
-watch(menuPublishStart, (val) => {
-  if (val) {
-    activePickerTabPubStart.value = 0;
-    if (projectSettings.value.publishStartTime) {
-      const d = new Date(projectSettings.value.publishStartTime);
-      if (!isNaN(d.getTime())) {
-        tempPubStartDate.value = d;
-        tempPubStartTime.value = d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
-      }
-    }
-  }
-});
-watch(menuPublishEnd, (val) => {
-  if (val) {
-    activePickerTabPubEnd.value = 0;
-    if (projectSettings.value.publishEndTime) {
-      const d = new Date(projectSettings.value.publishEndTime);
-      if (!isNaN(d.getTime())) {
-        tempPubEndDate.value = d;
-        tempPubEndTime.value = d.toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
-      }
-    }
-  }
-});
 
 // --- Lifecycle & Watchers ---
 onMounted(() => loadDataForProject());
@@ -7007,48 +6100,6 @@ watch(menuAppEnd, (isOpen) => {
 }
 
 /* LOGO 尺寸預覽：模擬 BookingPage 頂部呈現，尺寸定義需與 utils/authLetterLogo.js、BookingTopBar.vue 一致 */
-.logo-preview-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: #f5f5f5;
-  border: 1px dashed #ccc;
-  border-radius: 8px;
-  padding: 12px;
-  min-height: 164px;
-}
-
-.logo-preview-img {
-  width: auto;
-  object-fit: contain;
-  object-position: center;
-}
-
-.logo-preview-img--small {
-  height: 40px;
-  max-width: min(220px, 60vw);
-}
-
-.logo-preview-img--medium {
-  height: 56px;
-  max-width: min(300px, 75vw);
-}
-
-.logo-preview-img--large {
-  height: 80px;
-  max-width: min(400px, 90vw);
-}
-
-.logo-preview-img--xlarge {
-  height: 110px;
-  max-width: min(520px, 92vw);
-}
-
-.logo-preview-img--xxlarge {
-  height: 140px;
-  max-width: min(640px, 94vw);
-}
-
 .primary-bg {
   background-color: #1a73e8;
   color: white;
@@ -7057,6 +6108,38 @@ watch(menuAppEnd, (isOpen) => {
 .weekend-highlight {
   color: red;
   font-weight: bold;
+}
+
+/* 預約系統狀態設定：左側選單＋右側內容，各自捲動 */
+.bset { display: flex; height: calc(100vh - 180px); height: calc(100dvh - 180px); }
+.bset-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.bset-main { flex: 1; min-height: 0; padding: 14px 18px; overflow-y: auto; }
+.bset-foot { display: flex; justify-content: flex-end; padding: 8px 18px; border-top: 1px solid rgba(0, 0, 0, 0.08); background: #fafafb; }
+.bset-actions, .bset-vars { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bset-vars { position: sticky; top: -14px; z-index: 2; margin-bottom: 10px; padding: 8px 0; background: #f5f5f7; }
+.bset-vars .bps-group-label { flex-basis: 100%; margin: 0; }
+.bset-auth-note { margin: 0; }
+.bset-test-row { align-items: flex-start; }
+.bset-test-row .mac-form-row-label { padding-top: 8px; }
+.brm-title-text i { font-style: normal; }
+
+@media (max-width: 759.98px) {
+  /* 手機：標題分兩行，完整顯示建案名稱與說明鈕 */
+  .brm-bar :deep(.v-toolbar__content) { height: auto !important; min-height: 48px; padding: 4px 0; }
+  .brm-bar .brm-title { flex: 1 1 auto; min-width: 0; padding: 0 8px 0 16px; white-space: normal; overflow: visible; }
+  .brm-bar .brm-title-text { display: flex; flex-direction: column; min-width: 0; font-size: 17px; line-height: 1.3; letter-spacing: 0; }
+  .brm-bar .brm-title-text > span:first-child { font-size: 12px; opacity: .85; }
+  .brm-title-text i { display: none; }
+
+  .bset { flex-direction: column; }
+  .bset-pane { min-height: 0; }
+  .bset-main { padding: 12px 10px; }
+  .bset-foot { padding: 8px 10px; }
+  .bset-foot .mac-btn { width: 100%; height: 42px; font-size: 16px; }
+  .bset-vars { position: static; }
+  .bset-test-row .mac-form-row-label { padding-top: 0; }
+  .bset-test-row .mac-vfield { flex-basis: 100%; }
+  .bset-feedback .bps-row-text { flex-basis: 100%; }
 }
 
 .settings-tab-content {
@@ -7091,14 +6174,6 @@ watch(menuAppEnd, (isOpen) => {
   padding-top: 16px;
 }
 
-/* 管理員專屬欄位區塊樣式 */
-.admin-only-section {
-  border-left: 4px solid #f9a825 !important;
-  /* amber-darken-2 色條 */
-  background-color: #fffde7 !important;
-  /* 淡黃底色 */
-}
-
 /*
  * 修正 RichTextEditor Sticky Toolbar：
  * Vuetify 的 v-window-item 預設有 overflow: hidden，
@@ -7131,13 +6206,9 @@ watch(menuAppEnd, (isOpen) => {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
   background: #fff;
 }
-.auth-test-sample-panels :deep(.v-expansion-panel) {
-  border: 1px solid rgba(0, 0, 0, 0.12);
-  border-radius: 6px;
-}
-
 /* 授權書預覽/編輯舞台：灰底襯托「紙張」，內容由 FixedWidthScaler 固定 794px 排版後等比縮放 */
 .auth-preview-stage {
+  max-width: 828px; /* 紙張 794px＋左右留白 */
   background: #eceff1;
   border: 1px solid #e0e0e0;
   border-radius: 4px;

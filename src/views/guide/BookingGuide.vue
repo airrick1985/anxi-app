@@ -101,12 +101,12 @@
               <p class="g-lead">「項目」是客戶看到的服務（初驗、複驗、對保），「方式」是項目底下的選擇（屋主自驗、委託代驗…）。</p>
             </div>
           </div>
-          <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>預約選單與人員</span></div>
+          <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>預約選單與人員</span><span>預約項目與方式</span></div>
 
           <h3>建立項目與方式</h3>
           <ol class="g-steps">
             <li>按「<b>新增預約項目</b>」，輸入名稱，例如：初驗。</li>
-            <li>展開項目，按「<b>新增選擇方式</b>」。</li>
+            <li>展開項目，按「<b>新增方式</b>」。</li>
             <li>輸入方式名稱，或點建議字（屋主自驗、委託代驗、授權驗屋…）。</li>
             <li>需要授權書的方式，打開「<b>啟用授權/委託流程</b>」。</li>
             <li>要先問本人是否到場，再打開「<b>詢問客戶本人是否到場</b>」，客戶選「否」才跑授權。</li>
@@ -117,7 +117,7 @@
             <div class="mk">
               <div class="mk-body">
                 <div class="mk-row mk-between">
-                  <span class="mk-strong">預約選單設定 (項目 &gt; 方式)</span>
+                  <span class="mk-strong">預約項目與方式</span>
                   <span class="mk-btn"><i class="mdi mdi-plus"></i>新增預約項目<b class="pin">1</b></span>
                 </div>
                 <div class="mk-acc">
@@ -128,10 +128,10 @@
                     <i class="mdi mdi-pencil mk-muted"></i><i class="mdi mdi-delete mk-muted"></i>
                   </div>
                   <div class="mk-acc-body">
-                    <span class="mk-btn tonal"><i class="mdi mdi-plus"></i>新增選擇方式<b class="pin">2</b></span>
-                    <div class="mk-li"><i class="mdi mdi-drag mk-muted"></i>屋主自驗<span class="mk-grow"></span><i class="mdi mdi-cog mk-muted"></i><i class="mdi mdi-pencil mk-muted"></i><i class="mdi mdi-close mk-muted"></i></div>
-                    <div class="mk-li"><i class="mdi mdi-drag mk-muted"></i>委託代驗<span class="mk-chip warn">需授權</span><span class="mk-chip info">1 欄位</span><span class="mk-grow"></span><span class="mk-ic"><i class="mdi mdi-cog mk-primary"></i><b class="pin sup">3</b></span><i class="mdi mdi-pencil mk-muted"></i><i class="mdi mdi-close mk-muted"></i></div>
-                    <div class="mk-li"><i class="mdi mdi-drag mk-muted"></i>驗屋公司<span class="mk-chip warn">需授權</span><span class="mk-grow"></span><i class="mdi mdi-cog mk-muted"></i><i class="mdi mdi-pencil mk-muted"></i><i class="mdi mdi-close mk-muted"></i></div>
+                    <span class="mk-btn tonal"><i class="mdi mdi-plus"></i>新增方式<b class="pin">2</b></span>
+                    <div class="mk-li"><i class="mdi mdi-drag mk-muted"></i>屋主自驗<span class="mk-grow"></span><span class="mk-chip grey">額外欄位</span><i class="mdi mdi-pencil mk-muted"></i><i class="mdi mdi-delete mk-muted"></i></div>
+                    <div class="mk-li"><i class="mdi mdi-drag mk-muted"></i>委託代驗<span class="mk-chip warn">需授權</span><span class="mk-grow"></span><span class="mk-chip info">額外欄位 1</span><b class="pin">3</b><i class="mdi mdi-pencil mk-muted"></i><i class="mdi mdi-delete mk-muted"></i></div>
+                    <div class="mk-li"><i class="mdi mdi-drag mk-muted"></i>驗屋公司<span class="mk-chip warn">需授權</span><span class="mk-grow"></span><span class="mk-chip grey">額外欄位</span><i class="mdi mdi-pencil mk-muted"></i><i class="mdi mdi-delete mk-muted"></i></div>
                   </div>
                 </div>
                 <div class="mk-acc">
@@ -143,7 +143,7 @@
           <div class="mk-legend"><b class="pin">1</b>新增項目　<b class="pin">2</b>新增方式　<b class="pin">3</b>設定額外欄位</div>
 
           <h3>額外欄位</h3>
-          <p>方式右邊的 <i class="mdi mdi-cog"></i>「設定額外欄位」可加入客戶要填的資料，例如委託代驗要填「驗屋公司名稱」。</p>
+          <p>方式右邊的「<b>額外欄位</b>」可加入客戶要填的資料，例如委託代驗要填「驗屋公司名稱」。</p>
           <ul class="g-list">
             <li>欄位：單行文字、多行文字、單選題、多選題、日期、地址</li>
             <li>版面：標題、說明文字、分隔線、插入連結</li>
@@ -152,14 +152,14 @@
           </ul>
 
           <h3>工作人員名單</h3>
-          <p>同頁下方「<b>編輯人員</b>」輸入姓名按 Enter。時間表指派驗屋人員、排休都用這份名單。</p>
+          <p>左側「預約選單與人員」›「<b>工作人員</b>」輸入姓名按 Enter。時間表指派驗屋人員、排休都用這份名單。</p>
 
           <h3>什麼時候要按「儲存設定」</h3>
           <div class="g-table-wrap">
             <table class="g-table">
               <tbody>
-                <tr><td class="g-nowrap"><span class="g-tag ok">自動儲存</span></td><td>新增、改名、刪除項目或方式；額外欄位「暫存設定」；系統開放狀態、客戶可見、批次開放</td></tr>
-                <tr><td class="g-nowrap"><span class="g-tag warn">按儲存設定</span></td><td>拖曳排序、編輯人員、名額群組</td></tr>
+                <tr><td class="g-nowrap"><span class="g-tag ok">自動儲存</span></td><td>新增、改名、刪除項目或方式；額外欄位「暫存設定」；預約系統開關、客戶可見、批次開放</td></tr>
+                <tr><td class="g-nowrap"><span class="g-tag warn">按儲存設定</span></td><td>拖曳排序、工作人員、合併計算名額</td></tr>
               </tbody>
             </table>
           </div>
@@ -580,11 +580,11 @@
               <p class="g-lead">每個預約項目都有自己的標題、說明、常見問答與附件。</p>
             </div>
           </div>
-          <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>預約頁面設定</span></div>
+          <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>預約頁面</span></div>
 
           <ol class="g-steps">
-            <li>在上方選擇預約項目。</li>
-            <li>在左側選擇要改的區塊（手機是下拉選單），文字框可按「套用範本」快速帶入。</li>
+            <li>左側點「<b>預約頁面</b>」，再選要改的區塊（手機是上方的下拉選單）。</li>
+            <li>在右側上方選擇預約項目，修改內容；文字框可按「套用範本」快速帶入。</li>
             <li>按「<b>儲存設定</b>」。</li>
           </ol>
 
@@ -636,10 +636,10 @@
           <p>左側「全建案共用」的<b>欄位標籤</b>，可把「棟別」「戶別」「輸入身分證(驗證碼)」等欄位改成想要的名稱和提示文字。</p>
 
           <h3>LOGO 與授權書</h3>
-          <div class="g-path"><span>預約系統狀態設定</span><span>頁面LOGO及授權書設定</span></div>
+          <div class="g-path"><span>預約系統狀態設定</span><span>LOGO 與授權書</span></div>
           <ul class="g-list">
-            <li><b>LOGO：</b>「選擇 Logo 圖片」，建議 1800×500px、1MB 以內，可選顯示尺寸；固定在預約頁最上方，往下捲動時會縮小</li>
-            <li><b>授權書格式：</b>由 ANXI 管理員設定，這裡可預覽</li>
+            <li><b>LOGO：</b>按「上傳圖片」，建議 1800×500px、1MB 以內，可選顯示尺寸；固定在預約頁最上方，往下捲動時會縮小</li>
+            <li><b>驗屋授權書：</b>由 ANXI 管理員設定，這裡可預覽</li>
           </ul>
           <p class="g-muted-text">記得按「儲存設定」。</p>
         </section>
@@ -653,30 +653,28 @@
               <p class="g-lead">打開總開關、設定身分驗證，再把網址或 QR Code 給客戶。</p>
             </div>
           </div>
-          <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>一般與狀態設定</span></div>
+          <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>一般與狀態</span></div>
 
           <ol class="g-steps">
-            <li>「系統開放狀態」切到「<b>預約系統啟用中</b>」，切換後立即生效，不用按儲存。</li>
-            <li>（選用）勾「啟用定時開關預約系統」，設定自動開啟、關閉時間。總開關要先打開，排程才有效。</li>
-            <li>建議打開「<b>啟用驗證碼機制</b>」，避免客戶選錯戶。</li>
+            <li>打開「<b>預約系統</b>」，切換後立即生效，不用按儲存。</li>
+            <li>（選用）打開「<b>定時開關</b>」，設定自動開啟、關閉時間。預約系統要先打開，定時才有效。</li>
+            <li>建議打開「<b>客戶需輸入驗證碼</b>」，避免客戶選錯戶。</li>
             <li>改了定時或驗證碼，按「<b>儲存設定</b>」。</li>
-            <li>複製「預約系統網址」，或按「<b>產生網址 QR Code</b>」下載圖片。</li>
+            <li>複製「預約網址」，或按「<b>QR Code</b>」下載圖片。</li>
           </ol>
 
-          <GuideFigure :src="shot('open-general')" :width="480" caption="一般與狀態設定">
+          <GuideFigure :src="shot('open-general')" :width="480" caption="一般與狀態">
             <div class="mk">
               <div class="mk-body">
-                <div class="mk-cap">範例建案-預約系統網址</div>
+                <div class="mk-box">
+                  <div class="mk-row"><span class="mk-strong">預約系統</span><b class="pin">1</b><span class="mk-grow"></span><span class="mk-ok">啟用中</span><span class="mk-sw on"></span></div>
+                  <div class="mk-row">定時開關<b class="pin">2</b><span class="mk-grow"></span><span class="mk-sw"></span></div>
+                </div>
                 <div class="mk-row">
                   <div class="mk-field grow"><div><i class="mdi mdi-link-variant"></i> anxismart.com/#/booking/…</div></div>
-                  <span class="mk-btn tonal"><i class="mdi mdi-qrcode"></i>產生網址 QR Code<b class="pin">5</b></span>
+                  <span class="mk-btn tonal"><i class="mdi mdi-qrcode"></i>QR Code<b class="pin">5</b></span>
                 </div>
-                <div class="mk-row"><span class="mk-sw on"></span>啟用驗證碼機制(身分證、手機末碼..驗證碼)<b class="pin">3</b></div>
-                <div class="mk-box">
-                  <div class="mk-strong">系統開放狀態</div>
-                  <div class="mk-row"><span class="mk-sw on"></span><span class="mk-ok">預約系統啟用中</span><b class="pin">1</b></div>
-                  <div class="mk-row"><span class="mk-check"></span>啟用定時開關預約系統<b class="pin">2</b></div>
-                </div>
+                <div class="mk-row">客戶需輸入驗證碼<b class="pin">3</b><span class="mk-grow"></span><span class="mk-sw on"></span></div>
               </div>
             </div>
           </GuideFigure>
@@ -684,7 +682,7 @@
           <h3>客戶約得到的條件</h3>
           <p>以下四項<b>都要成立</b>，客戶才看得到、約得到：</p>
           <ul class="g-check">
-            <li><i class="mdi mdi-check-circle"></i>系統開放狀態：預約系統啟用中</li>
+            <li><i class="mdi mdi-check-circle"></i>預約系統：啟用中</li>
             <li><i class="mdi mdi-check-circle"></i>預約項目：客戶可見（批次管理）</li>
             <li><i class="mdi mdi-check-circle"></i>批次：開放中（在預約開放時間內，或手動開放）</li>
             <li><i class="mdi mdi-check-circle"></i>戶別：預約系統開關打開，且已填批次代號</li>
@@ -904,10 +902,10 @@
           </div>
 
           <h3>開放客戶上傳</h3>
-          <div class="g-path"><span>預約系統狀態設定</span><span>驗屋報告上傳設定</span></div>
+          <div class="g-path"><span>預約系統狀態設定</span><span>驗屋報告上傳</span><span>上傳頁</span></div>
           <ol class="g-steps">
-            <li>打開「<b>啟用上傳驗屋報告功能</b>」，預約首頁會出現「我有驗屋報告欲上傳」。</li>
-            <li>編輯「上傳頁說明」與「上傳須知提示框」（可套用範本）。</li>
+            <li>打開「<b>客戶可上傳驗屋報告</b>」，預約首頁會出現「我有驗屋報告欲上傳」。</li>
+            <li>編輯「上傳頁說明」，以及左側的「上傳須知」。</li>
             <li>按「<b>儲存設定</b>」。</li>
             <li>到戶別資料管理，打開該戶的「<b>初驗／複驗報告上傳開關</b>」。</li>
           </ol>
@@ -917,12 +915,12 @@
           </ul>
 
           <h3>未上傳提醒</h3>
-          <div class="g-path"><span>驗屋報告上傳設定</span><span>自動化提醒設定</span></div>
+          <div class="g-path"><span>驗屋報告上傳</span><span>未上傳提醒</span></div>
           <ol class="g-steps">
-            <li>在各預約項目勾選要提醒的方式（通常是委託代驗、驗屋公司）。沒勾＝不提醒。</li>
-            <li>設定「驗屋完成後，間隔幾天後發送通知」，預設 7、14 天。</li>
-            <li>打開「<b>啟用每日提醒排程</b>」，設定時間（預設 10:00）。</li>
-            <li>編輯 Email 主旨與內文，可按「預覽 EMAIL」。</li>
+            <li>打開「<b>每日自動提醒</b>」，設定時間（預設 10:00）。</li>
+            <li>點選「驗屋後第幾天提醒」，預設 7、14 天，可多選或輸入其他天數。</li>
+            <li>在「提醒對象」勾選各項目要提醒的方式（通常是委託代驗、驗屋公司）。沒勾＝不提醒。</li>
+            <li>到左側「<b>提醒信內容</b>」編輯主旨與內文，可按「預覽」。</li>
             <li>按「<b>儲存設定</b>」。</li>
           </ol>
           <div class="g-example">
@@ -936,7 +934,7 @@
           <div class="g-warn">設定頁的「手動提醒」按鈕目前只在<b>每日提醒時間那個小時內</b>按才會寄出。要立即提醒，請用單戶的「發送提醒通知」。</div>
 
           <h3>未下載通知（LINE）</h3>
-          <p>同頁「排程設定」勾選星期與時間，系統用 LINE 通知有「LINE通知驗屋報告未下載」權限、且已綁定 LINE 的人員。已標記「已下載」或「作廢」的報告不會通知。</p>
+          <p>左側「驗屋報告上傳」›「<b>未下載通知</b>」勾選星期與時間，系統用 LINE 通知有「LINE通知驗屋報告未下載」權限、且已綁定 LINE 的人員。已標記「已下載」或「作廢」的報告不會通知。</p>
           <p class="g-muted-text">需由 ANXI 管理員先完成 LINE 小助理設定。</p>
 
           <h3>標記報告</h3>
@@ -985,7 +983,7 @@
               <p class="g-lead">做一張表單讓客戶回傳資料，例如自覓銀行、名片。</p>
             </div>
           </div>
-          <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>客戶回傳功能設定</span></div>
+          <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>客戶回傳功能</span></div>
 
           <ol class="g-steps">
             <li>按「<b>新增功能</b>」。</li>
@@ -1113,7 +1111,7 @@ const setupFlow = [
 
 const faqs = [
   { q: '客戶說找不到自己的戶別？', a: '確認該戶「預約系統開關」已打開。' },
-  { q: '客戶說「尚未開放」？', a: '依序檢查：系統開放狀態、預約項目客戶可見、批次開放中（依時間或手動開放）、戶別已填批次代號且與批次代號完全一樣。' },
+  { q: '客戶說「尚未開放」？', a: '依序檢查：預約系統已開啟、預約項目客戶可見、批次開放中（依時間或手動開放）、戶別已填批次代號且與批次代號完全一樣。' },
   { q: '某個方式選不到或沒有日期？', a: '批次的時段表裡這個方式是「不開放」。新增的方式、子選項預設不開放，要到批次的時段表改成不限或限額。' },
   { q: '驗證碼一直錯誤？', a: '比對戶別資料總表「買方身分證(驗證碼)」，英文大小寫要一致；多位買方用「/」分隔。' },
   { q: '一戶有多位買方，身分證(驗證碼)怎麼填？', a: '在戶別資料總表「買方身分證(驗證碼)」填入每位買方的號碼，用「/」隔開，例如 A123456789/B223456789。任一位輸入自己的號碼都能通過，預約、上傳報告、客戶回傳都適用。也可以用空白或「、」分隔。' },
@@ -2220,6 +2218,11 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 599.98px) {
+  .g-nowrap {
+    white-space: normal;
+    word-break: keep-all;
+  }
+
   .g-hero-inner {
     padding: 28px 16px 24px;
   }

@@ -1,0 +1,41 @@
+/* 預約系統狀態設定：各設定區塊共用樣式（BookingRuleManager 與 components/booking/Booking*Settings） */
+.bps-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 32px; margin-bottom: 10px; }
+.bps-title { font-size: 15px; font-weight: 600; }
+.bps-grow { flex: 1; }
+.bps-gap { margin-bottom: 14px; }
+.bps-group-label { display: flex; align-items: center; gap: 8px; min-height: 26px; margin: 0 4px 4px; color: #6e6e73; font-size: 12px; font-weight: 600; }
+.bps-note { margin: 8px 4px 0; color: #6e6e73; font-size: 12px; line-height: 1.5; }
+.bps-off { padding: 28px 16px; color: #6e6e73; text-align: center; }
+.bps-switch { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.bps-row-text { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.45; }
+.bps-row-text small { display: block; color: #6e6e73; font-size: 12px; }
+.bps-wide.mac-form-input { max-width: 560px; height: 32px; margin-left: 0; font-size: 14px; }
+.bps-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px 16px; align-items: start; }
+
+/* 可多選的膠囊按鈕 */
+.bps-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.bps-chip { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 4px 13px; border: 1px solid rgba(0, 0, 0, 0.14); border-radius: 15px; background: #fff; font-size: 13px; font-weight: 500; line-height: 1.35; text-align: left; cursor: pointer; }
+.bps-chip:hover { background: #f7f7f9; }
+.bps-chip.is-active { border-color: #0071e3; background: rgba(0, 113, 227, 0.1); color: #0058b0; font-weight: 600; }
+.bps-chip:focus-visible { outline: 2px solid rgba(0, 113, 227, 0.5); outline-offset: 2px; }
+
+/* 文字編輯器 */
+.bps-editor-head { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 2px; font-size: 13px; font-weight: 600; }
+.bps-editor-head small { color: #6e6e73; font-size: 12px; font-weight: 400; }
+.bps-editor-head .mac-link-btn { margin-left: auto; }
+.bps-editor.tiptap-editor { overflow: hidden; border-color: rgba(0, 0, 0, 0.14); border-radius: 8px; background: #fff; font-size: 14px; }
+.bps-editor.tiptap-editor .toolbar { padding: 2px 4px; border-bottom-color: rgba(0, 0, 0, 0.08); background: #fafafb; box-shadow: none; }
+.bps-editor.tiptap-editor .toolbar .v-btn--icon { width: 32px; height: 32px; }
+.bps-editor.tiptap-editor .ProseMirror { min-height: 96px; overflow-y: auto; }
+.bps-editor--fill.tiptap-editor .ProseMirror { min-height: 200px; }
+
+/* 桌機：文字太長時在編輯器內捲動，整頁不必往下滑；--bps-used 為編輯器以外佔用的高度 */
+@media (min-width: 900px) {
+  .bps-editor--fill.tiptap-editor .ProseMirror { height: max(200px, calc(100vh - var(--bps-used, 480px))); }
+  .bps-editor--half.tiptap-editor .ProseMirror { height: max(96px, calc((100vh - var(--bps-used, 480px)) / 2)); }
+}
+@media (max-width: 600px) {
+  .bps-title { font-size: 16px; }
+  .bps-wide.mac-form-input { height: 38px; font-size: 16px; }
+  .bps-chip { min-height: 38px; padding: 6px 15px; border-radius: 19px; font-size: 14.5px; }
+}
