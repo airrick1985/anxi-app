@@ -358,7 +358,7 @@ module.exports = [
               預約項目: title, 大標題: ps.pageTitle || p.pageTitle || '', 招呼語: intro.greeting || '', 內文: intro.body || '',
               預約說明: intro.alert || {}, 日期選擇提醒: intro.datePickerReminder || {}, 聯絡資訊: intro.contact || {}, 頁尾文字: intro.footer || '',
               結束語: intro.closingText || '', 常見問答: intro.faq || [],
-              附件: (p.attachmentLibrary || []).filter(f => (intro.selectedAttachmentPaths || []).includes(f.path)).map(f => f.name),
+              附件: intro.showAttachments ? (p.attachmentLibrary || []).filter(f => (intro.selectedAttachmentPaths || []).includes(f.path)).map(f => f.name) : [],
             };
           }),
           附件庫: (p.attachmentLibrary || []).map(f => f.name),

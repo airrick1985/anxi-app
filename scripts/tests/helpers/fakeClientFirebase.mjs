@@ -48,7 +48,8 @@ const groupDocs = async ref => {
   return { docs, empty: !docs.length, size: docs.length, forEach: fn => docs.forEach(fn), metadata: { fromCache: false } };
 };
 export const setDoc = (ref, data, options) => env().db.doc(ref.path).set(data, options);
-const pairs = (data, rest) => (data instanceof FieldPath ? { [data.segments.join('.')]: rest[0] } : rest.length ? Object.fromEntries([[data, rest[0]], ...Array.from({ length: (rest.length - 1) / 2 }, (_, i) => [rest[1 + i * 2], rest[2 + i * 2]])]) : data);
+const keyOf = k => (k instanceof FieldPath ? k.segments.join('.') : k);
+const pairs = (data, rest) => (rest.length ? Object.fromEntries([[keyOf(data), rest[0]], ...Array.from({ length: (rest.length - 1) / 2 }, (_, i) => [keyOf(rest[1 + i * 2]), rest[2 + i * 2]])]) : data);
 const nest = (current, data) => {
   // updateDoc 的 'a.b' 代表巢狀路徑
   const out = {};

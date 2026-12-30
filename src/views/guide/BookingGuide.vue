@@ -583,8 +583,8 @@
           <div class="g-path"><span>批次及系統管理</span><span>預約系統狀態設定</span><span>預約頁面設定</span></div>
 
           <ol class="g-steps">
-            <li>在「請選擇要設定的預約項目」選擇項目。</li>
-            <li>依下表設定各區塊，文字框可按「套用範本」快速帶入。</li>
+            <li>在上方選擇預約項目。</li>
+            <li>在左側選擇要改的區塊（手機是下拉選單），文字框可按「套用範本」快速帶入。</li>
             <li>按「<b>儲存設定</b>」。</li>
           </ol>
 
@@ -609,22 +609,31 @@
               <table class="g-table">
                 <thead><tr><th>#</th><th>設定</th><th>顯示位置</th></tr></thead>
                 <tbody>
-                  <tr><td><b class="pin">1</b></td><td class="g-nowrap">預約頁面大標題</td><td>頁面最上方</td></tr>
-                  <tr><td><b class="pin">2</b></td><td class="g-nowrap">招呼語、內文說明</td><td>標題下方</td></tr>
-                  <tr><td><b class="pin">3</b></td><td class="g-nowrap">預約說明設定</td><td>預約前要看的說明；可設定「須勾選『我已閱讀』後才可開始預約」</td></tr>
-                  <tr><td><b class="pin">4</b></td><td class="g-nowrap">附件管理</td><td>圖片或 PDF，上傳到建案附件庫後，勾選此項目要顯示的檔案；頁面最上方也會固定顯示「附件下載」按鈕</td></tr>
-                  <tr><td><b class="pin">5</b></td><td class="g-nowrap">常見問答 (FAQ)</td><td>按「新增問答」，不需要可刪除</td></tr>
-                  <tr><td><b class="pin">6</b></td><td class="g-nowrap">聯絡資訊設定</td><td>頁面與通知信都會顯示</td></tr>
-                  <tr><td></td><td class="g-nowrap">日期選擇提醒事項</td><td>步驟二選日期的上方</td></tr>
-                  <tr><td></td><td class="g-nowrap">頁尾文字</td><td>聯絡資訊上方的小字</td></tr>
-                  <tr><td></td><td class="g-nowrap">結束語</td><td>預約成功頁的「重要提醒」</td></tr>
+                  <tr><td><b class="pin">1</b></td><td class="g-nowrap">標題與聯絡資訊 › 頁面大標題</td><td>頁面最上方</td></tr>
+                  <tr><td><b class="pin">2</b></td><td class="g-nowrap">頁面文字 › 招呼語、內文說明</td><td>標題下方</td></tr>
+                  <tr><td><b class="pin">3</b></td><td class="g-nowrap">預約說明</td><td>預約前要看的說明；可設定「須勾選『我已閱讀』才可開始預約」</td></tr>
+                  <tr><td><b class="pin">4</b></td><td class="g-nowrap">附件</td><td>圖片或 PDF，見下方「附件」；頁面最上方也會固定顯示「附件下載」按鈕</td></tr>
+                  <tr><td><b class="pin">5</b></td><td class="g-nowrap">常見問答</td><td>按「新增問答」；點一題展開編輯</td></tr>
+                  <tr><td><b class="pin">6</b></td><td class="g-nowrap">標題與聯絡資訊 › 聯絡單位、電話</td><td>頁面與通知信都會顯示</td></tr>
+                  <tr><td></td><td class="g-nowrap">日期提醒</td><td>步驟二選日期的上方</td></tr>
+                  <tr><td></td><td class="g-nowrap">頁面文字 › 頁尾文字</td><td>聯絡資訊上方的小字</td></tr>
+                  <tr><td></td><td class="g-nowrap">頁面文字 › 結束語</td><td>預約成功頁的「重要提醒」</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
 
-          <h3>預約欄位標籤自訂</h3>
-          <p>同頁上方，可把「棟別」「戶別」「輸入身分證(驗證碼)」等欄位改成想要的名稱和提示文字。<b>全建案共用</b>。</p>
+          <h3>附件</h3>
+          <p>左側「全建案共用」的<b>附件</b>，一張表列出所有檔案和預約項目。操作都<b>立即生效</b>，不用按「儲存設定」。</p>
+          <ul class="g-list">
+            <li><b>顯示給客戶：</b>在檔案那一列、項目那一欄打勾；沒勾就不顯示</li>
+            <li><b>上傳：</b>按「上傳檔案」或直接拖曳圖片、PDF；遇到同名檔案可選擇覆蓋或保留兩份</li>
+            <li><b>改名、覆蓋：</b>按鉛筆圖示，改檔名或「上傳新檔覆蓋」，各項目的勾選會保留</li>
+            <li><b>刪除：</b>所有項目都不再顯示，無法復原；覆蓋掉的舊檔也無法復原</li>
+          </ul>
+
+          <h3>欄位標籤</h3>
+          <p>左側「全建案共用」的<b>欄位標籤</b>，可把「棟別」「戶別」「輸入身分證(驗證碼)」等欄位改成想要的名稱和提示文字。</p>
 
           <h3>LOGO 與授權書</h3>
           <div class="g-path"><span>預約系統狀態設定</span><span>頁面LOGO及授權書設定</span></div>
@@ -1076,7 +1085,7 @@ import { useRoute, useRouter } from 'vue-router';
 import GuideFigure from './GuideFigure.vue';
 import { bookingGuideShotSrc as shot } from './bookingGuideShots';
 
-const UPDATED_AT = '2026-12-29';
+const UPDATED_AT = '2026-12-30';
 
 const sections = [
   { id: 'start', no: '', title: '開始之前' },

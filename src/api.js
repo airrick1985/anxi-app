@@ -44,6 +44,7 @@ import { ref as dbRef, set, onDisconnect, serverTimestamp as rtdbServerTimestamp
 import { getFunctions, httpsCallable as firebaseHttpsCallable } from 'firebase/functions';
 import { isAccountDisabledError, notifyAccountDisabled } from '@/utils/accountDisabled';
 import { readFloorPlans, readSpotLayouts } from '@/utils/parkingFloorPlanRead';
+import { attachmentState, introFields } from '@/utils/bookingAttachments';
 import { getAuth } from 'firebase/auth';
 import { useUserStore } from '@/store/user';
 
@@ -3227,6 +3228,35 @@ export async function updateBookingItemVisibility(projectId, itemTitle, visible)
     console.error('更新預約項目客戶可見設定時發生錯誤:', e);
     return { status: 'error', message: e.message };
   }
+}
+
+/**
+ * 更新預約頁附件：以資料庫最新內容計算，只寫入附件庫與各項目的勾選，不影響其他尚未儲存的頁面設定
+ * @param {string} projectId 建案 ID
+ * @param {(state: object) => object} change 收到目前狀態、回傳新狀態（見 utils/bookingAttachments.js）
+ * @param {Record<string, object>} pages 資料庫還沒有設定的項目，寫入時要用的完整頁面設定
+ */
+export async function updateBookingAttachments(projectId, change, pages = {}) {
+  const projectRef = doc(db, 'projects', projectId);
+  return runTransaction(db, async (tx) => {
+    const snapshot = await tx.get(projectRef);
+    if (!snapshot.exists()) throw new Error('找不到建案資料');
+    const project = snapshot.data();
+    const state = change(attachmentState(project));
+    const updates = ['attachmentLibrary', state.library];
+    for (const [title, paths] of Object.entries(state.shown)) {
+      const saved = project.pageSettingsByItem?.[title];
+      const fields = introFields(paths);
+      if (saved?.intro) {
+        for (const [key, value] of Object.entries(fields)) updates.push(new FieldPath('pageSettingsByItem', title, 'intro', key), value);
+      } else if (paths.length) {
+        const page = JSON.parse(JSON.stringify(pages[title] || {}));
+        updates.push(new FieldPath('pageSettingsByItem', title), { ...page, ...saved, intro: { ...page.intro, ...fields } });
+      }
+    }
+    tx.update(projectRef, ...updates);
+    return state;
+  });
 }
 
 // 後台即時同步切換就生效的設定（項目客戶可見、預約系統總開關）；其他欄位由呼叫端略過，避免覆蓋編輯中的內容。

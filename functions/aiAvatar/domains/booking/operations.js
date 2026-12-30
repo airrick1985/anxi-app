@@ -200,6 +200,9 @@ module.exports = [
   op('booking.upload_attachment', '上傳預約頁附件', '把對話中上傳的圖片或 PDF 加到建案附件庫。上傳後用 booking.update_page_text 的 attachments 勾選到項目。',
     object({ file: attachment('檔案'), name: str('檔名') }, ['file']), { maxItems: 10 }),
 
+  op('booking.edit_attachment', '附件改名或覆蓋', '改附件庫檔案的名稱，或用對話中上傳的檔案覆蓋；各項目的勾選不變。被覆蓋的舊檔無法復原。',
+    object({ name: str('目前檔名'), newName: str('新檔名'), file: attachment('新檔案') }, ['name']), { maxItems: 10 }),
+
   op('booking.delete_attachment', '刪除附件', '從附件庫刪除檔案，所有項目都不再顯示，無法復原。',
     object({ name: str('檔名') }, ['name']), { risk: 'high', irreversible: true, maxItems: 10 }),
 

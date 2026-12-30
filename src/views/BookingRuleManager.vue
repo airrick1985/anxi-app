@@ -1252,321 +1252,10 @@
 
                   <!-- Tab 3: 預約頁面設定 -->
                   <v-window-item value="content" transition="fade-transition" reverse-transition="fade-transition">
-
-                    <!-- ====== 全建案共用：預約欄位標籤自訂 ====== -->
-                    <v-sheet v-if="projectSettings.fieldLabels" border rounded class="pa-4 mb-6 field-labels-block">
-                      <div class="d-flex align-center mb-1">
-                        <v-icon color="primary" class="mr-2" size="small">mdi-form-textbox</v-icon>
-                        <span class="text-subtitle-1 font-weight-bold">預約欄位標籤自訂</span>
-                        <v-chip size="x-small" color="primary" variant="tonal" class="ml-2">全建案共用</v-chip>
-                        <v-spacer></v-spacer>
-                        <v-btn size="x-small" variant="text" color="grey-darken-1"
-                          prepend-icon="mdi-restore" @click="resetAllFieldLabels">全部清空</v-btn>
-                      </div>
-                      <p class="text-caption text-grey-darken-1 mb-3">
-                        留空即沿用預設文字；hint 留空時前台不顯示提示。此設定不分預約項目，整個建案共用。
-                      </p>
-
-                      <v-expansion-panels multiple variant="accordion" class="field-labels-panels">
-                        <v-expansion-panel v-for="group in BOOKING_FIELD_LABEL_GROUPS" :key="group.group"
-                          elevation="0">
-                          <v-expansion-panel-title class="text-caption">
-                            <v-icon size="small" color="primary" class="mr-2">mdi-form-textbox</v-icon>
-                            <span class="font-weight-bold text-primary">{{ group.group }}</span>
-                            <span class="text-grey-darken-1 ml-2">（{{ group.fields.length }} 個欄位）</span>
-                            <v-chip v-if="customizedLabelCount(group) > 0" size="x-small" color="orange"
-                              variant="tonal" class="ml-2">
-                              已自訂 {{ customizedLabelCount(group) }} 項
-                            </v-chip>
-                          </v-expansion-panel-title>
-                          <v-expansion-panel-text>
-                            <v-table density="compact" class="field-labels-table">
-                              <thead>
-                                <tr>
-                                  <th style="width: 28%;" class="text-caption">原本標籤</th>
-                                  <th class="text-caption">自訂標籤</th>
-                                  <th class="text-caption">修改提示文字</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                <tr v-for="f in group.fields" :key="f.key">
-                                  <td class="text-body-2 text-grey-darken-2">{{ f.defaultLabel }}</td>
-                                  <td>
-                                    <v-text-field
-                                      v-model="projectSettings.fieldLabels[f.key].label"
-                                      :placeholder="f.defaultLabel"
-                                      variant="plain" density="compact" hide-details
-                                      single-line clearable></v-text-field>
-                                  </td>
-                                  <td>
-                                    <v-text-field
-                                      v-model="projectSettings.fieldLabels[f.key].hint"
-                                      placeholder="（留空不顯示）"
-                                      variant="plain" density="compact" hide-details
-                                      single-line clearable></v-text-field>
-                                  </td>
-                                </tr>
-                              </tbody>
-                            </v-table>
-                          </v-expansion-panel-text>
-                        </v-expansion-panel>
-                      </v-expansion-panels>
-                    </v-sheet>
-                    <!-- ====== /預約欄位標籤自訂 ====== -->
-
-                    <div v-if="!projectSettings.bookingMenu || projectSettings.bookingMenu.length === 0"
-                      class="text-center text-grey pa-6 border rounded border-dashed my-6">
-                      <v-icon size="48" color="grey-lighten-1" class="mb-2">mdi-file-tree</v-icon>
-                      <p>尚未建立預約選單結構，請先至「預約選單與人員」分頁新增預約項目。</p>
-                    </div>
-                    <div v-else>
-                      <p class="text-subtitle-1 font-weight-bold mb-2">請選擇要設定的預約項目：</p>
-                      <v-chip-group v-model="selectedBookingItemForSetting"
-                        selected-class="bg-primary text-white font-weight-bold"
-                        mandatory column class="mb-2">
-                        <v-chip v-for="item in activeBookingMenu" :key="item.title" :value="item.title"
-                          variant="outlined" size="large"
-                          :prepend-icon="selectedBookingItemForSetting === item.title ? 'mdi-check-circle' : undefined"
-                          :append-icon="isItemHiddenFromCustomer(item.title) ? 'mdi-eye-off' : undefined">{{
-                            item.title }}</v-chip>
-                      </v-chip-group>
-
-                      <!-- 目前設定項目醒目提示：讓用戶捲動時也清楚知道正在設定哪個預約項目 -->
-                      <v-sheet v-if="selectedBookingItemForSetting"
-                        color="primary" rounded="lg" class="d-flex align-center px-4 py-3 mb-5 current-setting-banner"
-                        elevation="2">
-                        <v-icon color="white" class="mr-2">mdi-cog</v-icon>
-                        <span class="text-white">目前正在設定：</span>
-                        <span class="text-white text-h6 font-weight-bold ml-1">{{ selectedBookingItemForSetting }}</span>
-                      </v-sheet>
-
-                      <div
-                        v-if="selectedBookingItemForSetting && projectSettings.pageSettingsByItem && projectSettings.pageSettingsByItem[selectedBookingItemForSetting]">
-
-                        <!-- 客戶可見開關：控制此預約項目是否顯示在客戶預約頁面的服務選單 -->
-                        <v-sheet
-                          :color="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].visibleToCustomer !== false ? 'green-lighten-5' : 'grey-lighten-3'"
-                          rounded="lg" class="px-4 py-2 mb-4 d-flex align-center flex-wrap" border>
-                          <v-switch
-                            :model-value="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].visibleToCustomer !== false"
-                            color="green" inset hide-details density="compact" class="flex-grow-0"
-                            :loading="itemVisibilitySaving ? 'warning' : false"
-                            :disabled="itemVisibilitySaving"
-                            @update:model-value="toggleItemVisibility(selectedBookingItemForSetting, $event)">
-                          </v-switch>
-                          <span class="font-weight-bold ml-2"
-                            :class="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].visibleToCustomer !== false ? 'text-green-darken-2' : 'text-grey-darken-1'">
-                            <v-icon size="small" class="mr-1">
-                              {{ projectSettings.pageSettingsByItem[selectedBookingItemForSetting].visibleToCustomer !== false ? 'mdi-eye' : 'mdi-eye-off' }}
-                            </v-icon>
-                            {{ projectSettings.pageSettingsByItem[selectedBookingItemForSetting].visibleToCustomer !== false ? '客戶可以看到此預約項目' : '已對客戶隱藏此預約項目' }}
-                          </span>
-                          <span class="text-caption text-grey-darken-1 ml-3">
-                            批次到達開放時間後，系統會在約 1 分鐘內自動開啟客戶可見；開放後仍可手動隱藏。切換後立即生效，不需按「儲存設定」。
-                          </span>
-                        </v-sheet>
-
-                        <v-text-field
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].pageTitle"
-                          label="預約頁面大標題" variant="outlined" density="compact" hint="顯示在預約頁面最上方的標題文字" persistent-hint
-                          class="mt-2"></v-text-field>
-
-
-
-                        <p class="text-subtitle-1 font-weight-bold mb-2">預約說明設定</p>
-                        <v-switch
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.alert.show"
-                          label="顯示預約說明" color="primary" inset
-                          @update:model-value="(val) => { if (!val) projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.alert.showConfirmation = false; }"></v-switch>
-                        <v-switch
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.alert.showConfirmation"
-                          label="須勾選「我已閱讀」後才可開始預約" color="primary" inset persistent-hint
-                          :disabled="!projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.alert.show"></v-switch>
-                        <v-text-field
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.alert.title"
-                          label="預約說明標題" variant="outlined" density="compact" class="mt-2"
-                          :disabled="!projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.alert.show"></v-text-field>
-                        <div class="d-flex align-center"> <label class="v-label text-caption">提示框內容</label>
-                          <v-btn size="x-small" variant="tonal" @click="applyTemplate('alertText')"
-                            :disabled="!projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.alert.show"
-                            class="ml-4">套用範本</v-btn>
-                        </div>
-                        <RichTextEditor
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.alert.text"
-                          class="mb-4"
-                          :disabled="!projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.alert.show" />
-
-                        <v-divider class="my-6"></v-divider>
-
-                        <!-- 聯絡資訊設定 -->
-                        <p class="text-subtitle-1 font-weight-bold mb-2">聯絡資訊設定</p>
-                        <v-alert type="warning" variant="tonal" density="compact" class="mb-4" border="start">
-                          此處設定的聯絡單位名稱及電話，將會顯示於<strong>公開預約網站頁面</strong>及系統發送的<strong>通知 EMAIL</strong> 中，請確認資訊正確。
-                        </v-alert>
-                        <v-text-field
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.contact.name"
-                          label="聯絡單位名稱" variant="outlined" density="compact"></v-text-field>
-                        <v-text-field
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.contact.phone"
-                          label="聯絡電話" variant="outlined" density="compact" class="mt-2"></v-text-field>
-
-                        <v-divider class="my-6"></v-divider>
-
-                        <div class="d-flex align-center mt-2"> <label class="v-label text-caption">招呼語</label>
-                          <v-btn size="x-small" variant="tonal" @click="applyTemplate('greeting')"
-                            class="ml-4">套用範本</v-btn>
-                        </div>
-                        <RichTextEditor
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.greeting"
-                          class="mb-4" />
-                        <div class="d-flex align-center"> <label class="v-label text-caption">內文說明</label>
-                          <v-btn size="x-small" variant="tonal" @click="applyTemplate('body')" class="ml-4">套用範本</v-btn>
-                        </div>
-                        <RichTextEditor
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.body"
-                          class="mb-4" />
-                        <div class="d-flex align-center"> <label class="v-label text-caption">頁尾文字</label>
-                          <v-btn size="x-small" variant="tonal" @click="applyTemplate('footer')"
-                            class="ml-4">套用範本</v-btn>
-                        </div>
-                        <RichTextEditor
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.footer"
-                          class="mb-4" />
-                        <div class="d-flex align-center"> <label class="v-label text-caption">結束語</label>
-                          <v-btn size="x-small" variant="tonal" @click="applyTemplate('closingText')"
-                            class="ml-4">套用範本</v-btn>
-                        </div>
-                        <RichTextEditor
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.closingText"
-                          class="mb-4" />
-
-                        <v-divider class="my-6"></v-divider>
-
-                        <!-- 日期選擇提醒事項 -->
-                        <p class="text-subtitle-1 font-weight-bold mb-2">
-                          <v-icon start size="small" color="warning">mdi-calendar-alert</v-icon>
-                          日期選擇提醒事項
-                        </p>
-                        <p class="text-caption text-grey-darken-1 mb-2">
-                          此內容將顯示在前台「步驟二：選擇預約日期」的日期選擇器上方，以醒目的提示框呈現。
-                        </p>
-                        <v-switch
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.datePickerReminder.show"
-                          label="顯示日期選擇提醒事項" color="warning" inset hide-details class="mb-2"></v-switch>
-                        <RichTextEditor
-                          v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.datePickerReminder.content"
-                          class="mb-4"
-                          :disabled="!projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.datePickerReminder.show" />
-
-                        <v-divider class="my-6"></v-divider>
-
-                        <div class="d-flex justify-space-between align-center mb-2">
-                          <p class="text-subtitle-1 font-weight-bold">常見問答 (FAQ) 設定</p>
-                          <v-btn color="primary" size="small" @click="addFaqItem" prepend-icon="mdi-plus">新增問答</v-btn>
-                        </div>
-                        <div
-                          v-if="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.faq.length === 0"
-                          class="text-center text-grey pa-4 border rounded">
-                          點擊「新增問答」來建立 FAQ
-                        </div>
-                        <div v-else>
-                          <v-sheet
-                            v-for="(item, index) in projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.faq"
-                            :key="index" border rounded class="pa-4 mb-4 faq-panel">
-                            <div class="d-flex justify-space-between align-center mb-3">
-                              <span class="font-weight-bold">問題 {{ index + 1 }}</span>
-                              <v-btn icon="mdi-delete-outline" variant="text" color="error" size="small"
-                                @click="removeFaqItem(index)"></v-btn>
-                            </div>
-                            <div class="d-flex justify-space-between align-center mb-1">
-                              <label class="v-label text-caption">問題 (Q)</label>
-                            </div>
-                            <RichTextEditor v-model="item.q" class="mb-3"></RichTextEditor>
-
-                            <div class="d-flex justify-space-between align-center mt-2 mb-1">
-                              <label class="v-label text-caption">回答 (A)</label>
-                            </div>
-                            <RichTextEditor v-model="item.a" class="mt-1"></RichTextEditor>
-                          </v-sheet>
-
-                          <!-- 底部新增按鈕：問答多時免捲回頂端，可直接於下方繼續新增 -->
-                          <div class="d-flex justify-center mt-2">
-                            <v-btn color="primary" variant="flat" size="small" @click="addFaqItem"
-                              prepend-icon="mdi-plus">新增問答</v-btn>
-                          </div>
-                        </div>
-
-
-
-                        <p class="text-h6 font-weight-bold mb-2">附件管理 (公開預約頁)</p>
-                        <v-alert type="info" variant="tonal" density="compact" border="start" class="mb-4">
-                          下方「建案附件庫」為本建案所有預約項目<strong>共用</strong>。上傳後直接在清單中<strong>勾選</strong>要顯示於目前預約項目的附件。
-                        </v-alert>
-
-                        <!-- ====== 中樞：建案附件庫（共用） ====== -->
-                        <v-sheet border rounded class="pa-4 mb-6">
-                          <p class="text-subtitle-1 font-weight-bold mb-2">
-                            <v-icon start size="small" color="indigo">mdi-folder-multiple-outline</v-icon>
-                            建案附件庫（所有預約項目共用）
-                          </p>
-
-                          <v-file-input v-model="filesToUpload" label="選擇要上傳的附件 (圖片或 PDF)" multiple accept="image/*,.pdf"
-                            variant="outlined" density="compact" prepend-icon="mdi-paperclip" chips show-size counter
-                            class="mb-2"></v-file-input>
-
-                          <v-btn color="indigo" variant="flat" @click="uploadAttachments"
-                            :loading="isUploadingAttachments" :disabled="!filesToUpload || filesToUpload.length === 0"
-                            prepend-icon="mdi-upload" class="mb-4">
-                            上傳至附件庫
-                          </v-btn>
-
-                          <v-divider class="mb-3"></v-divider>
-
-                          <!-- 整合版：附件庫清單 ＋ 目前預約項目顯示勾選，同一清單完成所有操作 -->
-                          <v-switch
-                            v-model="projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.showAttachments"
-                            label="在此預約項目的公開預約頁顯示附件區塊" color="primary" inset
-                            hint="啟用後，下方勾選的附件將顯示在此預約項目的頁面供客戶下載" persistent-hint
-                            class="mb-4"></v-switch>
-
-                          <p class="text-subtitle-2 font-weight-medium mb-2">附件庫檔案（勾選＝顯示於此預約項目）：</p>
-                          <div
-                            v-if="!projectSettings.attachmentLibrary || projectSettings.attachmentLibrary.length === 0"
-                            class="text-center text-grey pa-4 border rounded border-dashed">
-                            附件庫尚無任何檔案
-                          </div>
-                          <v-list v-else density="compact" class="border rounded pa-0">
-                            <template v-for="(item, index) in projectSettings.attachmentLibrary"
-                              :key="item.path || item.url || index">
-                              <v-list-item>
-                                <template v-slot:prepend>
-                                  <v-checkbox-btn
-                                    :model-value="isAttachmentSelected(item)"
-                                    @update:model-value="(val) => toggleAttachmentSelection(item, val)"
-                                    :disabled="!projectSettings.pageSettingsByItem[selectedBookingItemForSetting].intro.showAttachments"
-                                    class="mr-1 flex-grow-0"></v-checkbox-btn>
-                                  <v-icon color="red"
-                                    v-if="item.name.toLowerCase().endsWith('.pdf')">mdi-file-pdf-box</v-icon>
-                                  <v-icon color="grey-darken-1" v-else>mdi-image-outline</v-icon>
-                                </template>
-                                <v-list-item-title>
-                                  <a :href="item.url" target="_blank" rel="noopener noreferrer"
-                                    class="text-decoration-none text-primary">{{ item.name }}</a>
-                                </v-list-item-title>
-                                <template v-slot:append>
-                                  <v-btn icon="mdi-delete-outline" variant="text" color="error" size="small"
-                                    @click="deleteAttachment(index)" :loading="isDeletingAttachment === index"></v-btn>
-                                </template>
-                              </v-list-item>
-                              <v-divider
-                                v-if="index < projectSettings.attachmentLibrary.length - 1"></v-divider>
-                            </template>
-                          </v-list>
-                        </v-sheet>
-
-                      </div>
-                    </div>
-
+                    <BookingPageSettings v-model:settings="projectSettings" v-model:item-title="selectedBookingItemForSetting"
+                      :project-id="projectId" :items="pageSettingItems" :visibility-saving="itemVisibilitySaving"
+                      @toggle-visibility="toggleItemVisibility" @apply-template="applyTemplate"
+                      @attachments-change="syncAttachments" @message="showSnackbar" />
                   </v-window-item>
 
                   <!-- Tab 4: 驗屋報告上傳設定 -->
@@ -2015,9 +1704,11 @@
             </div>
 
             <!-- LINE 通知改了立即儲存，不需要「儲存設定」 -->
-            <v-card-actions v-if="settingsSubTab !== 'line-notify'" class="sticky-actions pa-4">
+            <v-card-actions v-if="settingsSubTab !== 'line-notify'" class="sticky-actions"
+              :class="settingsSubTab === 'content' ? 'px-4 py-2' : 'pa-4'">
               <v-spacer></v-spacer>
-              <v-btn color="primary" variant="elevated" @click="saveSettings" :loading="isSavingSettings" size="large">
+              <v-btn color="primary" variant="elevated" @click="saveSettings" :loading="isSavingSettings"
+                :size="settingsSubTab === 'content' ? 'default' : 'large'">
                 儲存設定
               </v-btn>
             </v-card-actions>
@@ -3188,6 +2879,8 @@
 import { ref, shallowRef, reactive, computed, onMounted, watch } from 'vue';
 import { useAiContext, mergeForm, cloneForm } from '@/aiAvatar/context';
 import RichTextEditor from '@/components/RichTextEditor.vue';
+import BookingPageSettings from '@/components/booking/BookingPageSettings.vue';
+import { applyAttachmentState, attachmentState } from '@/utils/bookingAttachments';
 import DynamicFieldEditor from '@/components/DynamicFieldEditor.vue';
 import CustomerMessageConfigDialog from '@/components/CustomerMessageConfigDialog.vue';
 import QrCodeGenerator from '@/components/QrCodeGenerator.vue'; // QR Code 產生器
@@ -3214,7 +2907,7 @@ import { eachDayOfInterval, parseISO } from 'date-fns';
 import VueDatePicker from '@vuepic/vue-datepicker';
 import '@vuepic/vue-datepicker/dist/main.css';
 import { useUserStore } from '@/store/user';
-import { BOOKING_FIELD_LABEL_GROUPS, ensureFieldLabelsShape, getDefaultLabel } from '@/utils/bookingFieldLabels';
+import { ensureFieldLabelsShape } from '@/utils/bookingFieldLabels';
 
 //  將所有來自 '@/api' 的引入合併成這一個
 import {
@@ -3233,8 +2926,6 @@ import {
   testNotDownloadedReminderToAdmins,
   triggerNotDownloadedReportReminder,
   getNotificationRecipients,
-  uploadAttachmentImage,
-  deleteAttachmentImage,
   updateProjectSheetSettings, // 設定用
   listGoogleSheets,           // 列出 Sheet
   syncHouseholdsToSheet,      // 同步
@@ -3254,154 +2945,11 @@ import {
 } from '@/api';
 
 
-// --- START: ✓ 新增附件上傳邏輯 ---
-const uploadAttachments = async () => {
-  if (!filesToUpload.value || filesToUpload.value.length === 0) return;
-
-  isUploadingAttachments.value = true;
-  let uploadSuccessCount = 0;
-  const errors = [];
-
-  // 使用 Promise.all 並行上傳
-  const uploadPromises = filesToUpload.value.map(async (file) => {
-    try {
-      const result = await uploadAttachmentImage(projectId.value, file); // ✓ 呼叫 API 上傳
-      return result; // API 應返回 { name, url, path }
-    } catch (error) {
-      console.error(`檔案 ${file.name} 上傳失敗:`, error);
-      errors.push(`${file.name}: ${error.message}`);
-      return null; // 標記失敗
-    }
-  });
-
-  const results = await Promise.all(uploadPromises);
-
-  // 將成功上傳的結果加入「建案共用附件庫」(attachmentLibrary)
-  if (!Array.isArray(projectSettings.value.attachmentLibrary)) {
-    projectSettings.value.attachmentLibrary = []; // 確保陣列存在
-  }
-  results.forEach(result => {
-    if (result) {
-      projectSettings.value.attachmentLibrary.push(result);
-      uploadSuccessCount++;
-    }
-  });
-
-  // 清空已選擇的檔案
-  filesToUpload.value = [];
-  isUploadingAttachments.value = false;
-
-  if (uploadSuccessCount > 0) {
-    // 如果有成功上傳的檔案，觸發一次儲存設定
-    showSnackbar(`成功上傳 ${uploadSuccessCount} 個附件，正在儲存...`, 'info');
-    await saveSettings(); // ✓ 儲存更新後的 attachments 陣列
-  }
-
-  if (errors.length > 0) {
-    showSnackbar(`有 ${errors.length} 個檔案上傳失敗:\n${errors.join('\n')}`, 'error');
-  } else if (uploadSuccessCount > 0) {
-    showSnackbar(`所有 ${uploadSuccessCount} 個附件已上傳並儲存！`, 'success');
-  }
-};
-// --- END: ✓ 新增附件上傳邏輯 ---
-
-// --- START: ✓ 修改附件刪除邏輯（改為從建案共用附件庫刪除） ---
-// 正體中文註解：從「建案附件庫」刪除附件，並同步移除所有預約項目對此附件的勾選。
-const deleteAttachment = async (index) => {
-  const library = projectSettings.value.attachmentLibrary || [];
-  const attachmentToDelete = library[index];
-  if (!attachmentToDelete || !confirm(`您確定要從附件庫刪除「${attachmentToDelete.name}」嗎？\n刪除後，所有已勾選此附件的預約項目都將不再顯示。`)) {
-    return;
-  }
-
-  // 正體中文註解：檢查附件物件中是否有 'path' 屬性，用以定位 Storage 上的檔案。
-  if (!attachmentToDelete.path) {
-    showSnackbar(`刪除失敗：附件資料缺少 'path' 屬性，無法定位檔案。`, 'error');
-    console.error("刪除附件失敗：物件缺少 path 屬性", attachmentToDelete);
-    return;
-  }
-
-  isDeletingAttachment.value = index; // 設置 loading 狀態
-
-  try {
-    // 1. 呼叫後端刪除 Storage 上的實體檔案
-    await deleteAttachmentImage(attachmentToDelete.path);
-
-    // 2. 從建案共用附件庫移除
-    library.splice(index, 1);
-
-    // 3. 同步從所有預約項目的勾選清單移除此附件
-    const items = projectSettings.value.pageSettingsByItem || {};
-    Object.values(items).forEach(ps => {
-      const sel = ps?.intro?.selectedAttachmentPaths;
-      if (Array.isArray(sel)) {
-        const i = sel.indexOf(attachmentToDelete.path);
-        if (i !== -1) sel.splice(i, 1);
-      }
-    });
-
-    // 4. 儲存變更回 Firestore
-    showSnackbar(`附件「${attachmentToDelete.name}」已刪除，正在儲存...`, 'info');
-    await saveSettings();
-
-    showSnackbar(`附件「${attachmentToDelete.name}」已成功刪除並儲存！`, 'success');
-
-  } catch (error) {
-    console.error(`刪除附件 ${attachmentToDelete.name} 失敗:`, error);
-    showSnackbar(`刪除附件失敗: ${error.message}`, 'error');
-  } finally {
-    isDeletingAttachment.value = -1; // 清除 loading 狀態
-  }
-};
-
-// --- 附件勾選邏輯：目前選取的預約項目，決定要顯示附件庫中的哪些檔案 ---
-// 判斷某附件是否已被目前預約項目勾選
-const isAttachmentSelected = (item) => {
-  const intro = projectSettings.value.pageSettingsByItem?.[selectedBookingItemForSetting.value]?.intro;
-  if (!intro || !Array.isArray(intro.selectedAttachmentPaths)) return false;
-  return intro.selectedAttachmentPaths.includes(item.path);
-};
-
-// 切換某附件在目前預約項目的勾選狀態
-const toggleAttachmentSelection = (item, val) => {
-  const intro = projectSettings.value.pageSettingsByItem?.[selectedBookingItemForSetting.value]?.intro;
-  if (!intro || !item?.path) return;
-  if (!Array.isArray(intro.selectedAttachmentPaths)) intro.selectedAttachmentPaths = [];
-  const idx = intro.selectedAttachmentPaths.indexOf(item.path);
-  if (val && idx === -1) intro.selectedAttachmentPaths.push(item.path);
-  else if (!val && idx !== -1) intro.selectedAttachmentPaths.splice(idx, 1);
-};
-
-// 附件庫向下相容遷移：
-// 舊資料每個預約項目各自存 intro.attachments；新邏輯改為「建案共用附件庫 attachmentLibrary」+
-// 「各項目勾選 intro.selectedAttachmentPaths」。此函式在載入設定後執行，將舊資料平滑升級。
-function migrateAttachmentLibrary() {
-  if (!Array.isArray(projectSettings.value.attachmentLibrary)) {
-    projectSettings.value.attachmentLibrary = [];
-  }
-  const lib = projectSettings.value.attachmentLibrary;
-  const libByPath = new Map(lib.filter(a => a && a.path).map(a => [a.path, a]));
-  const items = projectSettings.value.pageSettingsByItem || {};
-  Object.values(items).forEach(ps => {
-    const intro = ps?.intro;
-    if (!intro) return;
-    const oldList = Array.isArray(intro.attachments) ? intro.attachments : [];
-    // 將舊有的各項目附件併入共用附件庫（依 path 去重）
-    oldList.forEach(a => {
-      if (a && a.path && !libByPath.has(a.path)) {
-        libByPath.set(a.path, a);
-        lib.push(a);
-      }
-    });
-    // 初始化勾選清單：若尚無 selectedAttachmentPaths，沿用舊有 attachments 的 path，
-    // 確保升級後既有附件仍維持原本的顯示狀態。
-    if (!Array.isArray(intro.selectedAttachmentPaths)) {
-      intro.selectedAttachmentPaths = oldList.map(a => a && a.path).filter(Boolean);
-    }
-  });
+// 附件的勾選、上傳、改名、刪除都立即寫入；這裡把最新內容套回畫面，其他未儲存的頁面設定不受影響
+function syncAttachments(state) {
+  applyAttachmentState(projectSettings.value, state);
+  if (settingsBase) applyAttachmentState(settingsBase, state);
 }
-
-
 
 import { v4 as uuidv4 } from 'uuid';
 
@@ -3414,9 +2962,6 @@ const isRecipientDialogOpen = ref(false);
 const isLoadingRecipients = ref(false);
 const recipientList = ref([]);
 const selectedRecipients = ref([]);
-const filesToUpload = ref([]); // ✓ 新增：綁定 v-file-input
-const isUploadingAttachments = ref(false); // ✓ 新增：控制上傳按鈕 loading
-const isDeletingAttachment = ref(-1); // ✓ 新增：控制刪除按鈕 loading (用索引區分)
 
 // --- Sheet Sync States ---
 const sheetTabsHouseholds = ref([]);
@@ -3885,6 +3430,9 @@ function isItemHiddenFromCustomer(title) {
   return projectSettings.value.pageSettingsByItem?.[title]?.visibleToCustomer === false;
 }
 
+// 「預約頁面設定」可選的項目
+const pageSettingItems = computed(() => activeBookingMenu.value.map(({ title }) => ({ title, hidden: isItemHiddenFromCustomer(title) })));
+
 // 切換預約項目「客戶可見」：立即寫入資料庫，不需按「儲存設定」
 const itemVisibilitySavingTitle = ref('');
 const itemVisibilitySaving = computed(() => !!itemVisibilitySavingTitle.value);
@@ -4038,7 +3586,7 @@ function goSystemSettings() {
   settingsSubTab.value = 'general';
 }
 
-// 只同步切換就生效的欄位，保留尚未儲存的頁面文字、附件與其他設定。
+// 只同步操作就生效的欄位（總開關、客戶可見、附件），保留尚未儲存的頁面文字與其他設定。
 watch([projectId, isLoading], ([id, loading], _previous, onCleanup) => {
   if (!id || loading) return;
   const unsubscribe = subscribeBookingProject(id, project => {
@@ -4057,6 +3605,7 @@ watch([projectId, isLoading], ([id, loading], _previous, onCleanup) => {
       projectSettings.value.pageSettingsByItem[title].visibleToCustomer =
         settingsByItem[title]?.visibleToCustomer !== false;
     }
+    syncAttachments(attachmentState(project));
   }, error => {
     console.error('預約系統開放狀態同步失敗:', error);
     showSnackbar('開放狀態同步失敗，請重新整理頁面確認最新狀態。', 'error');
@@ -6231,6 +5780,7 @@ async function loadDataForProject({ silent = false, parseLetter = true } = {}) {
                   contact: { ...defaultSettings.value.intro.contact, ...(settings.intro?.contact || {}) },
                   datePickerReminder: { ...defaultSettings.value.intro.datePickerReminder },
                   faq: settings.intro?.faq ? JSON.parse(JSON.stringify(settings.intro.faq)) : [],
+                  selectedAttachmentPaths: settings.intro?.selectedAttachmentPaths, // 未設定過時沿用舊附件
                   attachments: settings.intro?.attachments ? JSON.parse(JSON.stringify(settings.intro.attachments)) : []
                 }
               };
@@ -6284,8 +5834,8 @@ async function loadDataForProject({ silent = false, parseLetter = true } = {}) {
         // 呼叫 migration：確保每個 bookingMenu 項目都有 pageSettingsByItem
         ensurePageSettingsForItems();
 
-        // 呼叫 migration：將舊版「各項目獨立附件」整併為「建案共用附件庫 + 各項目勾選」
-        migrateAttachmentLibrary();
+        // 舊版「各項目獨立附件」整併為「建案共用附件庫 + 各項目勾選」
+        applyAttachmentState(projectSettings.value, attachmentState(projectSettings.value));
 
         // 2. 定義一個臨時的轉換函式 (處理 Firestore Timestamp / Seconds / String)
         const toDate = (val) => {
@@ -7048,42 +6598,6 @@ function getBatchStatus(item) {
 
 
 import { nextTick } from 'vue';
-
-function addFaqItem() {
-  const intro = projectSettings.value.pageSettingsByItem[selectedBookingItemForSetting.value].intro;
-  if (!intro.faq) {
-    intro.faq = [];
-  }
-  intro.faq.push({ q: '', a: '' });
-
-  nextTick(() => {
-    const panels = document.querySelectorAll('.faq-panel');
-    if (panels.length > 0) {
-      const lastPanel = panels[panels.length - 1];
-      lastPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  });
-}
-
-function removeFaqItem(index) {
-  projectSettings.value.pageSettingsByItem[selectedBookingItemForSetting.value].intro.faq.splice(index, 1);
-}
-
-// 清空所有自訂欄位標籤與 hint（沿用預設）
-function resetAllFieldLabels() {
-  projectSettings.value.fieldLabels = ensureFieldLabelsShape();
-  showSnackbar('已清空所有自訂欄位標籤，記得按「儲存設定」', 'info');
-}
-
-// 計算某個欄位群組中已自訂（標籤或提示文字非空）的欄位數，供收合面板標題顯示
-function customizedLabelCount(group) {
-  const labels = projectSettings.value.fieldLabels || {};
-  return group.fields.filter(f => {
-    const fl = labels[f.key];
-    return fl && ((fl.label && fl.label.trim()) || (fl.hint && fl.hint.trim()));
-  }).length;
-}
-
 
 async function saveSettings() {
   if (!projectId.value) {

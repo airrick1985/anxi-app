@@ -1,10 +1,12 @@
 // 表單欄位、客戶回傳、附件、LOGO、上傳頁、事件顏色、透視方案、通知與同步
 import {
-  updateProjectSettings, inspectionCalendarApiRouter, uploadAttachmentImage, deleteAttachmentImage,
+  updateProjectSettings, inspectionCalendarApiRouter,
   getNotificationRecipients, triggerNotDownloadedReportReminder, syncHouseholdsToSheet, syncAppointmentsToSheet, syncToGoogleSheet,
 } from '@/api';
 import { runRows, sameValue } from '@/aiAvatar/registry';
 import { BOOKING_FIELD_LABEL_GROUPS, ensureFieldLabelsShape, getDefaultLabel } from '@/utils/bookingFieldLabels';
+import { attachmentState, nameError, splitName, uniqueName } from '@/utils/bookingAttachments';
+import { deleteBookingAttachment, editBookingAttachment, uploadBookingAttachments } from '@/services/bookingAttachmentService';
 import { createPivotPresetService, normalizePresetName } from '@/services/pivotPresetService';
 import { field, getField, after, changed, clone, listBy, readProject, findItem, activeMethods } from './shared';
 import { stable, toHtml } from './rules';
@@ -173,19 +175,12 @@ const fieldLabels = {
 };
 
 // ---- 附件庫 ----
-const libraryOf = async projectId => (await readProject(projectId)).attachmentLibrary || [];
+const attachmentsOf = async projectId => attachmentState(await readProject(projectId));
+const libraryOf = async projectId => (await attachmentsOf(projectId)).library;
+const usedBy = (state, path) => Object.entries(state.shown).filter(([, paths]) => paths.includes(path)).map(([title]) => title);
 
-/** 同頁面刪除附件：檔案、附件庫、各項目的勾選一起清 */
-async function removeAttachment(projectId, path) {
-  await deleteAttachmentImage(path);
-  const project = await readProject(projectId);
-  const pages = clone(project.pageSettingsByItem || {});
-  for (const ps of Object.values(pages)) {
-    const selected = ps?.intro?.selectedAttachmentPaths;
-    if (Array.isArray(selected)) ps.intro.selectedAttachmentPaths = selected.filter(p => p !== path);
-  }
-  await save(projectId, { attachmentLibrary: (project.attachmentLibrary || []).filter(f => f.path !== path), pageSettingsByItem: pages });
-}
+// 副檔名以檔案為準；「v1.2」這類名稱的小數點不算副檔名
+const withExt = (name, file) => `${String(name || '').trim().replace(/\.(pdf|png|jpe?g|gif|webp|bmp|tiff?|heic)$/i, '')}${splitName(file.name).ext}`;
 
 const uploadAttachment = {
   async prepare({ items, loadFile }) {
@@ -200,11 +195,11 @@ const uploadAttachment = {
     const undo = [];
     const { applied, failed } = await runRows(rows, async row => {
       const file = await loadFile(row.data.file);
-      const name = String(after(row, 'name') || file.name).trim();
-      const result = await uploadAttachmentImage(projectId, name === file.name ? file : new File([file], name, { type: file.type }));
-      await save(projectId, { attachmentLibrary: [...await libraryOf(projectId), { name: result.name, url: result.url, path: result.path }] });
-      undo.push({ path: result.path, name: result.name });
-      return `上傳附件 ${result.name}`;
+      const name = uniqueName((await libraryOf(projectId)).map(f => f.name), String(after(row, 'name') || file.name).trim());
+      const { added: [added], failed: [error] } = await uploadBookingAttachments(projectId, [{ file, name }]);
+      if (error) throw new Error(error.message);
+      undo.push({ path: added.path, name: added.name });
+      return `上傳附件 ${added.name}`;
     }, { onProgress });
     return { applied, failed, undo: undo.length ? { items: undo } : undefined };
   },
@@ -212,7 +207,55 @@ const uploadAttachment = {
     const problems = [];
     for (const x of undo.items) {
       if (!(await libraryOf(projectId)).some(f => f.path === x.path)) { problems.push(`${x.name} 已不在附件庫`); continue; }
-      await removeAttachment(projectId, x.path);
+      await deleteBookingAttachment(projectId, x.path);
+    }
+    return report(problems);
+  },
+};
+
+/** 改名、或用對話中上傳的檔案覆蓋；各項目的勾選不變 */
+const editAttachment = {
+  async prepare({ items, projectId, loadFile }) {
+    const state = await attachmentsOf(projectId);
+    const rows = [];
+    for (const item of items) {
+      const target = state.library.find(f => f.name === item.name);
+      const file = target && item.file ? await loadFile(item.file) : null;
+      const name = target ? withExt(item.newName || target.name, file || target) : '';
+      const fields = [field('name', '檔名', target?.name, name), ...(file ? [field('file', '覆蓋檔案', '', file.name, 'text', { editable: false })] : [])];
+      const used = usedBy(state, target?.path);
+      let blocked;
+      if (!target) blocked = '附件庫沒有這個檔案';
+      else if (!file && name === target.name) blocked = '沒有要修改的內容';
+      else blocked = nameError(state.library, name, target.path) || undefined;
+      rows.push({ key: item.name, title: item.name, subtitle: used.length ? `使用中：${used.join('、')}` : '', blocked, fields, data: { path: target?.path, file: file ? item.file : null } });
+    }
+    const replacing = rows.some(row => row.data.file);
+    return { rows, warnings: replacing ? ['客戶預約頁立即更新，被覆蓋的舊檔無法復原'] : ['客戶預約頁立即更新'], highRisk: replacing, irreversible: replacing };
+  },
+  async execute({ rows, projectId, loadFile, onProgress }) {
+    const undo = [];
+    const { applied, failed } = await runRows(rows, async row => {
+      const library = await libraryOf(projectId);
+      const target = library.find(f => f.path === row.data.path);
+      if (!target || target.name !== getField(row, 'name').before) throw new Error('附件已被其他人修改');
+      const file = row.data.file ? await loadFile(row.data.file) : null;
+      const name = withExt(after(row, 'name'), file || target);
+      const error = nameError(library, name, target.path);
+      if (error) throw new Error(error);
+      await editBookingAttachment(projectId, target, { name, file });
+      if (!file) undo.push({ from: name, to: target.name });
+      return file ? `覆蓋附件 ${name}` : `附件改名 ${name}`;
+    }, { onProgress });
+    return { applied, failed, undo: undo.length ? { items: undo } : undefined };
+  },
+  async undo({ undo, projectId }) {
+    const problems = [];
+    for (const x of undo.items) {
+      const library = await libraryOf(projectId);
+      const target = library.find(f => f.name === x.from);
+      if (!target || library.some(f => f.name === x.to)) { problems.push(`${x.from} 已被更動`); continue; }
+      await editBookingAttachment(projectId, target, { name: x.to });
     }
     return report(problems);
   },
@@ -220,10 +263,10 @@ const uploadAttachment = {
 
 const deleteAttachment = {
   async prepare({ items, projectId }) {
-    const project = await readProject(projectId);
+    const state = await attachmentsOf(projectId);
     const rows = items.map(item => {
-      const file = (project.attachmentLibrary || []).find(f => f.name === item.name);
-      const used = Object.entries(project.pageSettingsByItem || {}).filter(([, ps]) => ps?.intro?.selectedAttachmentPaths?.includes(file?.path)).map(([t]) => t);
+      const file = state.library.find(f => f.name === item.name);
+      const used = usedBy(state, file?.path);
       return {
         key: item.name, title: item.name, subtitle: used.length ? `使用中：${used.join('、')}` : '', blocked: file?.path ? undefined : '附件庫沒有這個檔案',
         fields: [field('deleted', '刪除附件', false, true, 'boolean', { editable: false })], data: { path: file?.path },
@@ -233,7 +276,7 @@ const deleteAttachment = {
   },
   async execute({ rows, projectId, onProgress }) {
     const { applied, failed } = await runRows(rows, async row => {
-      await removeAttachment(projectId, row.data.path);
+      await deleteBookingAttachment(projectId, row.data.path);
       return `刪除附件 ${row.title}`;
     }, { onProgress });
     return { applied, failed };
@@ -497,6 +540,7 @@ export default {
   'booking.customer_message': customerMessage,
   'booking.update_field_labels': fieldLabels,
   'booking.upload_attachment': uploadAttachment,
+  'booking.edit_attachment': editAttachment,
   'booking.delete_attachment': deleteAttachment,
   'booking.set_logo': logo,
   'booking.update_report_page': reportPage,
