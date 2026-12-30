@@ -17,10 +17,10 @@
             </p>
 
             <v-row dense>
-              <v-col cols="12" sm="6">
+              <v-col cols="12" sm="4">
                 <v-card
                   variant="outlined"
-                  class="function-card pa-6 text-center"
+                  class="function-card py-6 px-3 text-center"
                   hover
                   @click="onClickSalesControl"
                 >
@@ -32,10 +32,25 @@
                 </v-card>
               </v-col>
 
-              <v-col cols="12" sm="6">
+              <v-col cols="12" sm="4">
                 <v-card
                   variant="outlined"
-                  class="function-card pa-6 text-center"
+                  class="function-card py-6 px-3 text-center"
+                  hover
+                  @click="onClickParking"
+                >
+                  <v-icon size="56" color="blue">mdi-car-side</v-icon>
+                  <div class="text-h6 font-weight-bold mt-3">車位銷控</div>
+                  <div class="text-caption text-grey-darken-1 mt-1">
+                    直接查看車位圖
+                  </div>
+                </v-card>
+              </v-col>
+
+              <v-col cols="12" sm="4">
+                <v-card
+                  variant="outlined"
+                  class="function-card py-6 px-3 text-center"
                   hover
                   @click="onClickPrintQuote"
                 >
@@ -105,6 +120,17 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <!-- 車位銷控：與報價系統內相同，只有車位圖（銷售狀態） -->
+    <ParkingHubDialog
+      ref="parkingHubRef"
+      v-model="parkingVisible"
+      :project-id="projectId || ''"
+      :project-name="projectDisplayName"
+      view-mode="quote"
+      :text-styles="textStyleStore.styles"
+      :status-colors="statusColorStore.colors"
+    />
   </v-container>
 </template>
 
@@ -113,6 +139,9 @@ import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useUserStore } from '@/store/user';
 import { useProjectStore } from '@/store/projectStore';
+import { useTextStyleStore } from '@/store/textStyleStore';
+import { useStatusColorStore } from '@/store/statusColorStore';
+import ParkingHubDialog from '@/components/parking/ParkingHubDialog.vue';
 import { verifyUserPassword } from '@/api';
 import { prefetchSalesSystem } from '@/utils/salesPrefetch'; // ✅ [效能] 進入銷控表 / 列印報價前預載
 
@@ -120,6 +149,9 @@ const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
 const projectStore = useProjectStore();
+// 車位圖的文字樣式與狀態顏色由下方 prefetchSalesSystem 載入
+const textStyleStore = useTextStyleStore();
+const statusColorStore = useStatusColorStore();
 
 const projectId = computed(() => route.params.projectName);
 const projectDisplayName = computed(() => {
@@ -131,6 +163,9 @@ const passwordDialog = ref(false);
 const passwordInput = ref('');
 const passwordError = ref('');
 const verifying = ref(false);
+
+const parkingHubRef = ref(null);
+const parkingVisible = ref(false);
 
 onMounted(async () => {
   // ✅ [效能] 使用者在此頁選功能 / 輸密碼時，先把銷控表與列印報價的 chunk 及建案資料載進快取
@@ -144,6 +179,10 @@ function onClickSalesControl() {
   passwordInput.value = '';
   passwordError.value = '';
   passwordDialog.value = true;
+}
+
+function onClickParking() {
+  parkingHubRef.value?.open();
 }
 
 function onClickPrintQuote() {
