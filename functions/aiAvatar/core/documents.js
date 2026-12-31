@@ -9,6 +9,7 @@
 const { getStorage } = require('firebase-admin/storage');
 const { terms } = require('./knowledge');
 const { ownerProps, ownerOf } = require('../../utils/driveOwner');
+const { createDriveClient } = require('../../utils/driveClient');
 
 const SALES = ['銷控系統'];
 const SALES_QUOTE = ['銷控系統', '報價系統'];
@@ -29,13 +30,7 @@ let driveClient = null;
 const defaults = {
   bucket: () => getStorage().bucket(),
   drive: () => {
-    if (!driveClient) {
-      const { drive } = require('googleapis/build/src/apis/drive');
-      const { OAuth2Client } = require('google-auth-library');
-      const auth = new OAuth2Client(process.env.DRIVE_CLIENT_ID, process.env.DRIVE_CLIENT_SECRET, 'https://developers.google.com/oauthplayground');
-      auth.setCredentials({ refresh_token: process.env.DRIVE_REFRESH_TOKEN });
-      driveClient = drive({ version: 'v3', auth });
-    }
+    if (!driveClient) driveClient = createDriveClient();
     return driveClient;
   },
   openSealed: payload => require('../../customerCare/db').open(payload),

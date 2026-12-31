@@ -8,7 +8,7 @@ import { createClient } from './helpers/loadClientModule.mjs';
 const requireFn = createRequire(new URL('../../functions/package.json', import.meta.url));
 const drivePath = requireFn.resolve('googleapis/build/src/apis/drive');
 requireFn(drivePath);
-requireFn.cache[drivePath].exports = { drive: () => ({ files: {
+requireFn.cache[drivePath].exports = { ...requireFn(drivePath), drive: () => ({ files: {
   create: async ({ requestBody }) => ({ data: { id: 'file1', name: requestBody.name, webViewLink: 'https://drive/file1' } }),
   update: async () => ({ data: {} }),
 } }) };

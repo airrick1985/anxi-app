@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const drive = { files: new Map(), next: 1, failCreate: null };
 const drivePath = require.resolve('googleapis/build/src/apis/drive');
 require(drivePath);
-require.cache[drivePath].exports = { drive: () => ({ files: {
+require.cache[drivePath].exports = { ...require(drivePath), drive: () => ({ files: {
   create: async ({ requestBody }) => { if (drive.failCreate) throw drive.failCreate; const id = `file${drive.next++}`; drive.files.set(id, { name: requestBody.name, trashed: false }); return { data: { id, name: requestBody.name, webViewLink: `https://drive/${id}` } }; },
   update: async ({ fileId, requestBody }) => { if (!drive.files.has(fileId)) throw new Error('missing'); Object.assign(drive.files.get(fileId), requestBody); return { data: {} }; },
 } }) };

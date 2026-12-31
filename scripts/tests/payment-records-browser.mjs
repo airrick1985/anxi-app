@@ -76,7 +76,7 @@ require(path.join(root, 'functions/lineAi/db.js')).getDb = () => backend.db;
 require(path.join(root, 'functions/salesAi/secrets.js')).getSecret = async name => (name === 'LINEAI_ENC_KEY' ? Buffer.alloc(32, 7).toString('base64') : '');
 const drivePath = require.resolve(path.join(root, 'functions/node_modules/googleapis/build/src/apis/drive'));
 require(drivePath);
-require.cache[drivePath].exports = { drive: () => ({ files: {
+require.cache[drivePath].exports = { ...require(drivePath), drive: () => ({ files: {
   create: async ({ requestBody, media }) => {
     const chunks = [];
     for await (const chunk of media.body) chunks.push(chunk);

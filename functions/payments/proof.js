@@ -3,20 +3,14 @@ const { Readable } = require('stream');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { text } = require('./record');
 const { ownerProps } = require('../utils/driveOwner');
+const { createDriveClient } = require('../utils/driveClient');
 
 const MAX_SIZE = 10 * 1024 * 1024;
 const DRIVE_SECRETS = ['DRIVE_CLIENT_ID', 'DRIVE_CLIENT_SECRET', 'DRIVE_REFRESH_TOKEN'];
 
 let client = null;
 function drive() {
-  if (!client) {
-    // 只載入 Drive，不載入整套 googleapis（縮短冷啟動）
-    const { drive: createDrive } = require('googleapis/build/src/apis/drive');
-    const { OAuth2Client } = require('google-auth-library');
-    const auth = new OAuth2Client(process.env.DRIVE_CLIENT_ID, process.env.DRIVE_CLIENT_SECRET, 'https://developers.google.com/oauthplayground');
-    auth.setCredentials({ refresh_token: process.env.DRIVE_REFRESH_TOKEN });
-    client = createDrive({ version: 'v3', auth });
-  }
+  if (!client) client = createDriveClient();
   return client;
 }
 
