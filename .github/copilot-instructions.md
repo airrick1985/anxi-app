@@ -12,7 +12,7 @@ Anxi-App 是一個使用 Vue.js 3、Vite 和 Firebase 建構的漸進式網頁�
 - **路由**: Vue Router
 - **建置工具**: Vite
 - **後端服務**: Firebase (Firestore, Authentication, Storage)
-- **資料表格**: AG-Grid
+- **資料表格**: 自製 MacGrid（`src/components/macGrid`）
 - **富文本編輯器**: Tiptap
 
 ## 關鍵目錄結構
@@ -102,6 +102,6 @@ export const useAuthStore = defineStore('auth', {
 
 ## 注意事項
 
-- **程式碼分割**: `vite.config.js` 中有手動的程式碼分割設定 (`manualChunks`)，將大型函式庫 (如 `ag-grid`, `firebase`, `vuetify`) 分割成獨立的 chunk，以改善初始載入時間。在新增大型依賴時，請考慮更新此設定。
+- **程式碼分割**: `vite.config.js` 中有手動的程式碼分割設定 (`manualChunks`)，將大型函式庫 (如 `firebase`, `pdfjs`, `xlsx`) 分割成獨立的 chunk，以改善初始載入時間。在新增大型依賴時，請考慮更新此設定。
 - **別名**: 在 `import` 路徑中，請使用 `@/` 來代替 `../`，以指向 `src` 目錄。
 - **AI 代理後端**: `ai-proxy-backend/` 目錄包含一個 Express 伺服器，可能是用來代理對外部 AI 服務的請求，以隱藏 API 金鑰。在處理與 AI 相關的功能時，請注意這個部分。

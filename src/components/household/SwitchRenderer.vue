@@ -14,6 +14,7 @@
 
 <script>
 export default {
+  gridCellType: 'switch', // 表格（components/macGrid）看到這個標記就用自己的輕量開關，不掛這個元件
   props: { params: { type: Object, required: true } },
   computed: {
     // 欄位設為不可編輯（欄位權限「僅檢視」）時只顯示狀態；setValue 不受 editable 限制，要在這裡擋
@@ -22,10 +23,10 @@ export default {
     },
   },
   methods: {
-    // 當 switch 被點擊時，直接更新 AG Grid 的資料
+    // 當 switch 被點擊時，直接更新表格的資料
     toggleValue(newValue) {
       if (this.readonly) return;
-      // 呼叫 AG Grid 的 API 來設定新值，這會觸發 onCellValueChanged
+      // 呼叫表格的 API 來設定新值，這會觸發 onCellValueChanged
       this.params.setValue(newValue);
     },
   },

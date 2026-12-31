@@ -1,11 +1,11 @@
 // 建置檢查：套件被重複打包就中止。
 // 2026-12-31 v1.0.906／907：node_modules 裡多了一個指回主目錄的捷徑，複製到 worktree 建置後
-// ag-grid-community 變成兩份，模組註冊在 A 份、表格讀 B 份，線上表格全壞，但建置不會報錯。
+// 當時用的 ag-grid-community 變成兩份，模組註冊在 A 份、表格讀 B 份，線上表格全壞，但建置不會報錯。
 
 // 內部有註冊表或以 instanceof 判斷的套件，出現兩份就會壞；其餘套件（pako、tslib 等）允許多版本並存。
 export const SINGLETONS = [
   'vue', 'pinia', 'vue-router', 'vuetify', '@firebase/app',
-  'ag-grid-community', 'ag-grid-enterprise', 'chart.js',
+  'chart.js',
   '@fortawesome/fontawesome-svg-core', '@fullcalendar/core',
   '@tiptap/core', 'prosemirror-model', 'prosemirror-state', 'three',
 ];

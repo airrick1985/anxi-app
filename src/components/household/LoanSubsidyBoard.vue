@@ -7,6 +7,7 @@
     :summary="summaryItems"
     :write-key="writeKey"
     :prefs-key="`settleGridColumns_${projectId}_loan`"
+    export-name="利息補貼"
     @notify="(...a) => emit('notify', ...a)"
   >
     <template #actions>
@@ -83,7 +84,7 @@ const columnDefs = computed(() => [
   ...unitCols(),
   handoverDateCol(),
   dateCol('appropriationDate', '撥款日'),
-  { headerName: '天數', colId: 'days', width: 72, editable: false, valueGetter: p => p.data._u.loan.days, cellClass: 'stb-num', headerClass: 'stb-right', ...calcNumberFilter },
+  { headerName: '天數', colId: 'days', width: 72, editable: false, valueGetter: p => p.data._u.loan.days, type: 'rightAligned', ...calcNumberFilter },
   moneyCol('loanContractAmount', '合約銀貸'),
   moneyCol('loanApprovedAmount', '核貸'),
   moneyCol('loanDisbursedAmount', '撥款金額'),
@@ -113,8 +114,8 @@ const columnDefs = computed(() => [
       if (loan.amount === null) return '';
       return `${fmtMoney(loan.amount)}${loan.fixed ? '<span class="stb-tag">指定</span>' : ''}`;
     },
-    cellClass: 'stb-num stb-strong',
-    headerClass: 'stb-right',
+    cellClass: 'stb-strong',
+    type: 'rightAligned',
     ...calcNumberFilter,
     tooltipValueGetter: p => (p.data?._u?.loan.fixed ? '' : loanFormulaText(p.data?._u?.loan)),
   },
@@ -126,10 +127,7 @@ const columnDefs = computed(() => [
     colId: 'loanNoSubsidy',
     width: 90,
     editable: true,
-    cellDataType: 'boolean',
-    // 內建勾選元件以 renderer 來源寫值，表格資料替換後會讀到舊值而不觸發寫入；改用總表的開關元件
     cellRenderer: SwitchRenderer,
-    cellEditor: 'agCheckboxCellEditor',
     valueGetter: p => isTruthy(p.data.loanNoSubsidy),
     valueSetter: (p) => {
       const next = isTruthy(p.newValue);

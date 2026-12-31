@@ -68,7 +68,6 @@ export default defineConfig({
           if (/\/node_modules\/(?:@vue\/|vue\/|vue-router\/|pinia\/)/.test(id)) return 'framework';
           // 大型第三方套件各自獨立成 vendor chunk：少變動、可長期快取，
           // 且頁面程式改動時不必重新下載整包套件。只有實際 import 的頁面才會載入。
-          if (/\/node_modules\/ag-grid-/.test(id)) return 'ag-grid';
           // vue-pdf-embed 內含自己的 pdfjs；上傳文件預覽直接用 pdfjs-dist，兩者分開，避免用到其中一個就下載兩份
           if (id.includes('/node_modules/vue-pdf-embed/')) return 'pdfjs';
           if (id.includes('/node_modules/pdfjs-dist/')) return 'pdfjs-dist';
@@ -83,7 +82,7 @@ export default defineConfig({
         }
       }
     },
-    // 上述 vendor chunk（ag-grid、pdfjs）本身就超過 1MB 且屬延遲載入，提高門檻讓警告只針對真正異常的增長
+    // 上述 vendor chunk（pdfjs 等）本身就超過 1MB 且屬延遲載入，提高門檻讓警告只針對真正異常的增長
     chunkSizeWarningLimit: 1500
   }
 });

@@ -7,8 +7,8 @@ const W = '/tmp/release', M = '/Users/me/app';
 test('單一 node_modules 通過，含虛擬模組與專案檔案', () => {
   assert.deepEqual(findDuplicateInstances([
     `${W}/src/main.js`, '\0vite/preload-helper.js',
-    `${W}/node_modules/ag-grid-community/dist/package/main.esm.mjs`,
-    `${W}/node_modules/ag-grid-community/styles/ag-theme-alpine.css`,
+    `${W}/node_modules/chart.js/dist/chart.js`,
+    `${W}/node_modules/chart.js/dist/helpers.js`,
     `\0${W}/node_modules/dayjs/dayjs.min.js?commonjs-module`,
   ]), []);
 });
@@ -21,12 +21,12 @@ test('worktree 整個 node_modules 用捷徑連到主目錄時通過', () => {
 
 test('同時讀到兩個 node_modules 會擋下（v1.0.906 的情況）', () => {
   const problems = findDuplicateInstances([
-    `${W}/node_modules/ag-grid-community/dist/package/main.esm.mjs`,
-    `${M}/node_modules/ag-grid-community/dist/package/main.esm.mjs`,
+    `${W}/node_modules/chart.js/dist/chart.js`,
+    `${M}/node_modules/chart.js/dist/chart.js`,
   ]);
   assert.equal(problems.length, 2);
   assert.match(problems[0], /2 個不同的 node_modules/);
-  assert.match(problems[1], /ag-grid-community 有 2 份/);
+  assert.match(problems[1], /chart\.js 有 2 份/);
 });
 
 test('巢狀版本：註冊型套件擋下，一般套件放行', () => {

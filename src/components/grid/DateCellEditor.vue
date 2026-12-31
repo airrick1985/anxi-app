@@ -11,7 +11,7 @@
 
 <script setup>
 /**
- * AG Grid 日期編輯器：文字輸入＋日曆圖示（取代 agDateCellEditor 的原生 date input）
+ * 表格的日期編輯器：文字輸入＋日曆圖示
  * 回傳 Date（當地午夜）；清空回傳 null；無法辨識的輸入維持原值
  */
 import { nextTick, ref } from 'vue';

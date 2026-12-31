@@ -1,8 +1,7 @@
 <template>
   <div class="d-flex flex-column align-center justify-center w-100 h-100">
     <span>{{ params.displayName }}</span>
-    <!-- AG Grid 表頭的欄位拖曳會對 touchstart 呼叫 preventDefault（連表頭內的 input 也會），
-         觸控裝置因此收不到 click、開關點了沒反應；在這裡攔下事件，不讓它傳到表頭 -->
+    <!-- 表頭本身有拖曳欄位、排序，攔下開關的事件不讓它傳到表頭 -->
     <div
       v-if="!readonly"
       class="d-flex align-center mt-n2"

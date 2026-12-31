@@ -18,8 +18,6 @@ import './styles/fileDrop.css'
 // vuedraggable 的 tag 是字串並在其自身 render 內 resolveComponent，只查全域註冊，故這兩個需手動全域註冊。
 import { VExpansionPanels, VList } from 'vuetify/components'
 
-// AG Grid 模組註冊已移至 HouseholdGrid.vue（唯一消費者），首頁不再被迫載入 ag-grid 整包
-
 // ✅ 加入 Toast 套件
 import Toast from 'vue-toastification'
 import 'vue-toastification/dist/index.css'

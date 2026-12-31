@@ -7,6 +7,7 @@
       :summary="summaryItems"
       :write-key="writeKey"
       :prefs-key="`settleGridColumns_${projectId}_tax`"
+      export-name="稅金補貼"
       @notify="(...a) => emit('notify', ...a)"
     >
       <template #actions>
@@ -130,8 +131,8 @@ const typeGroup = (t) => ({
         const n = toNumber(p.value);
         return n === null ? '' : fmtMoney(n);
       },
-      cellClass: p => (itemOf(p, t.key).period ? 'stb-num stb-edit' : 'stb-num'),
-      headerClass: 'stb-right',
+      cellClass: p => (itemOf(p, t.key).period ? 'stb-edit' : ''),
+      type: 'rightAligned',
       filter: 'agNumberColumnFilter',
       filterValueGetter: p => toNumber(p.getValue(p.column)),
     },
@@ -156,8 +157,7 @@ const typeGroup = (t) => ({
       width: 70,
       editable: false,
       valueGetter: p => (itemOf(p, t.key).status === 'ok' ? itemOf(p, t.key).days : null),
-      cellClass: 'stb-num',
-      headerClass: 'stb-right',
+      type: 'rightAligned',
       ...calcNumberFilter,
     },
     {
@@ -167,8 +167,8 @@ const typeGroup = (t) => ({
       editable: false,
       valueGetter: p => itemOf(p, t.key).signed,
       valueFormatter: p => fmtSigned(p.value),
-      cellClass: p => (p.value < 0 ? 'stb-num stb-strong stb-neg' : 'stb-num stb-strong'),
-      headerClass: 'stb-right',
+      cellClass: p => (p.value < 0 ? 'stb-strong stb-neg' : 'stb-strong'),
+      type: 'rightAligned',
       ...calcNumberFilter,
       tooltipValueGetter: p => taxFormulaText(itemOf(p, t.key)),
     },
@@ -186,8 +186,8 @@ const columnDefs = computed(() => [
     editable: false,
     valueGetter: p => (p.data._u.tax.ready ? p.data._u.tax.net : null),
     valueFormatter: p => fmtSigned(p.value),
-    cellClass: p => (p.value < 0 ? 'stb-num stb-strong stb-neg' : 'stb-num stb-strong'),
-    headerClass: 'stb-right',
+    cellClass: p => (p.value < 0 ? 'stb-strong stb-neg' : 'stb-strong'),
+    type: 'rightAligned',
     headerTooltip: '正數＝買方補繳，負數＝建商補貼',
     ...calcNumberFilter,
   },

@@ -106,19 +106,16 @@
 </div>
 
 <div v-if="!isLoading && !error" style="height: 75vh;">
-  <ag-grid-vue
+  <MacGrid
     v-if="hasInitialDataLoaded"
-    class="ag-theme-alpine"
-    style="width: 100%; height: 100%;"
-    :columnDefs="gridColDefs"
-    :rowData="rowData"
-    :defaultColDef="defaultColDef"
-    :maintainColumnOrder="true"
-    :sideBar="sideBarConfig"
-    :localeText="AG_GRID_LOCALE_TW"
-    :getRowId="getRowId"
+    :column-defs="gridColDefs"
+    :row-data="rowData"
+    :default-col-def="defaultColDef"
+    :get-row-id="getRowId"
     :context="gridContext"
-    :enableRangeSelection="true"
+    key-column="unitId"
+    :locked-columns="LOCKED_KEYS"
+    :export-name="pageTitle"
     @grid-ready="onGridReady"
     @cell-value-changed="onCellValueChanged"
     @model-updated="updateRowCounts"
@@ -127,8 +124,9 @@
     @column-visible="onColumnLayoutChanged"
     @column-pinned="onColumnLayoutChanged"
     @new-columns-loaded="onNewColumnsLoaded"
-  >
-  </ag-grid-vue>
+    @undo="undoFromKeyboard"
+    @notice="notify($event, 'warning')"
+  />
 </div>
 </div>
 
@@ -1171,13 +1169,7 @@ import SwitchHeaderRenderer from '@/components/household/SwitchHeaderRenderer.vu
 import SwitchRenderer from '@/components/household/SwitchRenderer.vue';
 import CustomerMessageRenderer from '@/components/household/CustomerMessageRenderer.vue';
 import * as XLSX from 'xlsx-js-style';
-import "ag-grid-community/styles/ag-theme-alpine.css";
-import { ModuleRegistry } from "ag-grid-community";
-import { AllEnterpriseModule } from "ag-grid-enterprise";
-import { AgGridVue } from "ag-grid-vue3";
-// 將 AG Grid 模組註冊延後至此（原本在 main.js）：只有進入到本頁時才會載入 ag-grid 相關 chunk
-ModuleRegistry.registerModules([AllEnterpriseModule]);
-import { AG_GRID_LOCALE_TW } from '@/utils/agGridLocale';
+import MacGrid from '@/components/macGrid/MacGrid.vue';
 import { format } from 'date-fns';
 import UrlArrayRenderer from '@/components/grid/UrlArrayRenderer.vue';
 import AuthLetterArrayRenderer from '@/components/grid/AuthLetterArrayRenderer.vue';
@@ -1233,7 +1225,7 @@ const projectStore = useProjectStore();
 const userStore = useUserStore(); // Initialize User Store
 const projectId = ref(route.params.projectId);
 
-// --- AG Grid 狀態 ---
+// --- 表格狀態 ---
 const gridApi = ref(null);
 const rowData = ref([]);
 const hasInitialDataLoaded = ref(false); // ✓ 用此旗標控制 Grid 的渲染
@@ -1309,14 +1301,6 @@ const appointmentsByUnitAndType = ref({});
 const isAdmin = computed(() => {
   const adminRoles = ['超級管理員', '系統管理員'];
   return userStore.currentUserRoles.some(role => adminRoles.includes(role));
-});
-
-// 側邊欄：保留「欄位」「篩選器」兩個面板，但預設全部收合（不設 defaultToolPanel）
-const sideBarConfig = ref({
-  toolPanels: [
-    { id: 'columns', labelDefault: 'Columns', labelKey: 'columns', iconKey: 'columns', toolPanel: 'agColumnsToolPanel' },
-    { id: 'filters', labelDefault: 'Filters', labelKey: 'filters', iconKey: 'filter', toolPanel: 'agFiltersToolPanel' },
-  ],
 });
 
 // 上傳功能狀態 ---
@@ -1534,7 +1518,7 @@ const gridContext = {
   },
 };
 
-// --- AG Grid 設定 ---
+// --- 表格設定 ---
 const defaultColDef = {
   sortable: true,
   resizable: true,
@@ -1644,7 +1628,7 @@ let _detailDragStart = null;
 
 const openHouseholdDetail = (clickedRow) => {
    if (!clickedRow) return;
-   // 從最新的 rowData 重新查回該戶（避免 ag-grid cellRenderer 拿到的 row 是舊版本、缺 _bookingInfo）
+   // 從最新的 rowData 重新查回該戶（避免表格 cellRenderer 拿到的 row 是舊版本、缺 _bookingInfo）
    const docId = clickedRow._docId;
    let base = clickedRow;
    if (docId && Array.isArray(rowData.value)) {
@@ -2887,7 +2871,7 @@ const baseColDefs = computed(() => {
       headerName: '銷售人員', field: 'salesperson', editable: true, width: 140,
       // 存陣列、顯示以「、」串接；編輯時輸入空白/逗號/頓號分隔的多人姓名
       valueFormatter: (params) => formatSalespersons(params.value, '、', ''),
-      // 資料是陣列時 AG Grid 推斷為 object 型別，預設 parser 一律回 null（編輯／貼上會清空）；保留輸入文字，存檔時再解析
+      // 資料是陣列：保留輸入文字，存檔時再解析
       valueParser: (params) => params.newValue,
     },
     { headerName: '買方姓名', field: 'buyerName', editable: true },
@@ -2899,7 +2883,7 @@ const baseColDefs = computed(() => {
     { headerName: '門牌', field: 'address', editable: true, minWidth: 250 },
     {
       headerName: '撥款日', field: 'appropriationDate', filter: 'agDateColumnFilter', valueFormatter: dateFormatter, editable: true, cellEditor: DateCellEditor,
-      // 自訂 parser 讓 AG Grid 不推斷成 date 型別：內建只認 yyyy-mm-dd，貼上複製出來的 2026/12/05 會變成清空
+      // 貼上、輸入的日期文字（2026/12/05、115/12/05…）轉成日期
       // 認不出的文字原樣保留，寫入前略過並還原
       valueParser: (p) => {
         if (p.newValue == null || p.newValue instanceof Date) return p.newValue;
@@ -2974,7 +2958,7 @@ const baseColDefs = computed(() => {
   return cols;
 });
 
-// 2. 根據從 Firestore 獲取的自訂欄位定義，動態生成 AG-Grid 欄位
+// 2. 根據從 Firestore 獲取的自訂欄位定義，動態生成表格欄位
 const dynamicColDefs = computed(() => {
   // 自訂欄位：資料 key 用 fieldKey（舊欄位＝fieldName），數字／％ 依格式顯示並解析輸入
   const _customFieldCols = customFieldDefs.value.map(def => buildCustomFieldColDef(def, {
@@ -2997,7 +2981,7 @@ const dynamicColDefs = computed(() => {
     customTypes.forEach(type => {
       _customBatchCols.push({
         headerName: `${type}批次`,
-        field: `customBatches.${type}`, // 使用 dot notation，AG-Grid 支援巢狀讀寫，也能直接送給 Firestore Update 處理
+        field: `customBatches.${type}`, // 使用 dot notation，表格支援巢狀讀寫，也能直接送給 Firestore Update 處理
         editable: true,
         width: 150,
         valueGetter: params => {
@@ -3008,7 +2992,7 @@ const dynamicColDefs = computed(() => {
           if (params.data.customBatches?.[type] === newVal) return false;
           // 換新物件不就地改：customBatches 與 Firestore 監聽保留的那份共用參照，取消／失敗時要靠那份還原
           params.data.customBatches = { ...(params.data.customBatches || {}), [type]: newVal };
-          return true; // 告知 AG-Grid 資料有更新，這會觸發 onCellValueChanged
+          return true; // 告知表格資料有更新，這會觸發 onCellValueChanged
         }
       });
     });
@@ -3196,7 +3180,7 @@ const onColumnAccessSaved = (access) => {
 };
 
 // 個人欄位偏好：拖表頭、側邊欄位面板、「欄位」清單的調整都記到帳號（每個建案各一份），不記欄寬
-// 欄位定義更新時 AG Grid 會保留目前順序（maintainColumnOrder），新出現的欄位再依偏好排回預設位置
+// 欄位定義更新時表格會保留目前順序，新出現的欄位再依偏好排回預設位置
 const prefColumns = computed(() => gridColDefs.value
   .filter(def => columnKey(def))
   .map(def => ({ key: columnKey(def), label: def.headerName || columnKey(def), defaultPinned: def.initialPinned || null })));
@@ -3206,9 +3190,7 @@ let columnPrefsReady = false;
 let columnPrefsSaveTimer = null;
 const COLUMN_PREFS_SAVE_DELAY_MS = 800;
 // 只有這些來源是使用者自己調整（拖表頭、側邊欄位面板、欄位選單）；程式套用、欄位定義更新、表格自動調整都不記
-const USER_LAYOUT_SOURCES = new Set(['uiColumnMoved', 'uiColumnDragged', 'toolPanelUi', 'toolPanelDragAndDrop', 'contextMenu', 'columnMenu']);
-// 畫面太窄時 AG Grid 會自動取消凍結（來源 viewportSizeFeature）：這些欄位的凍結以偏好為準，不能把「被取消」存進帳號
-const autoUnpinnedCols = new Set();
+const USER_LAYOUT_SOURCES = new Set(['uiColumnMoved', 'toolPanelUi', 'toolPanelDragAndDrop', 'columnMenu']);
 
 const applyColumnPrefs = () => {
   gridApi.value?.applyColumnState({ state: buildColumnState(prefColumns.value, columnPrefs), applyOrder: true });
@@ -3230,23 +3212,10 @@ const commitColumnPrefs = (next) => {
   clearTimeout(columnPrefsSaveTimer);
   columnPrefsSaveTimer = setTimeout(saveColumnPrefs, COLUMN_PREFS_SAVE_DELAY_MS);
 };
-// 表格目前的欄位狀態；被自動取消凍結的欄位換回偏好（或預設）的凍結設定
-const readGridColumnState = () => {
-  const state = gridApi.value.getColumnState();
-  if (autoUnpinnedCols.size === 0) return state;
-  const intended = new Map(buildColumnState(prefColumns.value, columnPrefs).map(s => [s.colId, s.pinned]));
-  return state.map(s => (autoUnpinnedCols.has(s.colId) && !s.pinned ? { ...s, pinned: intended.get(s.colId) || null } : s));
-};
-const readColumnPrefsFromGrid = () => extractColumnPrefs(readGridColumnState(), prefColumns.value);
+const readColumnPrefsFromGrid = () => extractColumnPrefs(gridApi.value.getColumnState(), prefColumns.value);
 
 const onColumnLayoutChanged = (event) => {
-  if (event.type === 'columnPinned') {
-    const ids = (event.columns || []).map(c => c.getColId());
-    if (event.source === 'viewportSizeFeature' && !event.pinned) ids.forEach(id => autoUnpinnedCols.add(id));
-    else ids.forEach(id => autoUnpinnedCols.delete(id));
-  }
   if (!columnPrefsReady || !USER_LAYOUT_SOURCES.has(event.source)) return;
-  if (event.type === 'columnMoved' && event.finished === false) return; // 拖曳途中
   commitColumnPrefs(readColumnPrefsFromGrid());
   if (isColumnPrefsOpen.value) refreshColumnPrefsItems();
 };
@@ -3261,7 +3230,7 @@ const columnPrefsItems = ref([]); // 「欄位」清單：[{ colId, label, hide,
 const refreshColumnPrefsItems = () => {
   if (!gridApi.value) return;
   const labels = new Map(prefColumns.value.map(c => [c.key, c.label]));
-  columnPrefsItems.value = sortByPinned(readGridColumnState().filter(s => labels.has(s.colId))).map(s => ({
+  columnPrefsItems.value = sortByPinned(gridApi.value.getColumnState().filter(s => labels.has(s.colId))).map(s => ({
     colId: s.colId,
     label: labels.get(s.colId),
     hide: !!s.hide,
@@ -3699,7 +3668,6 @@ const onInvalidCustomNumber = (def) => {
 
 // ✓ 【修改】簡化 onGridReady，只用來獲取 gridApi
 const onGridReady = (params) => {
-  console.log("AG Grid 已就緒");
   gridApi.value = params.api;
   initColumnPrefs();
   updateRowCounts();
@@ -3711,53 +3679,10 @@ const isGridFiltered = ref(false);
 const activeFilterChips = ref([]); // [{ colId, text }] 已套用的篩選條件明細
 const totalRowCount = computed(() => rowData.value.length);
 
-// 篩選條件類型的中文對照
-const FILTER_TYPE_LABELS = {
-  contains: '包含', notContains: '不包含', equals: '等於', notEqual: '不等於',
-  startsWith: '開頭是', endsWith: '結尾是', blank: '為空白', notBlank: '不為空白',
-  greaterThan: '大於', greaterThanOrEqual: '≥', lessThan: '小於', lessThanOrEqual: '≤',
-  inRange: '介於', true: '為開啟', false: '為關閉',
-};
-
-// 將日期字串 "2026-07-16 00:00:00" 簡化為 "2026-07-16"
-const shortDate = (val) => (typeof val === 'string' ? val.split(' ')[0] : val);
-
-// 將單一篩選條件轉成人類可讀文字
-const describeFilterCondition = (cond) => {
-  if (!cond) return '';
-  // 集合篩選 (勾選值)：列出前 3 個值
-  if (cond.filterType === 'set') {
-    const values = (cond.values || []).map(v => (v === null || v === '' ? '(空白)' : v));
-    const shown = values.slice(0, 3).join('、');
-    const more = values.length > 3 ? ` …等 ${values.length} 項` : '';
-    return `= ${shown}${more}`;
-  }
-  const label = FILTER_TYPE_LABELS[cond.type] || cond.type || '';
-  if (cond.type === 'blank' || cond.type === 'notBlank') return label;
-  if (cond.type === 'inRange') {
-    const from = cond.filter ?? shortDate(cond.dateFrom) ?? '';
-    const to = cond.filterTo ?? shortDate(cond.dateTo) ?? '';
-    return `${label} ${from} ~ ${to}`;
-  }
-  const value = cond.filter ?? shortDate(cond.dateFrom) ?? '';
-  return `${label}「${value}」`;
-};
-
 // 從 filterModel 建立各欄位的篩選明細 chips
 const buildFilterChips = () => {
-  const model = gridApi.value?.getFilterModel() || {};
-  return Object.entries(model).map(([colId, colModel]) => {
-    const headerName = gridApi.value.getColumn(colId)?.getColDef()?.headerName || colId;
-    let desc;
-    if (Array.isArray(colModel?.conditions)) {
-      // 多條件組合 (AND / OR)
-      const joiner = colModel.operator === 'OR' ? ' 或 ' : ' 且 ';
-      desc = colModel.conditions.map(describeFilterCondition).join(joiner);
-    } else {
-      desc = describeFilterCondition(colModel);
-    }
-    return { colId, text: `${headerName}：${desc}` };
-  });
+  const api = gridApi.value;
+  return Object.keys(api.getFilterModel()).map(colId => ({ colId, text: `${api.getColumn(colId)?.label || colId}：${api.describeFilter(colId)}` }));
 };
 
 // model-updated 於資料載入、篩選、排序後皆會觸發
@@ -3783,7 +3708,7 @@ const clearAllFilters = () => {
 
 
 // ───────────── 儲存格修改：收齊同一次操作再寫入，2 格以上先確認 ─────────────
-// 貼上、Delete、剪下、Ctrl+Enter 由 AG Grid 同步連發多個 cellValueChanged（派送到這裡時同一批一起到），短暫等待即可收齊
+// 貼上、Delete、剪下、Ctrl+Enter 由表格同步連發多個 cellValueChanged（派送到這裡時同一批一起到），短暫等待即可收齊
 const CELL_CHANGE_SETTLE_MS = 30;
 let pendingCellChanges = [];
 let cellChangeTimer = null;
@@ -3931,7 +3856,7 @@ async function saveCellChanges(changes) {
   notify(written.length > 0 ? `已更新 ${written.length} 筆資料，略過 ${skipped.length} 格無效日期` : `略過 ${skipped.length} 格無效日期`, 'warning');
 }
 
-// 這些列換回監聽最後收到的資料（新物件）：AG Grid 依 getRowId 更新畫面，不會再觸發 cellValueChanged；其他列維持原物件不重繪
+// 這些列換回監聽最後收到的資料（新物件）：表格依 getRowId 更新畫面，不會再觸發 cellValueChanged；其他列維持原物件不重繪
 function restoreRows(changes) {
   const ids = new Set(changes.map(c => c.docId).filter(id => latestHouseholdMap.has(id)));
   if (ids.size === 0) return;
@@ -3943,7 +3868,7 @@ function restoreRows(changes) {
 }
 
 // ───────────── 還原上一步：本頁成功寫入的單格／多格修改／表頭全選，一次寫入算一步，只存在記憶體 ─────────────
-// 不用 AG Grid 的 undoRedoCellEditing：每次 Firestore 更新重設 rowData 時它的堆疊會被清掉，表頭全選也不是儲存格編輯
+// 還原堆疊由頁面自己記：每次 Firestore 更新都會重設 rowData，表頭全選也不是儲存格編輯
 const undoStack = shallowRef([]); // [{ cells: [{ docId, field, colId, headerName, unitId, before, after }] }]
 const undoBusy = ref(false);
 // 寫入中還沒記進堆疊，這時還原會跳過剛做的那一步，所以先停用
@@ -4015,13 +3940,17 @@ async function applyUndo(step) {
 // Ctrl／Cmd+Z：只在總表分頁、沒有對話框、焦點不在輸入框時處理（編輯儲存格或篩選框打字保留瀏覽器原生的文字復原）
 const isAnyDialogOpen = () => bulkConfirm.show || isHouseholdDetailVisible.value || !!document.querySelector('.v-dialog.v-overlay--active');
 function onUndoKeydown(e) {
-  if (e.isComposing || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey) || (e.key || '').toLowerCase() !== 'z') return;
+  if (e.defaultPrevented || e.isComposing || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey) || (e.key || '').toLowerCase() !== 'z') return;
   if (activeSheet.value !== 'grid' || !canUndo.value) return;
   const t = e.target;
   if (t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
   if (isAnyDialogOpen()) return;
   e.preventDefault();
   undoLastStep();
+}
+// 焦點在新版表格上（它用看不見的輸入框接鍵盤），由表格通知
+function undoFromKeyboard() {
+  if (canUndo.value && !isAnyDialogOpen()) undoLastStep();
 }
 
 // 修改生命週期鉤子以載入兩種資料 ---
@@ -4170,17 +4099,17 @@ onUnmounted(() => {
 .hg-actions [data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: 0.2s; }
 @media (hover: none) { .hg-actions [data-tip]::after { display: none; } }
 /* 面積找補欄位：表頭淡藍底，和其他欄位區分 */
-:deep(.ag-header-cell.hg-area-head) { background: #eaf3ff; }
+:deep(.mg-hcell.hg-area-head) { background: #eaf3ff; }
 /* 利息／稅金補貼欄位：表頭淡綠底 */
-:deep(.ag-header-cell.hg-settle-head) { background: #eaf7ee; }
+:deep(.mg-hcell.hg-settle-head) { background: #eaf7ee; }
 /* 計算結果欄：灰底表頭、灰底儲存格（唯讀） */
-:deep(.ag-header-cell.hg-calc-head) { background: #f2f2f7; }
-:deep(.ag-cell.hg-calc-cell:not(.ag-cell-range-selected)) { background-color: #fafafa; }
-:deep(.ag-cell.hg-calc-neg) { color: #d62d20; }
+:deep(.mg-hcell.hg-calc-head) { background: #e9e9ee; }
+:deep(.mg-cell.hg-calc-cell) { background-color: rgba(0, 0, 0, 0.025); }
+:deep(.mg-cell.hg-calc-neg) { color: #d62d20; }
 /* 有項目缺資料沒算進去的淨額（提示列出缺什麼） */
-:deep(.ag-cell.hg-calc-partial) { color: #8e8e93; font-style: italic; }
+:deep(.mg-cell.hg-calc-partial) { color: #8e8e93; font-style: italic; }
 /* 交屋日空白時帶入的預約日期 */
-:deep(.ag-cell.hg-derived) { color: #8e8e93; font-style: italic; }
+:deep(.mg-cell.hg-derived) { color: #8e8e93; font-style: italic; }
 /* 交屋結算：分頁切換與無權限提示 */
 .hg-settle-seg { margin-bottom: 12px; }
 .hg-settle-seg .mac-form-seg-btn { height: 28px; padding: 0 12px; }
@@ -4207,7 +4136,7 @@ onUnmounted(() => {
    background: #f5f5f7;
    border-radius: 12px;
    box-shadow: 0 22px 70px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(0, 0, 0, 0.2);
-   z-index: 2400; /* 在 ag-grid 之上、Vuetify v-overlay 之下（v-overlay 預設 2400 開始，個別 dialog overlay 開到 ~2400+） */
+   z-index: 2400; /* 在表格之上、Vuetify v-overlay 之下（v-overlay 預設 2400 開始，個別 dialog overlay 開到 ~2400+） */
    color: var(--hdm-text);
    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang TC", "Noto Sans TC", sans-serif;
    font-size: 13px;

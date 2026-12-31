@@ -10,7 +10,7 @@ import {
 
 const SAVE_DELAY_MS = 800;
 // 只記使用者自己調整的（拖表頭、拉欄寬、右鍵選單）；程式套用、欄位定義更新不記
-const USER_LAYOUT_SOURCES = new Set(['uiColumnMoved', 'uiColumnDragged', 'uiColumnResized', 'autosizeColumns', 'contextMenu', 'columnMenu']);
+const USER_LAYOUT_SOURCES = new Set(['uiColumnMoved', 'uiColumnResized', 'autosizeColumns', 'columnMenu']);
 
 const parse = (raw) => {
   const base = parseColumnPrefs(raw);
@@ -32,8 +32,6 @@ export function useBoardColumnPrefs({ storageKey, columns }) {
   let api = null;
   let prefs = null;
   let saveTimer = null;
-  // 畫面太窄時 AG Grid 會自動取消凍結，凍結以偏好為準，不能把「被取消」存起來
-  const autoUnpinned = new Set();
 
   const isOpen = ref(false);
   const items = ref([]); // 「欄位」清單：[{ colId, label, hide, pinned, locked }]
@@ -61,14 +59,10 @@ export function useBoardColumnPrefs({ storageKey, columns }) {
     saveTimer = setTimeout(save, SAVE_DELAY_MS);
   };
 
-  const readState = () => {
-    const intended = new Map(buildColumnState(columns(), prefs).map(s => [s.colId, s.pinned]));
-    return api.getColumnState().map(s => (autoUnpinned.has(s.colId) && !s.pinned ? { ...s, pinned: intended.get(s.colId) || null } : s));
-  };
   const refreshItems = () => {
     if (!api) return;
     const labels = new Map(columns().map(c => [c.key, c.label]));
-    items.value = sortByPinned(readState().filter(s => labels.has(s.colId))).map(s => ({
+    items.value = sortByPinned(api.getColumnState().filter(s => labels.has(s.colId))).map(s => ({
       colId: s.colId,
       label: labels.get(s.colId),
       hide: !!s.hide,
@@ -83,17 +77,20 @@ export function useBoardColumnPrefs({ storageKey, columns }) {
     apply();
   };
   const onLayoutChanged = (event) => {
-    if (event.type === 'columnPinned') {
-      const ids = (event.columns || []).map(c => c.getColId());
-      if (event.source === 'viewportSizeFeature' && !event.pinned) ids.forEach(id => autoUnpinned.add(id));
-      else ids.forEach(id => autoUnpinned.delete(id));
-    }
-    if (!api || !USER_LAYOUT_SOURCES.has(event.source) || event.finished === false) return;
+    if (!api || !USER_LAYOUT_SOURCES.has(event.source)) return;
+    const state = api.getColumnState();
     const widths = { ...(prefs?.widths || {}) };
     if (event.type === 'columnResized') {
-      for (const c of event.columns || []) widths[c.getColId()] = c.getActualWidth();
+      // 和預設一樣寬的不記（重設欄位、拉回原寬）
+      const now = new Map(state.map(s => [s.colId, s.width]));
+      const defaults = new Map(columns().map(c => [c.key, c.defaultWidth]));
+      for (const c of event.columns || []) {
+        const id = c.getColId();
+        if (now.get(id) === defaults.get(id)) delete widths[id];
+        else widths[id] = now.get(id);
+      }
     }
-    commit({ ...(extractColumnPrefs(readState(), columns()) || {}), widths });
+    commit({ ...(extractColumnPrefs(state, columns()) || {}), widths });
     if (isOpen.value) refreshItems();
   };
 

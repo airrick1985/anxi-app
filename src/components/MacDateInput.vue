@@ -11,11 +11,9 @@
       @input="onInput"
       @blur="onBlur"
     >
-    <!-- ag-custom-component-popup：日曆在表格外層，標記成編輯器的一部分，點選時 AG Grid 才不會先結束編輯 -->
     <v-menu
       v-model="open"
       :close-on-content-click="false"
-      :content-class="variant === 'cell' ? 'ag-custom-component-popup' : undefined"
       location="bottom end"
       :offset="4"
     >
@@ -55,7 +53,7 @@ import { formatDateIso, formatDateSlash, parseDateInput, toDateOrNull } from '@/
 
 const props = defineProps({
   modelValue: { type: [Date, String, Object], default: null },
-  // field：表單輸入框；cell：填滿表格儲存格（AG Grid 編輯器）
+  // field：表單輸入框；cell：填滿表格儲存格（表格的日期編輯器）
   variant: { type: String, default: 'field' },
   // 起始文字（表格直接打字開始編輯時帶入第一個字）；null＝顯示目前日期
   startText: { type: String, default: null },
@@ -177,7 +175,7 @@ defineExpose({ focus, currentValue });
 
 /* 表格儲存格 */
 .date-input--cell { width: 100%; height: 100%; }
-.date-input--cell .date-input__field { padding-left: calc(var(--ag-cell-horizontal-padding, 17px) - 1px); }
+.date-input--cell .date-input__field { padding-left: calc(var(--mg-pad, 10px) - 1px); }
 
 @media (max-width: 599.98px) {
   .date-input--field { max-width: none; height: 36px; font-size: 16px; }

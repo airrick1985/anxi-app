@@ -42,19 +42,18 @@
 
     <slot v-if="$slots.empty" name="empty"></slot>
     <div v-else class="stb-grid">
-      <ag-grid-vue
-        style="width: 100%; height: 100%;"
-        :theme="gridTheme"
-        :columnDefs="gridColumnDefs"
-        :rowData="viewRows"
-        :defaultColDef="defaultColDef"
-        :maintainColumnOrder="true"
-        :floatingFiltersHeight="34"
-        :getRowId="getRowId"
-        :localeText="AG_GRID_LOCALE_TW"
-        :cellSelection="true"
-        :stopEditingWhenCellsLoseFocus="true"
-        :tooltipShowDelay="300"
+      <MacGrid
+        :column-defs="columnDefs"
+        :row-data="viewRows"
+        :default-col-def="DEFAULT_COL_DEF"
+        :get-row-id="getRowId"
+        :row-height="34"
+        :label-height="34"
+        :header-menu="false"
+        :side-panel="false"
+        key-column="unitId"
+        :locked-columns="LOCKED_KEYS"
+        :export-name="exportName"
         @grid-ready="onGridReady"
         @grid-pre-destroyed="gridReady = false"
         @cell-value-changed="onCellValueChanged"
@@ -66,7 +65,9 @@
         @column-pinned="columnPrefs.onLayoutChanged"
         @column-resized="columnPrefs.onLayoutChanged"
         @new-columns-loaded="columnPrefs.apply"
-      ></ag-grid-vue>
+        @undo="undoFromGrid"
+        @notice="(text) => emit('notify', text, 'warning')"
+      />
     </div>
 
     <ColumnPrefsDialog
@@ -113,12 +114,10 @@
  */
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { useDisplay } from 'vuetify';
-import { AgGridVue } from 'ag-grid-vue3';
-import { themeQuartz } from 'ag-grid-community';
 import { Timestamp, deleteField } from 'firebase/firestore';
 import { batchUpdateHouseholds } from '@/api';
-import { AG_GRID_LOCALE_TW } from '@/utils/agGridLocale';
-import { columnKey } from '@/utils/householdColumnAccess';
+import MacGrid from '@/components/macGrid/MacGrid.vue';
+import { LOCKED_KEYS, columnKey } from '@/utils/householdColumnAccess';
 import {
   buildHouseholdUpdates, buildUndoUpdates, FIELD_MISSING, isEmptyEditValue, pushUndoStep, readStoredField,
   sameStoredValue, splitUndoCells, summarizeCellChanges, summarizeUndoCells, writeInChunks,
@@ -137,6 +136,7 @@ const props = defineProps({
   writeKey: { type: Function, default: (colDef) => colDef.field || colDef.colId },
   dateFields: { type: Array, default: () => ['handoverDate', 'appropriationDate'] },
   prefsKey: { type: String, default: '' }, // 個人欄位偏好的儲存 key；空白＝不提供「欄位」
+  exportName: { type: String, default: '交屋結算' }, // 右鍵選單匯出的檔名
 });
 // unit-click：點戶號（戶號欄要用 unitCols({ link: true })）
 const emit = defineEmits(['notify', 'unit-click']);
@@ -144,40 +144,12 @@ const emit = defineEmits(['notify', 'unit-click']);
 const CONFIRM_ICON = { edit: 'mdi-pencil-outline', clear: 'mdi-eraser', undo: 'mdi-undo' };
 const CONFIRM_OK = { edit: '修改', clear: '清空', undo: '還原' };
 
-const gridTheme = themeQuartz.withParams({
-  fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang TC", "Noto Sans TC", sans-serif',
-  fontSize: 13,
-  headerFontSize: 12,
-  headerFontWeight: 600,
-  headerTextColor: '#6e6e73',
-  headerBackgroundColor: '#f5f5f7',
-  rowHeight: 34,
-  headerHeight: 34,
-  accentColor: '#0071e3',
-  borderColor: 'rgba(0, 0, 0, 0.08)',
-  wrapperBorderRadius: 12,
-  spacing: 6,
-});
-
-const defaultColDef = {
-  sortable: true,
-  resizable: true,
-  filter: true,
-  floatingFilter: true,
-  suppressHeaderMenuButton: true,
-  minWidth: 70,
-};
+const DEFAULT_COL_DEF = { filter: true, minWidth: 70 };
 
 // ───── 欄位 ─────
 const { xs } = useDisplay();
-// 凍結與欄寬用 initial*：欄位定義重算時不會蓋掉使用者調整的；手機只固定戶號，其餘欄位才有空間左右捲動
+// 手機只固定戶號，其餘欄位才有空間左右捲動
 const defaultPinned = (def) => (xs.value && def.field !== 'unitId' ? null : (def.pinned || null));
-const toInitial = (def) => {
-  if (def.children) return { ...def, children: def.children.map(toInitial) };
-  const { pinned, width, ...rest } = def;
-  return { ...rest, initialPinned: pinned || null, initialWidth: width };
-};
-const gridColumnDefs = computed(() => props.columnDefs.map(toInitial));
 // 攤平欄群組；子欄名稱前加群組名稱（地價稅稅額、權狀主建物）
 const flatColumns = computed(() => {
   const out = [];
@@ -381,15 +353,18 @@ const applyUndo = async (step) => {
 
 // ⌘Z／Ctrl+Z：這張表正在畫面上、沒有對話框、焦點不在輸入框時
 const rootEl = ref(null);
+const isDialogOpen = () => !!document.querySelector('.v-dialog.v-overlay--active');
 const onKeydown = (e) => {
   if (e.isComposing || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey) || (e.key || '').toLowerCase() !== 'z') return;
   if (!canUndo.value || !rootEl.value?.offsetParent) return;
   const t = e.target;
   if (t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
-  if (document.querySelector('.v-dialog.v-overlay--active')) return;
+  if (isDialogOpen()) return;
   e.preventDefault();
   undoLastStep();
 };
+// 焦點在表格上（它用看不見的輸入框接鍵盤），由表格通知
+const undoFromGrid = () => { if (!isDialogOpen()) undoLastStep(); };
 onMounted(() => window.addEventListener('keydown', onKeydown));
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
@@ -441,19 +416,16 @@ onBeforeUnmount(() => {
 }
 </style>
 
-<!-- 表格內容（AG Grid 掛載的格子不吃 scoped 樣式） -->
+<!-- 表格的格子是子元件，不吃 scoped 樣式 -->
 <style>
-.stb .ag-cell.stb-num { text-align: right; font-variant-numeric: tabular-nums; }
-.stb .ag-cell.stb-strong { font-weight: 600; }
-.stb .ag-cell.stb-link { color: #0071e3; cursor: pointer; }
-.stb .ag-cell.stb-link:hover { text-decoration: underline; }
-.stb .ag-cell.stb-neg { color: #d70015; }
-.stb .ag-cell.stb-muted { color: #8e8e93; }
-.stb .ag-cell.stb-derived { color: #8e8e93; font-style: italic; }
-.stb .ag-cell.stb-warn { color: #b25000; font-size: 12px; }
-.stb .ag-cell.stb-edit { background: rgba(0, 113, 227, 0.035); }
-.stb .ag-cell .v-switch { transform: scale(0.72); }
-.stb .ag-header-cell.stb-right .ag-header-cell-label { justify-content: flex-end; }
+.stb .mg-cell.stb-strong { font-weight: 600; }
+.stb .mg-cell.stb-link { color: #0071e3; cursor: pointer; }
+.stb .mg-cell.stb-link:hover { text-decoration: underline; }
+.stb .mg-cell.stb-neg { color: #d70015; }
+.stb .mg-cell.stb-muted { color: #8e8e93; }
+.stb .mg-cell.stb-derived { color: #8e8e93; font-style: italic; }
+.stb .mg-cell.stb-warn { color: #b25000; font-size: 12px; }
+.stb .mg-cell.stb-edit { background-color: rgba(0, 113, 227, 0.035); }
 .stb .stb-tag {
   display: inline-block;
   margin-left: 6px;

@@ -7,6 +7,7 @@
       :summary="summaryItems"
       :write-key="writeKey"
       :prefs-key="`settleGridColumns_${projectId}_area`"
+      export-name="面積找補"
       @notify="(...a) => emit('notify', ...a)"
       @unit-click="(docId) => emit('unit-click', docId)"
     >
@@ -80,7 +81,7 @@ const PARTS = [
   { key: 'Common', part: 'common', label: '公設' },
 ];
 const signedSqm = (n) => (n > 0 ? `+${fmtFixed(n, 2)}` : fmtFixed(n, 2));
-const negClass = (base) => (p) => (p.value < 0 ? `${base} stb-neg` : base);
+const negClass = (base = '') => (p) => (p.value < 0 ? `${base} stb-neg` : base);
 
 const columnDefs = [
   ...unitCols({ link: true }),
@@ -95,15 +96,15 @@ const columnDefs = [
       editable: false,
       valueGetter: p => areaDiff(p.data._u, x.part),
       valueFormatter: p => signedSqm(p.value),
-      cellClass: negClass('stb-num'),
-      headerClass: 'stb-right',
+      cellClass: negClass(),
+      type: 'rightAligned',
       ...calcNumberFilter,
     })),
   },
   moneyCol('areaSettleTotalPrice', '房地總價'),
   moneyCol('areaSettleParkingPrice', '車位價', { width: 116 }),
-  calcMoneyCol('找補金額', u => u.calc?.sum.amount ?? null, { colId: 'amount', cellClass: negClass('stb-num stb-strong') }),
-  calcMoneyCol('實收', u => u.calc?.pay ?? null, { colId: 'pay', cellClass: negClass('stb-num stb-strong') }),
+  calcMoneyCol('找補金額', u => u.calc?.sum.amount ?? null, { colId: 'amount', cellClass: negClass('stb-strong') }),
+  calcMoneyCol('實收', u => u.calc?.pay ?? null, { colId: 'pay', cellClass: negClass('stb-strong') }),
   textCol('areaSettleBuildNo', '建號', { width: 100 }),
   moneyCol('areaSettleShare', '公設持分', { width: 100, valueFormatter: p => String(p.value ?? '') }),
   textCol('areaSettleNote', '找補備註', { width: 180 }),
