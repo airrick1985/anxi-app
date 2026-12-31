@@ -10,8 +10,8 @@ async function loadRoot(meta, progress) {
     const address = meta.model && asset(meta.model);
     if (!address) return buildPlaceholder(meta);
     const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    // A server that compresses the file does not tell its size.
-    const { scene } = await loader.loadAsync(address, ({ loaded, total }) => progress(total ? loaded / total : 1 - Math.exp(-loaded / 4e6)));
+    // A server that compresses the file names the smaller size, so the share comes from what has arrived.
+    const { scene } = await loader.loadAsync(address, ({ loaded }) => progress(1 - Math.exp(-loaded / 2.6e6)));
     return scene;
 }
 

@@ -24,7 +24,7 @@ export async function createApp({ host, progress, features }) {
     const steps = { model: 0.66, city: 0.1, scene: 0.12, plants: 0.12 };
     const done = { model: 0, city: 0, scene: 0, plants: 0 };
     function report(step, part) {
-        done[step] = part;
+        done[step] = Math.min(1, Math.max(done[step], part));
         let sum = 0;
         for (const name in steps) sum += steps[name] * done[name];
         progress(sum);
