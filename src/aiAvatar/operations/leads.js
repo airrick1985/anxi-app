@@ -8,6 +8,7 @@ export default {
   'leads.add_leads': lead.addLeads,
   'leads.reassign': lead.reassign,
   'leads.report': lead.report,
+  'leads.rename_lead': lead.rename,
   'leads.trash_lead': lead.trash,
   'leads.restore_lead': lead.restore,
   'leads.update_lead_settings': lead.settings,

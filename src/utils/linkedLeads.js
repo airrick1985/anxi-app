@@ -4,6 +4,8 @@ import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from '
 
 export const DEFAULT_LEAD_STATUSES = ['不考慮', '已約賞屋', '還在討論', '空號', '未接'];
 
+export const LEAD_NAME_MAX = 50; // 與後端 leadReportAccess 相同
+
 export function isLinkedLead(base, other) {
   if (!base || !other || base.id === other.id || other.isDeleted) return false;
   const phone = String(base.phone || '').trim();
@@ -13,7 +15,7 @@ export function isLinkedLead(base, other) {
     String(other.assignedTo || '').trim() === owner;
 }
 
-// 與後端 leadReportAccess.canReportLead 相同規則
+// 可回報、可改姓名：與後端 leadReportAccess.canReportLead 相同規則
 export function canReportLeadClient(user, lead) {
   if (!user || !lead || lead.isDeleted) return false;
   const roles = user.roles || [];

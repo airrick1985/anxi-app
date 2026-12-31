@@ -12,6 +12,7 @@ function canReportLead(userKey, user, permissions, lead) {
 }
 // 同客戶名單：同電話、同一位負責銷售、都不在垃圾桶（跨建案或同建案重複都算）
 const MAX_LINKED = 20;
+const NAME_MAX = 50; // 與前端 utils/linkedLeads.LEAD_NAME_MAX 相同
 function isLinkedLead(base, other) {
   if (!base || !other || other.isDeleted) return false;
   const phone = String(base.phone || '').trim();
@@ -30,7 +31,7 @@ function createLeadReportHandler({ db, axios, HttpsError, FieldValue }) {
   return async ({ data = {} }) => {
     const { leadId, accessToken, action = 'load' } = data;
     if (typeof leadId !== 'string' || !leadId || leadId.length > 200 || leadId.includes('/') ||
-        typeof accessToken !== 'string' || !accessToken || accessToken.length > 4096 || !['load', 'submit'].includes(action)) {
+        typeof accessToken !== 'string' || !accessToken || accessToken.length > 4096 || !['load', 'submit', 'rename'].includes(action)) {
       throw new HttpsError('invalid-argument', '名單連結或 LINE 驗證資料不完整。');
     }
     let lineId;
@@ -64,6 +65,24 @@ function createLeadReportHandler({ db, axios, HttpsError, FieldValue }) {
     const permissions = permissionSnap.data()?.permissions || {};
     if (!canReportLead(userKey, user, permissions, lead)) {
       throw new HttpsError('permission-denied', '您目前無權回報此名單，名單可能已重新分配或移除。');
+    }
+    // 修改客戶姓名：只改這一筆，不連動同客戶名單
+    if (action === 'rename') {
+      const name = typeof data.name === 'string' ? data.name.trim() : '';
+      if (!name || name.length > NAME_MAX) throw new HttpsError('invalid-argument', `請輸入姓名（最多 ${NAME_MAX} 字）。`);
+      await db.runTransaction(async tx => {
+        const [currentLead, currentUser, currentPermissions] = await Promise.all([tx.get(leadRef), tx.get(userDoc.ref), tx.get(permissionRef)]);
+        if (!currentUser.exists || currentUser.data().lineId !== lineId ||
+            !canReportLead(userKey, currentUser.data(), currentPermissions.data()?.permissions, currentLead.data())) {
+          throw new HttpsError('permission-denied', '此名單的權限已變更，請重新開啟通知。');
+        }
+        const before = currentLead.data().name || '';
+        if (before === name) return;
+        const byName = currentUser.data().name || userKey;
+        tx.update(leadRef, { name, lastModifiedAt: FieldValue.serverTimestamp(), lastModifiedBy: byName,
+          nameLog: FieldValue.arrayUnion({ from: before, to: name, byKey: userKey, byName, at: new Date() }) });
+      });
+      return { status: 'renamed', name };
     }
     const settingsCache = new Map();
     const settingsOf = projectId => {

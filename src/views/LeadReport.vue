@@ -61,7 +61,10 @@
                   </v-avatar>
                 </v-col>
                 <v-col>
-                  <div class="text-h6 font-weight-bold">{{ leadData?.name }}</div>
+                  <div class="d-flex align-center ga-1">
+                    <span class="text-h6 font-weight-bold lead-name">{{ leadData?.name || '未填姓名' }}</span>
+                    <v-btn icon="mdi-pencil-outline" size="small" variant="text" title="修改姓名" @click="showNameDialog = true"></v-btn>
+                  </div>
                   <a
                     :href="`tel:${leadData?.phone ? leadData.phone.replace(/\\D/g, '') : ''}`"
                     class="text-h6 font-weight-bold d-flex align-center text-white text-decoration-none mt-1"
@@ -328,6 +331,8 @@
       @saved="onBookingSaved"
     />
 
+    <LeadNameDialog v-model="showNameDialog" :name="leadData?.name || ''" :phone="leadData?.phone || ''" :save="saveLeadName" />
+
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" timeout="2000">
       {{ snackbar.text }}
     </v-snackbar>
@@ -343,6 +348,7 @@ import { useUserStore } from '@/store/user';
 import { initLiffAndEnsureLogin, getLiffProfileOrRelogin, getLiffAccessToken, buildLiffRedirectUri } from '@/utils/liffAuth';
 import { leadReportLiffUrl, LEAD_REPORT_LIFF_ID } from '@/utils/leadReportLink';
 import { mergeLeadLogs, logProjectText, linkedLeadLabel } from '@/utils/linkedLeads';
+import LeadNameDialog from '@/components/LeadNameDialog.vue';
 // 回報表單不等待賞屋預約的大型相依套件。
 const ViewingReservationDialog = defineAsyncComponent(() => import('@/components/ViewingReservationDialog.vue'));
 
@@ -485,6 +491,17 @@ onMounted(async () => {
   }
 });
 
+const showNameDialog = ref(false);
+const saveLeadName = async (name) => {
+  try {
+    const { data } = await callLeadReport({ leadId, accessToken: getLiffAccessToken(), action: 'rename', name });
+    leadData.value = { ...leadData.value, name: data.name };
+    showMsg('已修改姓名', 'success');
+  } catch (err) {
+    throw new Error(readableError(err));
+  }
+};
+
 const openBookingDialog = () => {
   bookingInitialData.value = {
     customerName: leadData.value.name,
@@ -583,6 +600,7 @@ const getStatusKey = (s) => ({ '已約賞屋': 'success', '不考慮': 'error', 
 .clickable-phone span { border-bottom: 2px solid rgba(48, 63, 159, 0.3); }
 .border-left-custom { border-left: 1px solid rgba(63, 81, 181, 0.15); }
 .border-dashed { border: 2px dashed #e0e0e0; }
+.lead-name { min-width: 0; overflow-wrap: anywhere; }
 .history-item { border-left: 6px solid #bdbdbd; }
 .linked-lead { padding: 8px 0; }
 .linked-lead + .linked-lead { border-top: 1px solid #e0e0e0; }

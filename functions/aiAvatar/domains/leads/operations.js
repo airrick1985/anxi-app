@@ -61,6 +61,11 @@ module.exports = [
     params: object({ lead: LEAD, status: str('聯絡狀況', '選項見 leads_options'), reason: str('原因'), note: str('回報內容'), syncLinked: { type: 'boolean', title: '同步同客戶名單' } }, ['lead', 'status']),
   },
   {
+    id: 'leads.rename_lead', label: '修改名單姓名', requires: REQUIRES,
+    description: '修改聯絡名單的客戶姓名，只改這一筆名單（同客戶名單、賞屋預約、客戶資料不連動）。銷售只能改自己的名單。',
+    params: object({ lead: LEAD, name: str('新姓名', '最多 50 字') }, ['lead', 'name']),
+  },
+  {
     id: 'leads.trash_lead', label: '名單移至回收站', risk: 'high', requires: REQUIRES_COUNTER,
     description: '把聯絡名單移到回收站（可還原）。',
     params: object({ lead: LEAD }, ['lead']),

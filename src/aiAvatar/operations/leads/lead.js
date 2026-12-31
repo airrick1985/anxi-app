@@ -7,6 +7,7 @@ import { submitLeadReport, REASON_REQUIRED_STATUSES, FIXED_REASONS } from '@/ser
 import { normalizeHexColor } from '@/utils/leadStatusColors';
 import { saveLeadSettings } from '@/services/leads/leadSettings';
 import { trashLead, restoreLead } from '@/services/leads/leadTrash';
+import { renameLead } from '@/services/leads/leadName';
 import { runRows, sameValue } from '../../registry.js';
 import {
   me, loadStaff, findStaff, leadFinder, listWhere, readDoc, toMillis, fromMillis,
@@ -384,6 +385,44 @@ export const report = {
       });
       await deleteDoc(doc(db, `leads/${r.leadId}/contactLogs`, r.logId));
     }
+    return { ok: true };
+  },
+};
+
+// ---------------------------------------------------------------- 修改姓名
+export const rename = {
+  async prepare({ items, projectId, user }) {
+    const self = await me(user);
+    const find = leadFinder(projectId, self);
+    const rows = [];
+    for (const item of items) {
+      const lead = await find(item.lead);
+      if (!canReportLeadClient(self, lead)) throw new Error(`您沒有修改「${leadTitle(lead)}」的權限`);
+      rows.push({
+        key: lead.id, title: leadTitle(lead), subtitle: lead.assignedName || '未指派',
+        fields: [field('name', '姓名', lead.name, String(item.name || '').trim(), { required: true })],
+      });
+    }
+    return { rows };
+  },
+  async execute({ rows, user }) {
+    const self = await me(user);
+    const result = await runRows(rows, async row => {
+      const lead = await readDoc('leads', row.key);
+      if (!lead || !sameValue(row.fields[0].before, lead.name)) throw new Error(STALE);
+      await renameLead(row.key, afterOf(row).name, self);
+    });
+    const names = result.done.map(({ row }) => ({ id: row.key, title: row.title, before: row.fields[0].before || '', after: String(afterOf(row).name).trim() }));
+    return { applied: result.applied, failed: result.failed, undo: names.length ? { names } : null };
+  },
+  async undo({ undo, user }) {
+    const self = await me(user);
+    for (const n of undo.names) {
+      const lead = await readDoc('leads', n.id);
+      if (!lead || lead.name !== n.after) return { ok: false, message: `${n.title} 的姓名已再次變更，未復原` };
+      if (!n.before) return { ok: false, message: `${n.title} 原本沒有姓名，無法復原成空白` };
+    }
+    for (const n of undo.names) await renameLead(n.id, n.before, self);
     return { ok: true };
   },
 };

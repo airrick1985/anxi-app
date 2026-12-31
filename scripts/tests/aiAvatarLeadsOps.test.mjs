@@ -158,6 +158,25 @@ test('回報：寫名單與紀錄、復原；銷售不能回報別人的', { tim
   await assert.rejects(ops['leads.report'].prepare(ctx([{ lead: 'l1', status: '不考慮' }], sales)), /原因/);
 });
 
+test('修改名單姓名：銷售改自己的、櫃台改全案、別人的擋下、復原', { timeout: 60000 }, async () => {
+  const { run, ops, get, patch } = await setup();
+  const r = await run('leads.rename_lead', [{ lead: 'l1', name: ' 甲先生 ' }], sales);
+  assert.deepEqual(r.result.failed, []);
+  assert.equal(get('leads/l1').name, '甲先生');
+  assert.equal(get('leads/l1').nameLog[0].from, '甲');
+  assert.equal((await r.undo()).ok, true);
+  assert.equal(get('leads/l1').name, '甲');
+  await assert.rejects(ops['leads.rename_lead'].prepare(ctx([{ lead: 'l2', name: '乙先生' }], sales)), /找不到/);
+  await run('leads.rename_lead', [{ lead: 'l2', name: '乙先生' }]);
+  assert.equal(get('leads/l2').name, '乙先生');
+  // 預覽後被改派：不寫入
+  const card = await ops['leads.rename_lead'].prepare(ctx([{ lead: 'l1', name: '丙' }], sales));
+  patch('leads/l1', { assignedTo: 's2' });
+  const late = await ops['leads.rename_lead'].execute({ ...ctx([], sales), rows: card.rows });
+  assert.match(late.failed[0], /權限/);
+  assert.equal(get('leads/l1').name, '甲');
+});
+
 test('回收站與名單設定', { timeout: 60000 }, async () => {
   const { run, get } = await setup();
   const del = await run('leads.trash_lead', [{ lead: 'l1' }]);

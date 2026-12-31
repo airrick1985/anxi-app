@@ -34,7 +34,7 @@ function setup({ channel = '2008257338', bound = true, reassigned = false, failL
   });
   const calls = [];
   const handler = createLeadReportHandler({
-    HttpsError, FieldValue: { serverTimestamp: () => 'server-time' },
+    HttpsError, FieldValue: { serverTimestamp: () => 'server-time', arrayUnion: (...items) => items },
     axios: { get: async (url, options) => {
       calls.push({ url, options });
       return { data: url.includes('verify') ? { client_id: channel, expires_in: 3600 } : { userId: 'Uverified' } };
@@ -82,6 +82,29 @@ test('開頁後名單被轉交，送出時必須拒絕且不能寫入', async ()
   assert.equal(records.has('leads/lead/contactLogs/test-request-id-1234'), false);
 });
 
+const rename = { ...request, action: 'rename', name: '  王小明 ' };
+test('修改姓名：去除前後空白、留修改紀錄，不動回報狀態與日誌', async () => {
+  const { handler, records } = setup();
+  assert.deepEqual(await handler({ data: rename }), { status: 'renamed', name: '王小明' });
+  const saved = records.get('leads/lead');
+  assert.equal(saved.name, '王小明');
+  assert.equal(saved.lastModifiedBy, '測試員工');
+  assert.equal(saved.status, undefined);
+  assert.deepEqual({ ...saved.nameLog[0], at: null }, { from: '測試客戶', to: '王小明', byKey: 'staff-doc', byName: '測試員工', at: null });
+  assert.equal([...records.keys()].some(key => key.includes('contactLogs')), false);
+});
+test('修改姓名：空白、過長、非文字拒絕；已改派或無權限不能寫入', async () => {
+  for (const name of ['  ', 'x'.repeat(51), undefined, { a: 1 }]) {
+    const { handler, records } = setup();
+    await assert.rejects(handler({ data: { ...rename, name } }), { code: 'invalid-argument' });
+    assert.equal(records.get('leads/lead').name, '測試客戶');
+  }
+  const moved = setup({ reassigned: true });
+  await assert.rejects(moved.handler({ data: rename }), { code: 'permission-denied' });
+  assert.equal(moved.records.get('leads/lead').name, '測試客戶');
+  await assert.rejects(setup({ permissions: {} }).handler({ data: rename }), { code: 'permission-denied' });
+});
+
 const linkedPerms = { p: { systems: ['客資系統-銷售'], projectName: 'A建案' }, q: { systems: ['客資系統-銷售'], projectName: 'B建案' } };
 const linkedSetup = (overrides = {}) => setup({
   permissions: linkedPerms,
@@ -124,6 +147,12 @@ test('同步回報：他案沒有此狀態選項時不寫入', async () => {
   assert.deepEqual(result.skipped, ['b']);
   assert.equal(records.get('leads/b').status, undefined);
   assert.equal(records.get('leads/lead/contactLogs/test-request-id-1234').syncGroupId, undefined);
+});
+test('修改姓名只改這一筆，同客戶名單不變', async () => {
+  const { handler, records } = linkedSetup();
+  await handler({ data: rename });
+  assert.equal(records.get('leads/lead').name, '王小明');
+  assert.equal(records.get('leads/b').name, '測試客戶');
 });
 test('同步名單參數格式錯誤時拒絕', async () => {
   await assert.rejects(linkedSetup().handler({ data: { ...submit, syncLeadIds: 'b' } }), { code: 'invalid-argument' });

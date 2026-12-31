@@ -237,7 +237,12 @@
           @click:row="(_, { item }) => openReport(item)"
         >
           <template v-slot:item.name="{ item }">
-            <span class="ld-name">{{ item.name }}</span>
+            <div class="ld-name-cell">
+              <span class="ld-name">{{ item.name }}</span>
+              <button v-if="canRename(item)" type="button" class="mac-icon-btn ld-name-edit" title="修改姓名" @click.stop="openRename(item)">
+                <v-icon size="15">mdi-pencil-outline</v-icon>
+              </button>
+            </div>
             <div v-if="getLinkedLeads(item).length" class="ld-linked">
               <span v-for="l in getLinkedLeads(item)" :key="l.id" class="mac-tag ld-tag-linked" :style="statusTagStyle(l.status)">
                 <v-icon size="12">mdi-link-variant</v-icon>{{ linkedTagText(l) }}
@@ -346,14 +351,15 @@
                 <v-icon size="13">mdi-calendar-check</v-icon>已預約 {{ formatTime(getCustomerReservations(item.phone)[0]?.reservationTime) }}
               </div>
             </div>
-            <v-menu v-if="canReassign" location="bottom end" content-class="mac-menu">
+            <v-menu v-if="canReassign || canRename(item)" location="bottom end" content-class="mac-menu">
               <template v-slot:activator="{ props }">
                 <button type="button" class="mac-icon-btn ld-row-more" title="更多" v-bind="props" @click.stop>
                   <v-icon size="18">mdi-dots-horizontal</v-icon>
                 </button>
               </template>
               <v-list density="compact">
-                <v-list-item prepend-icon="mdi-account-switch-outline" title="改派" @click="openReassign(item)"></v-list-item>
+                <v-list-item v-if="canRename(item)" prepend-icon="mdi-pencil-outline" title="修改姓名" @click="openRename(item)"></v-list-item>
+                <v-list-item v-if="canReassign" prepend-icon="mdi-account-switch-outline" title="改派" @click="openReassign(item)"></v-list-item>
                 <v-list-item v-if="isReceptionist" prepend-icon="mdi-trash-can-outline" title="移至回收站" base-color="error" @click="handleSoftDelete(item)"></v-list-item>
               </v-list>
             </v-menu>
@@ -397,8 +403,12 @@
      :status-colors="statusColors"
      :reason-options="reasonOptions"
      :reservations="currentLead ? getCustomerReservations(currentLead.phone) : []"
+     :can-rename="canRename(currentLead)"
      @notify="showMsg"
+     @rename="openRename"
    />
+
+   <LeadNameDialog v-model="renameDialog.show" :name="renameDialog.lead?.name || ''" :phone="renameDialog.lead?.phone || ''" :save="saveLeadName" />
 
     <!-- 📱 手機：最新回報 -->
     <v-dialog v-model="showLastReportDialog" max-width="480" scrollable content-class="mac-dialog-fit">
@@ -1666,6 +1676,7 @@ import { useUiStore } from '@/store/uiStore';
 import { useProjectStore } from '@/store/projectStore';
 import { getViewingProjects } from '@/utils/viewingReservationAccess';
 import { trashLead, restoreLead as restoreTrashedLead, purgeLead } from '@/services/leads/leadTrash';
+import { renameLead } from '@/services/leads/leadName';
 import { isLinkedLead, canReportLeadClient, leadProjectName, linkedLeadLabel } from '@/utils/linkedLeads';
 import { db } from '@/firebase';
 import {
@@ -1758,6 +1769,7 @@ import LeadSettingsDialog from '@/components/LeadSettingsDialog.vue';
 
 
 import LeadReportDialog from '@/components/LeadReportDialog.vue';
+import LeadNameDialog from '@/components/LeadNameDialog.vue';
 const LeadPivotDialog = defineAsyncComponent(() => import('@/components/pivot/LeadPivotDialog.vue'));
 import MacFilterPopover from '@/components/MacFilterPopover.vue';
 import GoogleSheetSyncCard from '@/components/GoogleSheetSyncCard.vue';
@@ -2262,6 +2274,21 @@ const isSuperAdmin = computed(() => userStore.user?.roles?.includes('超級管�
 // --- 改派銷售（單筆／勾選批次）：只換負責人，聯絡狀況與回報紀錄保留 ---
 const canReassign = computed(() => isReceptionist.value || isAdmin.value);
 const selectedLeadIds = ref([]);
+
+// --- 修改姓名：負責銷售本人、櫃台、管理員；只改這一筆 ---
+const canRename = (lead) => canReportLeadClient(userStore.user, lead);
+const renameDialog = reactive({ show: false, lead: null });
+const openRename = (lead) => {
+  renameDialog.lead = lead;
+  renameDialog.show = true;
+};
+const saveLeadName = async (name) => {
+  const { id } = renameDialog.lead;
+  const { after } = await renameLead(id, name, userStore.user);
+  // 回報視窗用的是開啟當下的資料，不會跟著名單監聽更新
+  if (currentLead.value?.id === id) currentLead.value = { ...currentLead.value, name: after };
+  showMsg('已修改姓名', 'success');
+};
 
 // 內嵌於客資系統分頁時頁面名稱由外層提供，只補目前選取的名單
 useAiContext(() => {
@@ -5116,6 +5143,8 @@ const handleExcelFileSelect = async (input) => {
 .ld-seg { flex: 0 0 auto; }
 .ld-seg .mac-form-seg-btn { height: 26px; padding: 0 14px; }
 .ld-name { font-weight: 600; }
+.ld-name-cell { display: flex; align-items: center; gap: 2px; }
+.ld-name-edit { color: #8e8e93; }
 .ld-muted { color: #6e6e73; font-size: 12.5px; }
 .ld-table :deep(tbody tr) { cursor: pointer; }
 /* 狀態、姓名、電話～指派給、預約紀錄不換行；原因／備註限寬換行（欄位順序見 statusHeaders）

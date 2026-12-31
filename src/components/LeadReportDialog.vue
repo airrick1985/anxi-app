@@ -20,7 +20,10 @@
                   </v-avatar>
                 </v-col>
                 <v-col>
-                  <div class="text-h6 font-weight-bold">{{ lead?.name }}</div>
+                  <div class="d-flex align-center ga-1">
+                    <span class="text-h6 font-weight-bold lead-name">{{ lead?.name || '未填姓名' }}</span>
+                    <v-btn v-if="canRename" icon="mdi-pencil-outline" size="small" variant="text" title="修改姓名" @click="emit('rename', lead)"></v-btn>
+                  </div>
                   <div class="text-subtitle-2 opacity-80 d-flex align-center">
                     <v-icon size="16" class="me-1">mdi-phone</v-icon>
                     {{ lead?.phone }}
@@ -309,11 +312,12 @@ const props = defineProps({
   statusOptions: { type: Array, default: () => [] },
   statusColors: { type: Object, default: () => ({}) }, // 🎨 各狀態自訂顏色
   reasonOptions: { type: Array, default: () => [] },
+  canRename: { type: Boolean, default: false },
   // 該客戶（依電話）的有效預約清單（含已過），由父層傳入
   reservations: { type: Array, default: () => [] }
 });
 
-const emit = defineEmits(['update:modelValue', 'saved', 'notify']);
+const emit = defineEmits(['update:modelValue', 'saved', 'notify', 'rename']);
 
 const userStore = useUserStore();
 const uiStore = useUiStore();
@@ -534,6 +538,7 @@ const formatLeadDate = (raw) => {
 .status-warning { border-left-color: #ff9800 !important; }
 
 .border-dashed { border: 2px dashed #e0e0e0; }
+.lead-name { min-width: 0; overflow-wrap: anywhere; }
 .linked-lead { padding: 8px 0; }
 .linked-lead + .linked-lead { border-top: 1px solid #e0e0e0; }
 .sync-box { margin-top: 4px; padding: 8px 12px; border-radius: 12px; background: #e8eaf6; }
