@@ -5550,59 +5550,6 @@ export async function checkInToSystem(projectId, system, userKey, userName) {
 //  END: 新增 checkInToSystem API 函式
 
 /**
- * [新] 設定使用者的在線狀態，並可選地設定 onDisconnect 清理
- * @param {string} userKey 
- * @param {string} userName
- * @param {string} projectId 
- * @param {string} system 
- * @param {boolean} setupOnDisconnect 是否設定離線時自動移除
- */
-export async function setUserOnlineStatus(userKey, userName, projectId, system, setupOnDisconnect = false) {
-  if (!userKey) return;
-  const presenceRef = dbRef(rtdb, `onlineStatus/${userKey}`);
-  const statusPayload = {
-    userId: userKey,
-    userName: userName,
-    projectId: projectId,
-    system: system,
-  };
-
-  await set(presenceRef, statusPayload);
-
-  if (setupOnDisconnect) {
-    onDisconnect(presenceRef).remove();
-  }
-}
-
-
-
-/**
- * [新] 設定使用者在線，並設定 onDisconnect 清理
- * @param {string} userKey 
- * @param {string} userName
- * @param {string} projectId 
- * @param {string} system 
- */
-export async function goOnline(userKey, userName, projectId, system) {
-  if (!userKey) return;
-  const presenceRef = dbRef(rtdb, `onlineStatus/${userKey}`);
-  const statusPayload = {
-    userId: userKey,
-    userName: userName,
-    projectId: projectId,
-    system: system,
-  };
-
-  // onDisconnect 必須在 set() 之前設定，確保不會有遺漏
-  await onDisconnect(presenceRef).remove();
-
-  // 將使用者狀態寫入 RTDB
-  await set(presenceRef, statusPayload);
-}
-
-
-
-/**
  * 管理使用者在線狀態。
  * 當使用者連線時，設定其狀態為在線，並註冊一個 onDisconnect 事件，
  * 以便在連線意外中斷時自動將其狀態更新為離線。

@@ -74,7 +74,7 @@ const crypto = require("crypto");
 const jwt = require('jsonwebtoken');
 const QRCode = require('qrcode'); // vip-form 接續填寫 QR Flex 用（純 JS 產 PNG）
 const fetch = require('node-fetch'); // Node.js 環境需要引入 fetch
-const { formatInTimeZone, zonedTimeToUtc, utcToZonedTime } = require('date-fns-tz'); //  引入 date-fns-tz
+const { formatInTimeZone, fromZonedTime } = require('date-fns-tz'); //  引入 date-fns-tz
 
 
 
@@ -14499,7 +14499,7 @@ exports.saveStandbyScreenshot = onCall({
     try {
       const parsedDate = parse(timestampStr, 'yyyyMMddHHmmss', new Date());
       // 將解析出的本地時間視為台灣時間，並轉為 UTC Timestamp
-      captureTimestamp = Timestamp.fromDate(zonedTimeToUtc(parsedDate, 'Asia/Taipei'));
+      captureTimestamp = Timestamp.fromDate(fromZonedTime(parsedDate, 'Asia/Taipei'));
     } catch (parseError) {
       console.warn(`[${functionName}] 無法解析 timestampStr "${timestampStr}" 為 Firestore Timestamp，將使用伺服器當前時間。`, parseError);
       captureTimestamp = FieldValue.serverTimestamp(); // 解析失敗時的備用方案

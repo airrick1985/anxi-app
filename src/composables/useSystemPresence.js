@@ -2,7 +2,7 @@
 
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useUserStore } from '@/store/user';
-import { goOnline, goOffline } from '@/api';
+import { goOffline } from '@/api';
 import { useRouter } from 'vue-router';
 
 // 設定閒置超時時間 (10分鐘)
@@ -14,7 +14,6 @@ export function useSystemPresence(projectId, systemName) {
   let idleTimer = null;
 
   const userKey = userStore.user?.key;
-  const userName = userStore.user?.name;
 
   // 重置閒置計時器的函式
   const resetIdleTimer = () => {
@@ -36,12 +35,7 @@ export function useSystemPresence(projectId, systemName) {
       return;
     }
 
-    
-    // 1. 設定 Firebase Realtime Database 或 Firestore 的 onDisconnect 事件
-    //    這是為了處理使用者直接關閉瀏覽器或斷線的情況
-    goOnline(userKey, userName, projectId, systemName);
-
-    // 2. 啟動閒置計時器
+    // 啟動閒置計時器
     resetIdleTimer();
     activityEvents.forEach(event => window.addEventListener(event, resetIdleTimer));
   });
@@ -51,7 +45,7 @@ export function useSystemPresence(projectId, systemName) {
     if (!userKey) return;
 
 
-    // 1. 主動、立即地從 onlineStatus 移除使用者紀錄
+    // 1. 將使用者狀態設為離線
     goOffline(userKey);
 
     // 2. 清理閒置計時器和事件監聽
