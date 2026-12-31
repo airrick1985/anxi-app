@@ -1,0 +1,152 @@
+{
+    "note": "導覽腳本。time 為秒數。view 為 meta.views 的 id、相機姿態，或 { home: true, … } 飛到導覽選的那一戶。drift 為抵達後緩慢移動到的姿態（只寫會變的）。clock 為時刻或 [起, 迄]。set 為狀態，沒寫到的回到 rest。lights 逐層點亮每一戶。then 在 at 秒再改一次。name 是遙控器上的短名，title 是導覽列的標題。lines 是字幕，一到兩句，\\n 換行，每行最多 18 字、最多兩行；每秒最多 4 字、每句至少 4 秒，at 可指定開始秒數，改字後請重跑 docs/local/taozhu-model/build/remote/voice-script.mjs。@home 為導覽選的可售戶。",
+    "date": "06-21",
+    "rest": {
+        "against": "",
+        "balcony": "",
+        "gaze": "",
+        "route": "",
+        "quake": false,
+        "level": "",
+        "basement": false,
+        "explode": 0,
+        "xray": false,
+        "amenity": "",
+        "compare": "",
+        "unit": "",
+        "status": "",
+        "live": false,
+        "wind": "",
+        "weather": "clear",
+        "growth": 10,
+        "seasonPick": "auto",
+        "ar": false,
+        "interior": "",
+        "parking": "",
+        "sunhours": false
+    },
+    "steps": [
+        {
+            "id": "skyline",
+            "name": "全貌",
+            "title": "陶朱隱園",
+            "lines": ["陶朱隱園位在台北信義計畫區，\n地上 21 層、地下 4 層。"],
+            "time": 8,
+            "clock": "09:20",
+            "view": { "target": [0, 48, 0], "az": 96, "el": 9, "dist": 300, "fov": 32 },
+            "drift": { "az": 108, "dist": 262 }
+        },
+        {
+            "id": "twist",
+            "name": "旋轉",
+            "title": "每層旋轉 4.5°",
+            "lines": ["樓板逐層轉動 4.5 度，\n兩翼由南北向轉成東西向。"],
+            "time": 9,
+            "clock": "10:30",
+            "view": { "target": [0, 44, 0], "az": 150, "el": 14, "dist": 226, "fov": 32 },
+            "drift": { "az": 248, "el": 20 }
+        },
+        {
+            "id": "sun",
+            "name": "日影",
+            "title": "日出到日落",
+            "lines": ["從清晨到傍晚，\n塔影掃過周邊街廓。", "日照依基地的經緯度推算。"],
+            "time": 9,
+            "clock": ["06:10", "18:40"],
+            "view": { "target": [0, 32, 0], "az": 64, "el": 38, "dist": 300, "fov": 32 },
+            "drift": { "az": 44 }
+        },
+        {
+            "id": "forest",
+            "name": "植栽",
+            "title": "垂直森林",
+            "lines": ["陽台外緣種著喬木與灌木，\n隨四季換上不同顏色。"],
+            "time": 9,
+            "clock": "14:30",
+            "view": { "target": [6, 36, -14], "az": 34, "el": 6, "dist": 78, "fov": 38 },
+            "drift": { "az": 52, "dist": 66 },
+            "set": { "seasonPick": "spring" },
+            "then": [
+                { "at": 3.1, "set": { "seasonPick": "summer" } },
+                { "at": 5, "set": { "seasonPick": "autumn" } },
+                { "at": 6.9, "set": { "seasonPick": "winter" } }
+            ]
+        },
+        {
+            "id": "sales",
+            "name": "銷況",
+            "title": "銷況一眼看懂",
+            "lines": ["燈光顏色代表示意的銷售狀態：\n可售、保留、已售。"],
+            "time": 8,
+            "clock": "18:55",
+            "view": { "target": [0, 43, 0], "az": 128, "el": 9, "dist": 224, "fov": 32 },
+            "drift": { "az": 104 },
+            "set": { "status": "status" }
+        },
+        {
+            "id": "home",
+            "name": "選戶",
+            "title": "挑一戶",
+            "lines": ["點選一戶，鏡頭飛到同樣高度，\n看它朝向哪一邊。"],
+            "time": 7,
+            "clock": "17:20",
+            "view": { "home": true, "el": 7, "dist": 86, "fov": 32 },
+            "drift": { "dist": 66 },
+            "set": { "status": "status", "unit": "@home" }
+        },
+        {
+            "id": "outlook",
+            "name": "陽台",
+            "title": "站上陽台",
+            "lines": ["站上這一戶的陽台，\n看見窗外的街廓。", {"at": 5.5, "text": "與五樓並排，\n同一個方向，高度不同。"}],
+            "time": 10,
+            "clock": "17:50",
+            "set": { "unit": "@home", "outlook": true },
+            "then": [{ "at": 5.4, "set": { "against": "5" } }]
+        },
+        {
+            "id": "floors",
+            "name": "分層",
+            "title": "逐層拉開",
+            "lines": ["樓層逐一拉開，\n每層兩戶，各在一翼。"],
+            "time": 8,
+            "clock": "10:00",
+            "view": { "target": [0, 74, 0], "az": 118, "el": 14, "dist": 410, "fov": 32 },
+            "drift": { "az": 146 },
+            "set": { "explode": 1 }
+        },
+        {
+            "id": "structure",
+            "name": "結構",
+            "title": "透視結構",
+            "lines": ["中央是核心筒，兩側是巨柱，\n底下有 48 組隔震器。"],
+            "time": 8,
+            "view": { "target": [0, 24, 0], "az": 150, "el": 9, "dist": 270, "fov": 32 },
+            "drift": { "az": 196 },
+            "set": { "xray": true }
+        },
+        {
+            "id": "amenities",
+            "name": "公設",
+            "title": "公共設施",
+            "lines": ["地下一樓是泳池，\n向著下沉花園。", {"at": 4.9, "text": "屋頂是宴會廳與露臺，\n四面都是城市。"}],
+            "time": 9.5,
+            "view": { "target": [22, -4, 0], "az": 66, "el": 34, "dist": 92, "fov": 34 },
+            "set": { "amenity": "pool" },
+            "then": [
+                { "at": 4.8, "set": { "amenity": "banquet" }, "view": { "target": [0, 84, 0], "az": 142, "el": 24, "dist": 104, "fov": 34 } }
+            ]
+        },
+        {
+            "id": "night",
+            "name": "入夜",
+            "title": "入夜",
+            "lines": ["入夜後，燈一層一層亮起，\n塔身的輪廓慢慢浮現。"],
+            "time": 9,
+            "clock": "20:10",
+            "view": { "target": [0, 46, 0], "az": 66, "el": 12, "dist": 250, "fov": 32 },
+            "drift": { "az": 96, "dist": 284 },
+            "lights": true
+        }
+    ]
+}

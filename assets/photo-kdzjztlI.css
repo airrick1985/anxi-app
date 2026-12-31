@@ -1,0 +1,1 @@
+.photo-value{min-width:4em;font-size:var(--body);font-weight:var(--bold);text-align:center}.photo-shutter{background:var(--white);color:var(--ink)}@media(max-width:720px){.bar-body[data-bar=photo]{flex-wrap:wrap;justify-content:center;width:auto}.bar-body[data-bar=photo] .choice .key{padding:0 10px}.bar-body[data-bar=photo] .range{width:104px}.photo-shutter{padding:0 10px}}
