@@ -4,6 +4,7 @@ import vue from '@vitejs/plugin-vue';
 import vuetify from 'vite-plugin-vuetify';
 import { visualizer } from 'rollup-plugin-visualizer';
 import path from 'path';
+import singleInstance from './scripts/singleInstancePlugin.js';
 
 // 已停用 PWA：改用 public/sw.js 作為「自毀 SW」清理舊用戶，新 bundle 不再註冊 SW
 export default defineConfig({
@@ -39,6 +40,7 @@ export default defineConfig({
   plugins: [
     vue(),
     vuetify({ autoImport: true }),
+    singleInstance(),
     visualizer({
       filename: 'dist/stats.html',
       open: false,
