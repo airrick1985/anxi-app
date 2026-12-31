@@ -1,7 +1,7 @@
 {
   "name": "ANXI建案管理系統",
   "short_name": "ANXI",
-  "start_url": "./index.html#/login",
+  "start_url": "./index.html#/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#000000",

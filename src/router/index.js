@@ -1218,13 +1218,12 @@ router.beforeEach(async (to, from, next) => {
     return next({ name: 'Home' });
   }
 
-  // 🔥 [NEW] 新增：PWA 模式偵測 (解決舊用戶免重裝問題) 🔥
-  // 偵測是否為 Standalone (App) 模式
-  const isPWA = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-
-  // 如果是用 App 開啟，且剛好在首頁 (Landing Page)，且尚未登入 -> 強制去登入頁
-  if (to.path === '/' && isPWA) {
-    return next({ name: 'Login' });
+  // 已安裝的 App 把起始網址記成 #/login（改 manifest 不會更新）→ 剛開啟時改到落地頁。
+  // 重新整理、從落地頁點「登入」、帶 redirect 的登入都照常留在登入頁。
+  if (to.name === 'Login' && !isLoggedIn && !to.query.redirect && from.name === undefined) {
+    const isApp = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    const isReload = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+    if (isApp && !isReload) return next({ name: 'LandingPage' });
   }
 
   // --- 3. 檢查 requiresAuth Log ---
@@ -1246,6 +1245,9 @@ router.beforeEach(async (to, from, next) => {
 
   // --- 需要驗證的路由 ---
   if (!isLoggedIn) {
+    // 直接開系統首頁（書籤、網址列自動完成、無效網址導回）→ 落地頁；
+    // 其他內部頁仍到登入頁，登入後回到原本要開的頁面。
+    if (to.name === 'Home') return next({ name: 'LandingPage' });
     const redirectTarget = { name: 'Login', query: { redirect: to.fullPath } };
     return next(redirectTarget);
   }
