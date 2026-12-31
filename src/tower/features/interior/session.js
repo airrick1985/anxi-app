@@ -74,6 +74,7 @@ export async function createSession(app, { leave }) {
     let walk = null;
     let kind = null; // 'plan', 'doll' or 'walk'
     const me = { x: 0, z: 0, yaw: 0, pitch: 0, fov: 58 }; // place in the home, look in the world
+    let stood = false; // whether the visitor has been given a place in this home
     const look = { yaw: 0, pitch: 0, fov: 58 };
     const now = createShot();
     const outside = createShot();
@@ -396,6 +397,7 @@ export async function createSession(app, { leave }) {
         me.yaw = look.yaw = place.bearing + radToDeg(atan2(lookZ - spot.z, lookX - spot.x));
         me.pitch = look.pitch = tilt;
         me.fov = look.fov = lens();
+        stood = true;
     }
 
     /* From one view to the other */
@@ -417,7 +419,9 @@ export async function createSession(app, { leave }) {
             surface.uniforms.homePlan.value = 0;
             scene.background = null;
             if (was !== 'walk') storey.show(place, 'walk');
+            // Whoever came by the drawing or the model starts where the others do.
             if (from) put(...from);
+            else if (!stood) put(...home.start.at, ...home.start.look);
         } else {
             if (!smooth) storey.show(place, 'solo');
             Object.assign(rig.free, overlay.free(next));
@@ -457,6 +461,7 @@ export async function createSession(app, { leave }) {
         settle(to);
         overlay.setLayout(plan, areas(record()?.ping));
         kind = null;
+        stood = false;
         group.visible = true;
         view.release();
         overlay.open();
