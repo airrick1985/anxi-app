@@ -1,0 +1,52 @@
+.xray-tags .space-tag {
+    place-items: center start;
+    height: calc(9 * var(--u));
+}
+.xray-tags .space-tag span {
+    display: flex;
+    align-items: baseline;
+    gap: var(--gap);
+    padding: calc(0.75 * var(--u)) calc(2.5 * var(--u));
+    border: 1px solid var(--rim);
+}
+.xray-tags b {
+    font-weight: var(--bold);
+}
+.xray-tags em {
+    font-style: normal;
+}
+.xray-remark {
+    padding: 0 var(--gap);
+    white-space: nowrap;
+}
+@media (pointer: coarse) {
+    .xray-tags .space-tag {
+        height: 44px;
+    }
+}
+@media (max-width: 720px) {
+    .bar-body[data-bar='structure'] {
+        flex-wrap: wrap;
+        justify-content: center;
+        width: auto;
+    }
+    .bar-body[data-bar='structure'] .choice {
+        flex: 1 0 100%;
+        justify-content: center;
+    }
+    .bar-body[data-bar='structure'] .choice .key {
+        padding: 0 9px;
+    }
+}
+/* Room for all the names. There is no map to give credit for. */
+@media (max-width: 720px) {
+    [data-mode='structure'] :is(.credit-key, .compass) {
+        display: none;
+    }
+}
+/* The backdrop is dark by day too, and shows no map. */
+[data-mode='structure'] .credit {
+    color: var(--white);
+    text-shadow: none;
+    opacity: 0.6;
+}

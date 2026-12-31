@@ -1,0 +1,27 @@
+.share-code {
+    border-radius: var(--inner);
+    background: var(--white);
+}
+.share-code svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    fill: #000;
+    stroke: none;
+}
+.share-label {
+    margin: 0;
+    text-align: center;
+    white-space: nowrap;
+}
+.share-field {
+    position: fixed;
+    opacity: 0;
+}
+/* On a phone the link matters more than the code: both fit without scrolling. */
+@media (orientation: portrait), (max-width: 720px) {
+    .share-code {
+        align-self: center;
+        width: min(100%, 22dvh);
+    }
+}

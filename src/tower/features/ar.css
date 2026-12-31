@@ -1,0 +1,75 @@
+/* Sizes from the art direction, 1280 wide: card 384, code 259 with its margin, line 20. */
+.ar-sheet {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    background: #0717258c;
+    animation: ar-in var(--slide) var(--ease);
+}
+@keyframes ar-in {
+    from {
+        opacity: 0;
+    }
+}
+.ar-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(4 * var(--u));
+    width: calc(96 * var(--u));
+    max-width: calc(100vw - 2 * var(--edge));
+    padding: calc(8 * var(--u));
+    border-radius: var(--radius);
+    background: var(--white);
+    box-shadow: var(--shadow);
+}
+.ar-card p {
+    margin: 0;
+    font-size: calc(5 * var(--u));
+    font-weight: var(--bold);
+    white-space: nowrap;
+}
+.ar-code svg {
+    display: block;
+    width: calc(64.75 * var(--u));
+    height: auto;
+    fill: #000;
+    stroke: none;
+}
+.ar-card .offer {
+    align-self: stretch;
+}
+/* Under the mark for sample data, which stays readable. */
+.ar-close {
+    position: absolute;
+    right: var(--edge);
+    top: calc(var(--top) + 15 * var(--u));
+    background: var(--wash);
+    color: var(--ink);
+    font-weight: var(--bold);
+}
+body:has(.ar-sheet:not([hidden])) .corner {
+    z-index: 6;
+}
+@media (hover: hover) {
+    .ar-close:not([aria-pressed='true']):hover {
+        background: var(--white);
+    }
+}
+@media (max-width: 720px) {
+    .ar-card {
+        padding: 20px;
+    }
+    .ar-card p {
+        font-size: 17px;
+    }
+    .ar-close {
+        top: auto;
+        right: 50%;
+        bottom: calc(var(--bottom) + 12px);
+        transform: translateX(50%);
+        min-width: 120px;
+    }
+}

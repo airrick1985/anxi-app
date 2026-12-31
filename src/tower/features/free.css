@@ -1,0 +1,63 @@
+.free-lens {
+    padding-left: var(--gap);
+}
+.free-pads .dark {
+    position: fixed;
+    bottom: calc(var(--bottom) + 36 * var(--u)); /* Clear of the dock and the strip */
+    display: grid;
+    gap: var(--u);
+    padding: var(--u);
+    touch-action: none;
+}
+.free-pads .key {
+    touch-action: none;
+}
+.free-pads .key:active {
+    background: var(--accent);
+}
+.free-move {
+    left: var(--edge);
+    grid-template-columns: repeat(3, var(--hit));
+}
+.free-move [data-code='KeyW'] {
+    grid-column: 2;
+}
+.free-move [data-code='KeyA'] {
+    grid-column: 1;
+    grid-row: 2;
+}
+.free-move [data-code='KeyS'] {
+    grid-column: 2;
+    grid-row: 2;
+}
+.free-move [data-code='KeyD'] {
+    grid-column: 3;
+    grid-row: 2;
+}
+.free-rise {
+    right: var(--edge);
+}
+.free-pads .free-rise {
+    bottom: calc(var(--bottom) + 41 * var(--u)); /* and of the compass */
+}
+.has-panel .free-rise {
+    right: calc(var(--edge) + var(--side) + 2 * var(--gap));
+}
+@media (max-width: 720px) {
+    .free-pads :is(.free-move, .free-rise) {
+        bottom: calc(var(--bottom) + 148px);
+    }
+    [data-mode='free'] .compass {
+        display: none;
+    }
+    .bar-body[data-bar='free'] .free-lens,
+    .bar-body[data-bar='free'] .range {
+        display: none;
+    }
+}
+/* The sheet takes the room of the pads. Touch gestures still move the camera. */
+@media (orientation: portrait), (max-width: 720px) {
+    .has-panel .free-pads {
+        display: none;
+    }
+}

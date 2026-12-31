@@ -1,0 +1,52 @@
+.space-tags {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+/* The button is as tall as the smallest gap between two of them, the plate inside is slimmer. */
+.space-tag {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: grid;
+    place-items: center end;
+    min-width: var(--hit);
+    height: calc(7 * var(--u));
+    padding: 0;
+    color: var(--white);
+    font-size: var(--small);
+    white-space: nowrap;
+    pointer-events: auto;
+    will-change: transform;
+}
+@media (pointer: coarse) {
+    .space-tag {
+        height: 44px;
+    }
+}
+.space-tag span {
+    padding: 0 calc(1.75 * var(--u));
+    border-radius: calc(1.25 * var(--u));
+    background: var(--scene-label);
+    line-height: 1.6;
+    transition: background var(--fast) var(--ease);
+}
+.space-tag[aria-pressed='true'] span {
+    background: var(--accent);
+}
+@media (hover: hover) {
+    .space-tag:hover span {
+        background: var(--accent);
+    }
+}
+.space-leader {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: calc(0.5 * var(--u));
+    background: linear-gradient(var(--white) 50%, color-mix(in srgb, var(--scene-label) 60%, transparent) 50%);
+    transform-origin: 0 0;
+    will-change: transform;
+}

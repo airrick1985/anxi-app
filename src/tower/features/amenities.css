@@ -1,0 +1,13 @@
+.amenity-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+}
+.amenity-grid .key {
+    font-size: var(--small);
+}
+.amenity-fact {
+    margin: 0;
+    font-size: var(--value);
+    font-weight: var(--bold);
+    line-height: var(--leading);
+}

@@ -1,0 +1,110 @@
+.grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: calc(4 * var(--u));
+}
+.grid-block {
+    display: grid;
+    grid-template-columns: auto repeat(var(--homes), minmax(var(--cell), 1fr));
+    gap: var(--u);
+    align-items: center;
+    justify-items: center;
+    align-content: start;
+    --cell: max(44px, 9 * var(--u));
+}
+.grid-block .name {
+    padding-right: var(--u);
+}
+.cell {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: var(--cell);
+    padding: 0;
+    background: var(--wash);
+    transition: background var(--fast) var(--ease);
+}
+.cell .swatch {
+    width: 1.1em;
+    height: 1.1em;
+}
+.cell.faint {
+    opacity: 0.3;
+}
+.cell[aria-pressed='true'] {
+    opacity: 1;
+    background: var(--scene-label);
+    box-shadow: 0 0 0 calc(0.5 * var(--u)) var(--accent);
+}
+@media (hover: hover) {
+    .cell:not([aria-pressed='true']):hover {
+        background: var(--track);
+    }
+}
+.unit-facts dd {
+    white-space: nowrap;
+}
+.unit-views {
+    display: flex;
+    gap: var(--gap);
+}
+.unit-views .primary {
+    flex: 1 1 0;
+    padding-inline: var(--gap);
+}
+.unit-actions {
+    display: flex;
+    gap: var(--gap);
+}
+.unit-actions .key {
+    flex: 1 1 0;
+    background: var(--wash);
+    color: var(--accent);
+}
+.unit-actions .deal-key {
+    background: var(--scene-label);
+    color: var(--white);
+}
+.compare {
+    display: grid;
+    grid-template-columns: auto 1fr 1fr;
+    align-items: stretch;
+    row-gap: var(--u);
+    column-gap: var(--gap);
+}
+.compare > .name {
+    align-self: center;
+}
+.compare-home {
+    padding-inline: var(--gap);
+    background: var(--wash);
+    color: var(--accent);
+    font-weight: var(--bold);
+}
+.compare-value {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--hit);
+    padding: 0 var(--u);
+    border-radius: var(--inner);
+    color: var(--muted);
+    white-space: nowrap;
+}
+.compare-value.differs {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--ink);
+    font-weight: var(--bold);
+}
+.unit-tip {
+    position: fixed;
+    left: 0;
+    top: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--gap);
+    padding: var(--gap) calc(3 * var(--u));
+    white-space: nowrap;
+    pointer-events: none;
+}

@@ -1,0 +1,25 @@
+.measure-note {
+    min-width: 4.6em;
+    padding: 0 var(--gap);
+    font-size: var(--small);
+    text-align: center;
+    white-space: nowrap;
+    opacity: 0.75;
+}
+[data-tool='measure'] #stage canvas {
+    cursor: crosshair;
+}
+@media (max-width: 720px) {
+    .bar-body[data-bar='measure'] {
+        flex-wrap: wrap;
+        justify-content: center;
+        width: auto;
+    }
+    .bar-body[data-bar='measure'] .key {
+        padding: 0 9px;
+    }
+    .measure-note {
+        order: 1;
+        flex: 1 0 100%;
+    }
+}

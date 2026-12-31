@@ -1,0 +1,111 @@
+.outlook-top {
+    position: fixed;
+    left: var(--edge);
+    top: calc(var(--top) + 17 * var(--u));
+    display: flex;
+    gap: var(--gap);
+}
+.outlook-back,
+.outlook-home {
+    display: flex;
+    align-items: center;
+    gap: var(--gap);
+    min-height: var(--hit);
+    padding: 0 calc(4 * var(--u)) 0 calc(3 * var(--u));
+    white-space: nowrap;
+}
+.outlook-home {
+    padding: 0 calc(3 * var(--u));
+    font-size: var(--body);
+    font-weight: var(--bold);
+}
+.outlook-step {
+    display: flex;
+    align-items: center;
+}
+.outlook-step b {
+    min-width: 2.6em;
+    text-align: center;
+    font-size: var(--value);
+    font-weight: var(--bold);
+}
+.outlook-sights {
+    padding-left: var(--gap);
+    border-left: 1px solid var(--rim);
+}
+.outlook-heading {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.4em;
+    min-width: 6em;
+    padding: 0 calc(3 * var(--u)) 0 0;
+    white-space: nowrap;
+}
+.outlook-heading b {
+    font-weight: var(--bold);
+}
+
+/* Nothing but the view: the dock makes way and the strip takes its place. */
+[data-mode='outlook'] :is(.dock, .labels) {
+    visibility: hidden;
+}
+[data-mode='outlook'] .deck-row {
+    transform: translateY(calc(19 * var(--u) + var(--gap)));
+}
+
+/* Two storeys side by side, one above the other on upright screens */
+.outlook-halves {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    pointer-events: none;
+}
+.outlook-halves > div {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    align-items: start;
+    padding-top: calc(var(--top) + 17 * var(--u));
+}
+.outlook-halves > div + div {
+    border-left: max(2px, 0.5 * var(--u)) solid var(--white);
+}
+.outlook-halves .dark {
+    pointer-events: auto;
+}
+[data-split] :is(.bar-body .outlook-step, .outlook-home) {
+    display: none;
+}
+[data-flight] .outlook-halves {
+    display: none;
+}
+@media (orientation: portrait) {
+    .outlook-halves {
+        flex-direction: column;
+    }
+    .outlook-halves > div + div {
+        padding-top: var(--gap);
+        border-left: 0;
+        border-top: 2px solid var(--white);
+    }
+}
+@media (max-width: 720px) {
+    .bar-body[data-bar='outlook'] {
+        flex-wrap: wrap;
+        justify-content: center;
+        width: auto;
+        gap: 0 var(--gap);
+    }
+    .outlook-sights {
+        padding: 0;
+        border: 0;
+        order: 1;
+    }
+    .outlook-heading {
+        min-width: 5.4em;
+        padding: 0 var(--gap) 0 0;
+    }
+    [data-mode='outlook'] .deck-row {
+        transform: translateY(calc(15 * var(--u) + 12px + var(--gap)));
+    }
+}

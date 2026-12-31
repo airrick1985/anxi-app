@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+        <meta name="robots" content="noindex" />
+        <title>互動數位模型｜ANXI 安熙智慧</title>
+        <link rel="icon" href="/favicon.ico" />
+        <link rel="stylesheet" href="/src/tower/ui/tokens.css" />
+        <link rel="stylesheet" href="/src/tower/ui/tower.css" />
+    </head>
+    <body>
+        <div id="stage"></div>
+        <div id="loading" role="status">
+            <strong>陶朱隱園</strong>
+            <i></i>
+            <p>載入中</p>
+            <button type="button" class="primary" onclick="location.reload()">重試</button>
+        </div>
+        <script>
+            // Also when the program itself cannot be fetched.
+            addEventListener('error', ({ target }) => {
+                if (target.tagName !== 'SCRIPT') return;
+                document.querySelector('#loading').classList.add('failed');
+                document.querySelector('#loading p').textContent = '載入失敗，請檢查網路';
+            }, true);
+        </script>
+        <script type="module" src="/src/tower/main.js"></script>
+    </body>
+</html>

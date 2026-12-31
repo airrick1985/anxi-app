@@ -1,0 +1,149 @@
+/* Shared by the sales features: state symbols, badges, two-handle slider, switch. */
+.swatch {
+    display: inline-block;
+    flex: none;
+    width: 0.85em;
+    height: 0.85em;
+    border-radius: 50%;
+    background: var(--swatch);
+    box-shadow: 0 0 0 1px #10203340;
+}
+.swatch.square {
+    border-radius: 1px;
+}
+.swatch.diamond {
+    border-radius: 1px;
+    transform: rotate(45deg) scale(0.85);
+}
+.sales-badge {
+    white-space: nowrap;
+    background: var(--scene-label);
+    color: var(--white);
+    padding-inline: calc(2.5 * var(--u));
+}
+.sales-badge.available {
+    background: var(--chip);
+    color: var(--chip-ink);
+}
+.sales-note {
+    margin-left: calc(5 * var(--u)); /* 8 px from the ring around its symbol */
+    font-size: var(--body);
+    font-weight: var(--bold);
+}
+
+.span {
+    --low: 0%;
+    --high: 100%;
+    position: relative;
+    height: var(--hit);
+    margin-block: calc(-1.5 * var(--u));
+    font-size: var(--body);
+    cursor: ew-resize;
+    touch-action: pan-y;
+}
+.span::before {
+    content: '';
+    position: absolute;
+    inset: 50% 0.6em auto;
+    height: var(--u);
+    transform: translateY(-50%);
+    border-radius: var(--pill);
+    background: linear-gradient(to right, var(--track) var(--low), var(--accent) var(--low) var(--high), var(--track) var(--high));
+}
+.span .range {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    pointer-events: none;
+}
+.span .range::-webkit-slider-runnable-track {
+    background: none;
+}
+.span .range::-moz-range-track {
+    background: none;
+}
+
+.switch {
+    display: flex;
+    align-items: center;
+    gap: var(--gap);
+    min-height: var(--hit);
+    padding: 0;
+    white-space: nowrap;
+}
+.switch i {
+    --knob: calc(5.5 * var(--u));
+    flex: none;
+    width: calc(1.75 * var(--knob));
+    height: calc(var(--knob) + var(--u));
+    padding: calc(var(--u) / 2);
+    border-radius: var(--pill);
+    background: var(--track);
+    transition: background var(--fast) var(--ease);
+}
+.switch i::before {
+    content: '';
+    display: block;
+    width: var(--knob);
+    height: var(--knob);
+    border-radius: 50%;
+    background: var(--white);
+    box-shadow: var(--thumb-shadow);
+    transition: transform var(--fast) var(--ease);
+}
+.switch[aria-checked='true'] i {
+    background: var(--accent);
+}
+.switch[aria-checked='true'] i::before {
+    transform: translateX(calc(0.75 * var(--knob) - var(--u)));
+}
+
+.deal {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    pointer-events: none;
+}
+.deal canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+/* Its name is on the card meanwhile. */
+body:has(.deal) .sales-note {
+    opacity: 0;
+}
+.deal-card {
+    position: absolute;
+    top: 21%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: calc(4 * var(--u)) calc(10 * var(--u));
+    white-space: nowrap;
+    transform: translateX(-50%);
+    font-size: var(--value);
+    animation: deal 5.2s var(--ease) both;
+}
+.deal-card b {
+    font-size: calc(1.7 * var(--title));
+    letter-spacing: 0.16em;
+    margin-right: -0.16em;
+    line-height: 1.3;
+}
+@keyframes deal {
+    0% {
+        opacity: 0;
+        transform: translate(-50%, calc(6 * var(--u))) scale(0.94);
+    }
+    7%,
+    90% {
+        opacity: 1;
+        transform: translateX(-50%);
+    }
+    100% {
+        opacity: 0;
+        transform: translateX(-50%);
+    }
+}

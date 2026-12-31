@@ -1,0 +1,45 @@
+:root {
+  --font: system-ui, "PingFang TC", sans-serif;
+  --small: clamp(12px, 1vw, 36px);
+  --body: clamp(14px, 1.15vw, 42px);
+  --value: clamp(16px, 1.35vw, 50px);
+  --title: clamp(22px, 2vw, 76px);
+  --regular: 400; --medium: 500; --bold: 600; --leading: 1.4;
+  --u: clamp(4px, .3125vw, 12px);
+  --gap: calc(2 * var(--u)); --pad: calc(5 * var(--u));
+  --edge: clamp(12px, 2vw, 76px);
+  --radius: calc(2 * var(--u)); --inner: calc(1.75 * var(--u)); --pill: 999px;
+  --hit: calc(11 * var(--u)); --icon: calc(5.5 * var(--u));
+  --panel: calc(76 * var(--u)); --dock-key: calc(15 * var(--u));
+  --ink: #172636; --muted: #526173; --white: #fff;
+  --accent: #0071e3; --pressed: #005ebd; --focus: #77bdff;
+  --paper: rgba(255,255,255,.94); --dark: rgba(15,30,46,.92);
+  --hair: rgba(24,42,61,.14); --rim: rgba(255,255,255,.23);
+  --wash: #e9eff5; --track: #b6c3d2;
+  --chip: #d5f6f3; --chip-ink: #00585a;
+  --blur: calc(5 * var(--u));
+  --shadow: 0 var(--gap) calc(7 * var(--u)) #07172526, 0 1px 3px #07172514;
+  --thumb-shadow: 0 1px 5px #11253855;
+  --fast: 140ms; --slide: 260ms; --orbit: 900ms; --light: 600ms; --hold: 2400ms;
+  --ease: cubic-bezier(.2,.7,.2,1);
+  --scene-structure: #f3efe6; --scene-glass: #7494a8;
+  --scene-soffit: #c4a483; --scene-planter: #d4d2c8;
+  --scene-ground: #dcd8cf; --scene-city: #eef0f2; --scene-hills: #526d63;
+  --scene-terrain: #d8dad9; --scene-road: #aeb5bc; --scene-park: #a4b88c; --scene-water: #a9c4d2;
+  --scene-spring-evergreen: #487455; --scene-spring-deciduous: #a3bd63; --scene-spring-flower: #f5c8c5;
+  --scene-summer-evergreen: #315e45; --scene-summer-deciduous: #7b993f; --scene-summer-flower: #fff2d9;
+  --scene-autumn-evergreen: #446548; --scene-autumn-deciduous: #cb803e; --scene-autumn-flower: #dfac63;
+  --scene-winter-evergreen: #3e6056; --scene-winter-deciduous: #816f60; --scene-winter-flower: #ecd4df;
+  --scene-day-sky: #93bdee; --scene-day-horizon: #e8f2fa; --scene-day-fog: #d6e4f1;
+  --scene-dusk-sky: #969ecb; --scene-dusk-horizon: #ffc698; --scene-dusk-fog: #dcc0bd;
+  --scene-night-sky: #041127; --scene-night-horizon: #213854; --scene-night-fog: #182d46;
+  --scene-day-sun: #fff2d9; --scene-dusk-sun: #ffb77e; --scene-night-fill: #9ebfff;
+  --scene-window: #ffce94; --scene-balcony: #ffe0b3; --scene-garden: #ffbf75;
+  --scene-available: #15dedc; --scene-sold: #be89ff; --scene-reserved: #ffc23e;
+  --scene-selected: #ffffff; --scene-dimmed: #596979;
+  --scene-shell: #95cbe0; --scene-core: #dff6ff; --scene-route: #ff9955;
+  --scene-measure: #ffffff; --scene-label: #102033;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --fast: 0ms; --slide: 0ms; --orbit: 0ms; --light: 0ms; }
+}

@@ -1,0 +1,31 @@
+{
+    "note": "建材方案。顏色為標準螢幕色；surfaces 是各表面的 [粗糙度, 金屬度]，各方案共用",
+    "surfaces": {
+        "floor": [0.56, 0], "wall": [0.82, 0], "ceiling": [0.88, 0], "joinery": [0.48, 0], "stone": [0.34, 0], "metal": [0.32, 0.9], "fabric": [0.94, 0],
+        "tile": [0.4, 0], "linen": [0.92, 0], "porcelain": [0.2, 0], "dark": [0.24, 0], "frame": [0.42, 0.6], "mirror": [0.06, 1], "lamp": [0.7, 0], "kerb": [0.7, 0]
+    },
+    "shared": { "porcelain": "#F5F4F0", "dark": "#2A2D31", "mirror": "#DCE3E6", "lamp": "#FFF3DF", "kerb": "#E1E1E0" },
+    "schemes": [
+        {
+            "id": "oak", "name": "晨橡",
+            "colors": {
+                "floor": "#DFC5A3", "wall": "#F3EDE3", "ceiling": "#FBF9F4", "joinery": "#C59E74", "stone": "#E1D7C6", "metal": "#B39772", "fabric": "#D8C9B4",
+                "tile": "#DAD0BF", "linen": "#F1EBE0", "frame": "#8E7859"
+            }
+        },
+        {
+            "id": "mist", "name": "霧岩",
+            "colors": {
+                "floor": "#B8B7B1", "wall": "#E2E6E6", "ceiling": "#F3F5F6", "joinery": "#8F999C", "stone": "#C3C9C9", "metal": "#79858D", "fabric": "#A4B4BD",
+                "tile": "#BDC3C3", "linen": "#E6EAEB", "frame": "#58636B"
+            }
+        },
+        {
+            "id": "walnut", "name": "暮胡桃",
+            "colors": {
+                "floor": "#94694E", "wall": "#E7DCD0", "ceiling": "#F7F1EA", "joinery": "#634534", "stone": "#B69F89", "metal": "#896545", "fabric": "#B69B87",
+                "tile": "#AE9883", "linen": "#EADFD3", "frame": "#5E4733"
+            }
+        }
+    ]
+}

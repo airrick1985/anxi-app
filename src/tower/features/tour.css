@@ -1,0 +1,164 @@
+/* The captions over the strip. Sizes from the art direction, 1280 wide: box 464, line 28, lower
+   edge 122 over the edge of the screen while the strip has the place of the dock. */
+.tour-stack {
+    --strip: calc(11 * var(--u) + 2 * var(--gap) + 2px);
+    position: fixed;
+    inset: auto var(--edge) var(--bottom);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(30.5 * var(--u) - var(--bottom) - var(--strip));
+    pointer-events: none;
+    transition: transform var(--slide) var(--ease);
+}
+[data-tour]:not([data-calm], [data-mode='outlook']) .tour-stack {
+    gap: var(--gap);
+    transform: translateY(calc(-19 * var(--u) - var(--gap) - 2px)); /* On top of the dock, which is gone on the balcony */
+}
+[data-calm] .dock {
+    visibility: hidden;
+}
+.tour-caption {
+    display: flex;
+    flex-direction: column;
+    width: calc(116 * var(--u));
+    max-width: 100%;
+    margin: 0;
+    padding: calc(4 * var(--u));
+    text-align: center;
+    font-size: calc(5 * var(--u));
+    line-height: calc(7 * var(--u));
+    white-space: nowrap;
+    animation: tour-say var(--fast) var(--ease);
+}
+@keyframes tour-say {
+    from {
+        opacity: 0;
+    }
+}
+.tour {
+    display: flex;
+    align-items: center;
+    gap: calc(3 * var(--u));
+    min-height: var(--strip);
+    padding: var(--gap);
+    max-width: 100%;
+    pointer-events: auto;
+}
+.tour-keys {
+    display: flex;
+    gap: var(--u);
+}
+.tour .primary-key {
+    background: var(--accent);
+}
+.tour-text {
+    display: flex;
+    gap: 0.8em;
+    min-width: 13em;
+    margin: 0;
+    font-size: var(--value);
+    white-space: nowrap;
+}
+.tour-text b {
+    font-weight: var(--bold);
+}
+.tour-dots {
+    display: flex;
+    align-items: center;
+    gap: var(--gap);
+}
+.tour-dots i {
+    width: var(--gap);
+    height: var(--gap);
+    border-radius: var(--pill);
+    background: #ffffff4d;
+    transition: width var(--slide) var(--ease);
+}
+.tour-dots .done {
+    background: var(--white);
+}
+.tour-dots .now {
+    width: calc(7 * var(--u));
+    background: linear-gradient(to right, var(--white) var(--part, 0%), #ffffff4d var(--part, 0%));
+}
+.tour-voice {
+    min-width: calc(18 * var(--u));
+    background: #ffffff1c;
+    font-size: var(--body);
+}
+.tour-hint {
+    display: none;
+    padding: 0 var(--gap);
+    white-space: nowrap;
+}
+[data-tour='loop'] :is(.tour-keys, .tour-voice, .tour-close) {
+    display: none;
+}
+[data-tour='loop'] .tour {
+    padding-inline: calc(4 * var(--u));
+}
+[data-tour='loop'] .tour-hint {
+    display: block;
+}
+
+/* Only the caption: other strips, legends, cards and messages wait. */
+[data-tour] :is(.legend, .bar, .toast, .side, .unit-tip) {
+    visibility: hidden;
+}
+[data-tour][data-mode='outlook'] .deck-row {
+    transform: none;
+}
+[data-tour] .outlook-halves .outlook-step button {
+    display: none;
+}
+[data-tour] .outlook-halves .outlook-step {
+    min-height: var(--hit);
+    padding: 0 var(--gap);
+}
+@media (orientation: portrait), (max-width: 720px) {
+    .tour-stack {
+        gap: var(--gap);
+    }
+    .tour-caption {
+        padding: 14px 8px;
+        /* 18 characters in a line */
+        font-size: min(20px, (100vw - 2 * var(--edge) - 18px) / 18);
+        line-height: 1.5;
+    }
+    .tour {
+        width: 100%;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0 var(--gap);
+    }
+    .tour-text {
+        order: -1;
+        width: 100%;
+        justify-content: center;
+        min-height: 2.2em;
+        align-items: center;
+    }
+    .tour-dots {
+        flex: 1 1 0;
+        max-width: 132px;
+        margin: 0 auto;
+        justify-content: space-between;
+        gap: 0;
+    }
+    [data-tour] .deck-end {
+        visibility: hidden;
+    }
+}
+@media (max-width: 720px) {
+    [data-tour]:not([data-calm], [data-mode='outlook']) .tour-stack {
+        transform: translateY(calc(-15 * var(--u) - 12px - var(--gap)));
+    }
+    .tour-dots .now {
+        width: 18px;
+    }
+    .tour-dots i {
+        width: 6px;
+        height: 6px;
+    }
+}

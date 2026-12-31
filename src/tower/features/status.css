@@ -1,0 +1,54 @@
+.status-total,
+.status-range {
+    white-space: nowrap;
+}
+.status-row {
+    display: flex;
+    flex-direction: column;
+}
+.status-row > .line {
+    min-height: calc(1.4 * var(--value));
+}
+.status-row .chips {
+    margin-top: var(--gap);
+}
+.chips {
+    display: grid;
+    gap: var(--gap);
+}
+.chips.three {
+    grid-template-columns: repeat(3, 1fr);
+}
+.chips.four {
+    grid-template-columns: repeat(4, 1fr);
+}
+.chip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(1.5 * var(--u));
+    min-height: var(--hit);
+    min-width: var(--hit);
+    padding: 0 var(--u);
+    white-space: nowrap;
+    background: var(--wash);
+    font-size: var(--small);
+    transition: background var(--fast) var(--ease);
+}
+.chip[aria-pressed='true'] {
+    background: var(--scene-label);
+    color: var(--white);
+}
+.status-end {
+    padding-top: var(--gap);
+    border-top: 1px solid var(--hair);
+}
+.status-end .key {
+    color: var(--accent);
+}
+/* The panel shows the same counts, and a phone has little room for the building. */
+@media (max-width: 720px) {
+    body:has([data-panel='status']:not([hidden])) .legend {
+        display: none;
+    }
+}

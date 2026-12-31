@@ -1,0 +1,270 @@
+.interior-top {
+    position: fixed;
+    left: var(--edge);
+    top: calc(var(--top) + 17 * var(--u));
+    display: flex;
+    gap: var(--gap);
+}
+.interior-back,
+.interior-home,
+.interior-views {
+    display: flex;
+    align-items: center;
+    min-height: var(--hit);
+    white-space: nowrap;
+}
+.interior-back {
+    gap: var(--gap);
+    padding: 0 calc(4 * var(--u)) 0 calc(3 * var(--u));
+}
+.interior-home b {
+    min-width: 5em;
+    text-align: center;
+    font-size: var(--body);
+    font-weight: var(--bold);
+}
+.interior-home .key:disabled {
+    visibility: hidden;
+}
+.interior-name {
+    padding-left: calc(2 * var(--u));
+    color: color-mix(in srgb, var(--white) 72%, transparent);
+    white-space: nowrap;
+}
+.interior-swatch {
+    width: 1.35em;
+    height: 1.35em;
+    border-radius: 50%;
+    border: 1px solid #fff9;
+    background: conic-gradient(var(--b) 0 33.3%, var(--c) 0 66.6%, var(--a) 0);
+}
+
+.interior-sizes {
+    position: fixed;
+    right: var(--edge);
+    top: calc(var(--top) + 17 * var(--u));
+    margin: 0;
+    padding: calc(2 * var(--u)) calc(4 * var(--u));
+}
+.interior-sizes div {
+    display: flex;
+    justify-content: space-between;
+    gap: calc(5 * var(--u));
+    padding: calc(1.2 * var(--u)) 0;
+    white-space: nowrap;
+}
+.interior-sizes dt {
+    color: color-mix(in srgb, var(--white) 72%, transparent);
+}
+.interior-sizes dd {
+    margin: 0;
+    font-weight: var(--bold);
+}
+.interior-sizes div:last-child {
+    border-top: 1px solid var(--rim);
+}
+
+.interior-map {
+    position: fixed;
+    right: var(--edge);
+    top: calc(var(--top) + 17 * var(--u));
+    padding: var(--gap);
+}
+.interior-map svg {
+    display: block;
+    width: calc(56 * var(--u));
+    height: auto;
+    aspect-ratio: 31.4 / 26.8;
+    stroke: none;
+}
+.interior-map .balcony {
+    fill: #ffffff24;
+}
+.interior-map .floor {
+    fill: #f1ece3;
+}
+.interior-map .rooms path {
+    stroke: #384350;
+    stroke-width: 0.3;
+    stroke-linecap: butt;
+}
+.interior-map rect {
+    fill: #cdc5b8;
+}
+.interior-map .cone {
+    fill: #0071e34d;
+}
+.interior-map circle {
+    fill: var(--accent);
+    stroke: #fff;
+    stroke-width: 0.3;
+}
+
+.interior-pads {
+    position: fixed;
+    left: var(--edge);
+    bottom: calc(var(--bottom) + 17 * var(--u));
+    display: none;
+    grid-template-columns: repeat(3, var(--hit));
+    gap: var(--u);
+    padding: var(--u);
+    touch-action: none;
+}
+.interior-pads .key {
+    touch-action: none;
+}
+.interior-pads .key:active {
+    background: var(--accent);
+}
+.interior-pads [data-code='KeyW'] {
+    grid-column: 2;
+}
+.interior-pads [data-code='KeyA'] {
+    grid-column: 1;
+    grid-row: 2;
+}
+.interior-pads [data-code='KeyS'] {
+    grid-column: 2;
+    grid-row: 2;
+}
+.interior-pads [data-code='KeyD'] {
+    grid-column: 3;
+    grid-row: 2;
+}
+@media (any-pointer: coarse) {
+    .interior-pads {
+        display: grid;
+    }
+}
+
+/* Names and measures lie on the picture, under the keys. */
+.interior-notes {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    color: #26313d;
+}
+.interior-notes > :not(svg) {
+    position: absolute;
+    left: 0;
+    top: 0;
+    white-space: nowrap;
+}
+.interior-measures {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    stroke: #384350;
+    stroke-width: max(1px, 0.078vw);
+    stroke-linecap: butt;
+    transition: opacity var(--fast) var(--ease);
+}
+.interior-length {
+    font-size: clamp(12px, 1.1vw, 40px);
+    line-height: 1.2;
+    padding: 0 0.3em;
+    border-radius: 0.25em;
+    background: #eae7e1d9;
+}
+.interior-room {
+    display: grid;
+    justify-items: center;
+    min-width: 0;
+    padding: 0;
+    font-size: clamp(13px, 1.25vw, 46px);
+    font-weight: var(--bold);
+    line-height: 1.2;
+    color: inherit;
+    text-shadow: 0 0 0.25em #fffc, 0 0 0.25em #fffc, 0 0 0.12em #fff;
+    pointer-events: auto;
+}
+/* The open model stands on a dark ground after sunset. */
+[data-sky='night'] [data-interior='doll'] .interior-notes {
+    color: #fff;
+}
+[data-sky='night'] [data-interior='doll'] .interior-room {
+    text-shadow: 0 0 0.3em #14202ccc, 0 0 0.3em #14202ccc, 0 0 0.14em #14202c;
+}
+.interior-room small {
+    font-size: 0.78em;
+    font-weight: var(--medium);
+}
+.interior-room.brief small {
+    display: none;
+}
+/* The part that takes a finger is larger than the word. */
+.interior-room::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+}
+.interior-veil {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+/* The dock makes way and the strip takes its place. */
+[data-mode='interior'] :is(.dock, .labels, .legend) {
+    visibility: hidden;
+}
+[data-mode='interior'] .deck-row {
+    transform: translateY(calc(19 * var(--u) + var(--gap)));
+}
+[data-interior-wait] #stage canvas {
+    cursor: progress;
+}
+
+@media (max-width: 900px) and (orientation: portrait) {
+    .interior-top {
+        flex-wrap: wrap;
+        right: var(--edge);
+    }
+    .interior-sizes {
+        left: var(--edge);
+        right: auto;
+        top: calc(var(--top) + 17 * var(--u) + 2 * (var(--hit) + var(--gap)) + 2px);
+        display: flex;
+        gap: calc(3 * var(--u));
+        padding: 0 calc(3 * var(--u));
+    }
+    .interior-sizes div {
+        gap: var(--u);
+        padding: 6px 0;
+    }
+    .interior-sizes div:last-child {
+        border: 0;
+    }
+    .interior-map {
+        top: calc(var(--top) + 17 * var(--u) + 2 * (var(--hit) + var(--gap)) + 2px);
+    }
+    .interior-map svg {
+        width: 116px;
+    }
+    .bar-body[data-bar='interior'] {
+        flex-wrap: wrap;
+        justify-content: center;
+        width: auto;
+        gap: 0 var(--gap);
+    }
+    .interior-name {
+        display: none;
+    }
+    .interior-pads {
+        bottom: calc(var(--bottom) + 3 * var(--hit) + 5 * var(--gap));
+    }
+}
+@media (max-width: 720px) {
+    [data-mode='interior'] .deck-row {
+        transform: translateY(calc(15 * var(--u) + 12px + var(--gap)));
+    }
+    [data-mode='interior'] .compass {
+        display: none;
+    }
+}
